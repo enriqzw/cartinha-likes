@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.17
+// @version      3.18
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -806,6 +806,10 @@
       flex-direction:column;flex-wrap:nowrap;align-items:flex-end;gap:calc(1px*var(--clk-z));
       padding:calc(3px*var(--clk-z)) calc(4px*var(--clk-z))}
     .clk-media{order:1;display:grid;gap:6px;min-width:0;color:var(--tinta-2);font-weight:600}
+    /* Lance atual maior, só nas cartas em que a média aparece */
+    .leilao-vaga:has(>.clk-media--grade) .disputa{gap:5px}
+    .leilao-vaga:has(>.clk-media--grade) .disputa .moedas{font-size:17px;font-weight:800;line-height:1.1;gap:4px}
+    .leilao-vaga:has(>.clk-media--grade) .disputa small{font-size:11.5px;white-space:nowrap}
     .clk-media--grade{border-top:1px solid var(--linha);padding-top:6px;font-size:12px}
     .clk-media__linha{display:flex;justify-content:space-between;align-items:center;gap:6px;white-space:nowrap}
     .clk-media--grade .clk-media__linha{flex-wrap:wrap;gap:4px 6px}
