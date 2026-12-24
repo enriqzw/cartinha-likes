@@ -21,4 +21,4 @@ ao abrir o site e de hora em hora; também dá para checar na hora em **Procurar
 Ficam no menu do Tampermonkey, com o cartinha aberto: estilo do selo (novo ou antigo), desligar numa tela, selos na janela de troca,
 mediana no Leilão e abrir perfis em "Quem quer" (começa desligada).
 
-O script consulta o cartinha com a conta de quem está usando, no ritmo de cerca de uma busca por segundo, e não dá lances nem propõe trocas sozinho.
+O script consulta o cartinha com a conta de quem está usando, no ritmo de no máximo uma busca a cada 1,5 segundo (3 segundos por meia hora, se o site pedir calma), e não dá lances nem propõe trocas sozinho.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.31
+// @version      3.32
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -160,9 +160,10 @@
   const IGNORAR = [/^\/catalogo/, /^\/colecao/];
   // Partes de qualquer tela onde as cartas não ganham selo.
   const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas';
-  const TTL = 1 * 3600 * 1000;   // depois de 1 h, mostra o guardado e atualiza por trás
-  const INTERVALO = 1000;        // no mínimo 1 s entre uma busca e outra do script
+  const TTL = 24 * 3600 * 1000;  // depois de 24 h, mostra o guardado e atualiza por trás
+  const INTERVALO = 1500;        // no mínimo 1,5 s entre uma busca e outra do script
   const INTERVALO_PERFIL = 500;  // "Quem quer": no mínimo 0,5 s entre abrir um perfil e outro
+  const DEVAGAR = 30 * 60 * 1000; // depois de uma pausa, fica este tempo com o dobro do intervalo
   const PAUSA = 3 * 60 * 1000;   // se o site reclamar de excesso (429), o script fica 3 min sem buscar
 
   // chave = pasta da imagem (ex. "/images/games/hollow-knight/pale-king")
@@ -365,7 +366,10 @@
     const pedida = Number(resposta && resposta.headers && resposta.headers.get('Retry-After')) * 1000 || PAUSA;
     const espera = Math.min(pedida, 14 * 60 * 1000);
     const ate = Math.max(pausaAte(), Date.now() + espera);
-    try { localStorage.setItem('clk-pausa-ate', String(ate)); } catch {}
+    try {
+      localStorage.setItem('clk-pausa-ate', String(ate));
+      localStorage.setItem('clk-devagar-ate', String(ate + DEVAGAR));
+    } catch {}
     console.warn('cartinha-likes: o site pediu calma; buscas pausadas até', new Date(ate).toLocaleTimeString());
     // quem está na fila mostra que é pausa, e não um "…" sem explicação
     for (const selo of document.querySelectorAll('.clk-selo.clk-carregando')) {
@@ -376,7 +380,8 @@
   const ultimaBusca = () => horario('clk-ultima-busca', 0);
   const esperarVez = async (intervalo = INTERVALO) => {
     for (;;) {
-      const espera = Math.max(ultimaBusca() + intervalo, pausaAte()) - Date.now();
+      const devagar = horario('clk-devagar-ate', 60 * 60 * 1000) > Date.now() ? 2 : 1;
+      const espera = Math.max(ultimaBusca() + intervalo * devagar, pausaAte()) - Date.now();
       if (espera <= 0) break;
       await sono(espera);
     }
@@ -399,9 +404,14 @@
   // ainda está na tela; se a pessoa já saiu dali, a busca é descartada.
   const fila = [];
   let rodando = false;
-  // Na tela = já tem selo, ou o selo está esperando o próximo quadro para ser desenhado.
+  // Perto da tela = a mesma folga de 200 px do observador "visivel". Quem já passou rolando não gasta busca.
+  const perto = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.bottom >= -200 && r.top <= innerHeight + 200;
+  };
+  // Na tela = tem selo perto da tela, ou o selo está esperando o próximo quadro para ser desenhado.
   const naTela = (ks) => [...ks].some((k) =>
-    document.querySelector(`.clk-selo[data-k="${CSS.escape(k)}"]`)
+    [...document.querySelectorAll(`.clk-selo[data-k="${CSS.escape(k)}"]`)].some((x) => perto(x.parentElement))
     || [...pedidos.values()].some((p) => p.k === k));
   // Quem não é selo de carta (a média do leilão) diz por conta própria se ainda precisa e que prioridade tem.
   const naFila = (ks, fn, { precisa, nota } = {}) => new Promise((ok, erro) => {
@@ -432,6 +442,11 @@
     if (rodando) return;
     rodando = true;
     while (fila.length) {
+      // aba escondida não busca: espera a pessoa voltar
+      if (document.hidden) {
+        await new Promise((ok) => document.addEventListener('visibilitychange', ok, { once: true }));
+        continue;
+      }
       const { ks, fn, ok, erro, precisa } = tirarDaFila();
       if (desligadaAqui() || !(precisa ? precisa() : naTela(ks))) { for (const k of ks) falhas.add(k); ok('pulado'); continue; }
       try { ok(await fn()); } catch (e) { erro(e); }
@@ -522,17 +537,20 @@
   const fresco = (k) => { const s = stats.get(k); return s && Date.now() - s.em < TTL ? s : null; };
   const resolver = async (k) => {
     if (fresco(k)) return fresco(k);
+    falhas.delete(k);
     let ref = refs.get(k);
     // 1) pelo código do personagem, se o jogo já mandou
     if (ref && ref.cid) {
       await buscarPersonagem(ref.cid, k);
       if (fresco(k)) return fresco(k);
+      if (falhas.has(k)) return stats.get(k) || null; // deu erro ou foi pulada: não gasta mais buscas agora
     }
     // 2) pelo nome (vem da pasta da imagem); 3) em último caso, a obra inteira
     if (!ref || !ref.wid) {
       await buscarPorNome(k);
       const achou = stats.get(k);
       if (achou && Date.now() - achou.em < TTL) return achou;
+      if (falhas.has(k)) return achou || null;
       ref = refs.get(k);
     }
     if (ref && ref.wid) await buscarObra(ref.wid, k);
@@ -545,7 +563,8 @@
   const DIAS_VENDAS = 10;
   const JANELA_VENDAS = DIAS_VENDAS * 24 * 3600 * 1000;
   const MAX_PAGINAS = 12;               // teto por personagem, para um muito vendido não segurar a fila
-  const TTL_VENDAS = 30 * 60 * 1000;    // depois de 30 min, mostra o guardado e atualiza por trás
+  const BASTAM = 5;                     // na grade, com 5 vendas da versão para de ler páginas; aberto, lê tudo
+  const TTL_VENDAS = 2 * 3600 * 1000;   // depois de 2 h, mostra o guardado e atualiza por trás
   const leiloes = new Map();            // id -> leilão aberto que a extensão já buscou
   const vendas = new Map();             // character_id -> {em, paginas, completo, lista: [{id, preco, versao, em}]}
   const vendasP = new Map();            // character_id -> Promise da busca em andamento
@@ -568,10 +587,11 @@
   // O jogo faz as buscas dele fora do alcance do script. Então a lista de leilões abertos é pedida aqui,
   // na mesma fila e no mesmo ritmo das outras. Cada lista só é pedida de novo depois de ESPERA_LISTA.
   const ESPERA_LISTA = 45 * 1000;
+  const ESPERA_NOME = 5 * 60 * 1000; // procura pelo nome: se não achou, insistir logo não adianta
   const listas = new Map(); // caminho -> {em, rodando}
   const listaEsfriando = (caminho) => {
     const l = listas.get(caminho);
-    return !!l && (l.rodando || Date.now() - l.em < ESPERA_LISTA);
+    return !!l && (l.rodando || Date.now() - l.em < (caminho.includes('&q=') ? ESPERA_NOME : ESPERA_LISTA));
   };
   const buscarLista = (caminho, paginas, precisa, nota) => {
     if (listaEsfriando(caminho)) return;
@@ -611,8 +631,14 @@
   // Uma página traz 12 leilões do personagem, do mais novo para o mais antigo: lê até passar da janela.
   const faltaBuscar = (l) => {
     const v = vendas.get(l.cid);
-    return !v || Date.now() - v.em > TTL_VENDAS || (!v.completo && v.paginas < MAX_PAGINAS);
+    return !v || Date.now() - v.em > TTL_VENDAS || lendo(l);
   };
+  // Ainda há páginas de vendas que valem a leitura?
+  const lendo = (l) => {
+    const v = vendas.get(l.cid);
+    return incompleto(v) && !(l.grade && daVersao(l.cid, l.versao).length >= BASTAM);
+  };
+  const incompleto = (v) => !!v && !v.completo && v.paginas < MAX_PAGINAS;
   const buscarVendas = (l, precisa, nota) => {
     const erro = vendasErro.get(l.cid);
     if (vendasP.has(l.cid) || (erro && (erro.n > 3 || erro.ate > Date.now()))) return;
@@ -679,7 +705,7 @@
   };
   const htmlDaGrade = (l) => {
     const r = resumoDe(l);
-    return `<span class="clk-media__linha"><span>mediana${r ? ` <small>(${r.n})</small>` : ''}</span>`
+    return `<span class="clk-media__linha"><span>mediana${r ? ` <small>(${r.n}${incompleto(vendas.get(l.cid)) ? '+' : ''})</small>` : ''}</span>`
       + (r ? etiqueta(l, r, true) : '') + `<b>${r ? selinhos(r.mediana) : semMedia(l)}</b></span>`;
   };
   const htmlDaJanela = (l) => {
@@ -783,7 +809,7 @@
         continue;
       }
       // o lance vem da tela, que o jogo mantém em dia
-      const agora = { ...l, aberto: true, lance: /começa em/.test(v.querySelector('.disputa').textContent) ? 0 : valor };
+      const agora = { ...l, grade: true, aberto: true, lance: /começa em/.test(v.querySelector('.disputa').textContent) ? 0 : valor };
       vaga.dataset.clkLeilao = l.id;
       mostrarMedia(v, 'clk-media--grade', agora, htmlDaGrade, precisa, () => notaDaVaga(v, vendas.has(l.cid) ? 0.5 : 2.9));
     }
@@ -1250,9 +1276,11 @@
           setTimeout(() => { if (img.isConnected && vistos.get(img) === k) tratar(img); }, pausaAte() - Date.now() + 1000);
           return;
         }
+        // Pulada porque saiu da tela: busca quando a carta voltar a aparecer.
+        if (!r && !s && falhas.has(k) && !perto(img)) { visivel.observe(img); return; }
         // Erro de rede ou busca pulada: tenta de novo, até 3 vezes, em vez de desistir com "?".
         const n = tentativas.get(img) || 0;
-        if (!r && !s && falhas.delete(k) && n < 3) {
+        if (!r && !s && falhas.has(k) && n < 3) {
           tentativas.set(img, n + 1);
           setTimeout(() => { if (img.isConnected && vistos.get(img) === k) tratar(img); }, 10000 * (n + 1));
           return;
