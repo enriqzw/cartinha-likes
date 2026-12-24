@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.39
+// @version      3.40
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -1592,14 +1592,32 @@
   // a página a cada carta, e era isso que travava telas com muitas cartas.
   // A medida (tamanho, escala, altura do selo) fica guardada por imagem: só mede de novo se a
   // imagem mudar.
-  const medidas = new WeakMap(); // img -> {largura, escala, bottom, src}
+  const medidas = new WeakMap(); // img -> {largura, base, escala, bottom, src}
   const pedidos = new Map();     // img -> {k, s}
   let desenhoMarcado = false;
   const desenhar = (img, k, s) => {
     if (desligadaAqui()) return;
-    pedidos.set(img, { k, s });
+    // "manter" só reposiciona: não pode tomar o lugar de números que ainda esperam para ser desenhados
+    const p = pedidos.get(img);
+    if (!(s === 'manter' && p && p.k === k)) pedidos.set(img, { k, s });
     if (!desenhoMarcado) { desenhoMarcado = true; requestAnimationFrame(aplicarDesenhos); }
   };
+
+  // Carta escondida ou ainda sem lugar na tela mede 0, e a faixa sairia embaixo, por cima do nome. O desenho
+  // dela espera aqui até ter tamanho. Se o tamanho mudar depois, mede de novo.
+  const semTamanho = new WeakMap(); // img -> {k, s}
+  const tamanhos = new ResizeObserver((itens) => {
+    for (const { target: img } of itens) {
+      if (!img.isConnected || !img.offsetWidth) continue;
+      const espera = semTamanho.get(img), m = medidas.get(img);
+      if (!espera && (!m || m.base === img.offsetWidth)) continue;
+      semTamanho.delete(img);
+      medidas.delete(img);
+      const selo = img.parentElement.querySelector(':scope > .clk-selo');
+      const k = espera ? espera.k : selo && selo.dataset.k;
+      if (k) desenhar(img, k, espera ? espera.s : 'manter');
+    }
+  });
 
   const medir = (img, pai) => {
     const largura = img.getBoundingClientRect().width; // largura na tela
@@ -1624,7 +1642,7 @@
       const rp = pai.getBoundingClientRect(), rc = caixa.getBoundingClientRect();
       selos = { fila, n: fila.children.length, baixo: (rc.bottom - rp.bottom) / escala, esq: (rp.left - rc.left) / escala };
     }
-    return { largura, escala, bottom, foilEmbaixo, selos, src: img.src };
+    return { largura, base: img.offsetWidth, escala, bottom, foilEmbaixo, selos, src: img.src };
   };
 
   // Ícones do próprio jogo: coracao, livro-coracao e amigos. Escritos como o navegador os devolve no
@@ -1727,8 +1745,15 @@
       if (!m || m.src !== img.src) {
         m = medir(img, pai);
         conferirDepois(img);
-        if (m.largura) medidas.set(img, m); // imagem ainda sem tamanho: mede de novo na próxima
+        tamanhos.observe(img);
+        if (!m.base) {
+          const antes = semTamanho.get(img);
+          if (!(p.s === 'manter' && antes && antes.k === p.k)) semTamanho.set(img, p);
+          continue;
+        }
+        if (m.largura) medidas.set(img, m); // virando (largura 0 na tela): mede de novo na próxima
       }
+      semTamanho.delete(img);
       const selo = pai.querySelector(':scope > .clk-selo');
       const estatico = !selo && getComputedStyle(pai).position === 'static';
       prontos.push({ pai, selo, m, estatico, k: p.k, s: p.s });
