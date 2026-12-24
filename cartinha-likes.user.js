@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.15
+// @version      3.16
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -804,7 +804,6 @@
       flex-direction:column;flex-wrap:nowrap;align-items:flex-end;gap:calc(1px*var(--clk-z));
       padding:calc(3px*var(--clk-z)) calc(4px*var(--clk-z))}
     .clk-media{order:1;display:grid;gap:6px;min-width:0;color:var(--tinta-2);font-weight:600}
-    .leilao-vaga>.leilao-vaga__quem,.leilao-vaga>.leilao-vaga__meu{order:2}
     .clk-media--grade{border-top:1px solid var(--linha);padding-top:6px;font-size:12px}
     .clk-media__linha{display:flex;justify-content:space-between;align-items:center;gap:6px;white-space:nowrap}
     .clk-media b{color:var(--tinta)}
