@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.20
+// @version      3.21
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -26,7 +26,7 @@
   // 2) abertura automática dos perfis no "Quem quer"; começa desligada, porque o site acusou cliques automáticos
   // 3) selos na janela de montar a troca ("Propor troca"), onde o jogo passou a mostrar os números
   // 4) média de preço (em selinhos) dos personagens no Leilão
-  // 5) estilo do selo: pílulas iguais às do jogo ou o antigo (barra preta com emojis)
+  // 5) estilo do selo: novo (ícones e fonte do jogo) ou antigo (emojis)
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
@@ -34,7 +34,7 @@
   };
   const gmGravar = (nome, valor) => { try { if (typeof GM_setValue === 'function') GM_setValue(nome, valor); } catch {} };
 
-  let estilo = gmLer('estilo', 'pilulas'); // ou 'antigo'
+  let estilo = gmLer('estilo', 'novo') === 'antigo' ? 'antigo' : 'novo'; // a 3.15 gravava 'pilulas' no lugar de 'novo'
   const desligadas = new Set(gmLer('telasDesligadas', []));
   // A "tela" é o primeiro pedaço do endereço: /trocas, /desejos, /jogadores...
   const telaAtual = () => '/' + (location.pathname.split('/')[1] || '');
@@ -109,9 +109,9 @@
     if (typeof GM_unregisterMenuCommand === 'function') for (const id of menuIds) GM_unregisterMenuCommand(id);
     menuIds = [];
     menuIds.push(GM_registerMenuCommand(estilo === 'antigo'
-      ? 'Estilo do selo: antigo ✓  (mudar para pílulas)'
-      : 'Estilo do selo: pílulas ✓  (mudar para o antigo)', () => {
-      estilo = estilo === 'antigo' ? 'pilulas' : 'antigo';
+      ? 'Estilo do selo: antigo ✓  (mudar para o novo)'
+      : 'Estilo do selo: novo ✓  (mudar para o antigo)', () => {
+      estilo = estilo === 'antigo' ? 'novo' : 'antigo';
       gmGravar('estilo', estilo);
       montarMenu();
       redesenharTodos();
@@ -807,23 +807,21 @@
   // --clk-z desfaz a escala da carta (algumas telas desenham a carta grande e reduzem com transform),
   // para o selo ter sempre o mesmo tamanho na tela.
   const css = `
-    /* Pílulas iguais às do jogo (.vaga__canto--querem / .opcao__querem-plaquinha), com as cores do tema dele.
-       --clk-f é o tamanho da letra, calculado para as três caberem numa linha; o resto acompanha em em. */
-    .clk-selo.clk-pilulas{--clk-z:1;--clk-f:12px;position:absolute;z-index:5;display:flex;flex-wrap:nowrap;justify-content:center;
-      left:0;right:0;bottom:calc(3px*var(--clk-z));gap:.25em;color:var(--tinta,#f2eddf);
-      font:700 calc(var(--clk-f)*var(--clk-z))/1 var(--fonte,"Outfit",system-ui,sans-serif);
-      font-variant-numeric:tabular-nums;pointer-events:none}
-    .clk-selo.clk-pilulas span{display:inline-flex;align-items:center;flex:none;gap:.25em;box-sizing:border-box;height:1.9em;
-      padding:0 .55em 0 .45em;border:calc(1px*var(--clk-z)) solid var(--linha-forte,#ece6d329);border-radius:99px;
-      background:var(--vidro,#000c);white-space:nowrap;pointer-events:auto}
-    .clk-selo.clk-pilulas svg{flex:none;width:1.08em;height:1.08em;color:#ff5c8a;fill:currentColor;stroke:none}
-    .clk-selo.clk-pilulas .clk-t svg{color:var(--tinta-2,#aca697);fill:none;stroke:currentColor;stroke-width:1.8px;
-      stroke-linecap:round;stroke-linejoin:round}
-    .clk-selo.clk-pilulas.clk-compacto{gap:.15em}
-    .clk-selo.clk-pilulas.clk-compacto span{height:1.7em;gap:.15em;padding:0 .3em 0 .25em}
-    .clk-selo.clk-pilulas.clk-mini .clk-t{display:none}
-    .clk-selo.clk-pilulas.clk-mini.clk-semobra .clk-t{display:inline-flex}
-    .clk-selo.clk-pilulas.clk-carregando{opacity:.55}
+    /* Estilo novo: faixa preta com os ícones e a fonte do jogo.
+       --clk-f é o tamanho da letra, o maior em que os números cabem numa linha; o resto acompanha em em. */
+    .clk-selo.clk-novo{--clk-z:1;--clk-f:12px;position:absolute;z-index:5;display:flex;flex-wrap:nowrap;justify-content:space-evenly;
+      align-items:center;box-sizing:border-box;left:calc(3px*var(--clk-z));right:calc(3px*var(--clk-z));bottom:calc(3px*var(--clk-z));
+      padding:calc(3px*var(--clk-z)) calc(2px*var(--clk-z));border-radius:calc(6px*var(--clk-z));background:rgba(0,0,0,.85);color:#fff;
+      font:700 calc(var(--clk-f)*var(--clk-z))/1.2 var(--fonte,"Outfit",system-ui,sans-serif);
+      font-variant-numeric:tabular-nums;pointer-events:auto}
+    .clk-selo.clk-novo span{display:inline-flex;align-items:center;flex:none;gap:.2em;white-space:nowrap}
+    .clk-selo.clk-novo .clk-q{color:#ff6b9a}.clk-selo.clk-novo .clk-o{color:#c9a7ff}.clk-selo.clk-novo .clk-t{color:#9fd4ff}
+    .clk-selo.clk-novo svg{flex:none;width:1.08em;height:1.08em;fill:currentColor;stroke:none}
+    .clk-selo.clk-novo .clk-t svg{fill:none;stroke:currentColor;stroke-width:2px;stroke-linecap:round;stroke-linejoin:round}
+    .clk-selo.clk-novo.clk-compacto{left:calc(1px*var(--clk-z));right:calc(1px*var(--clk-z));padding:calc(2px*var(--clk-z)) calc(1px*var(--clk-z))}
+    .clk-selo.clk-novo.clk-mini .clk-t{display:none}
+    .clk-selo.clk-novo.clk-mini.clk-semobra .clk-t{display:inline-flex}
+    .clk-selo.clk-novo.clk-carregando{opacity:.55}
     /* Estilo antigo (opção do menu): barra preta com emojis */
     .clk-selo.clk-antigo{--clk-z:1;position:absolute;z-index:5;display:flex;flex-wrap:wrap;justify-content:center;
       left:calc(3px*var(--clk-z));right:calc(3px*var(--clk-z));bottom:calc(3px*var(--clk-z));
@@ -841,13 +839,14 @@
     .clk-selo.clk-antigo.clk-mini .clk-t{display:none}
     .clk-selo.clk-antigo.clk-mini.clk-semobra .clk-t{display:inline}
     .clk-selo.clk-antigo.clk-carregando{opacity:.55}
-    /* Resumo da troca, nos dois estilos: só os números, numa linha; a cor diz qual é qual */
+    /* Resumo da troca: só os números, numa linha; a cor diz qual é qual. Entre os estilos só muda a fonte */
     .clk-selo.clk-resumo.clk-resumo{display:flex;flex-wrap:nowrap;justify-content:space-evenly;align-items:center;left:0;right:0;gap:0;
       padding:calc(2px*var(--clk-z)) 0;border-radius:calc(3px*var(--clk-z));background:rgba(0,0,0,.85);letter-spacing:0;
       font:700 calc(var(--clk-f)*var(--clk-z))/1.1 var(--fonte,"Outfit",system-ui,sans-serif);pointer-events:auto}
     .clk-selo.clk-resumo.clk-resumo span{display:block;height:auto;padding:0;border:0;background:none;color:#fff}
     .clk-selo.clk-resumo.clk-resumo .clk-q{color:#ff6b9a}.clk-selo.clk-resumo.clk-resumo .clk-o{color:#c9a7ff}
     .clk-selo.clk-resumo.clk-resumo .clk-t{display:block;color:#9fd4ff}
+    .clk-selo.clk-resumo.clk-resumo.clk-antigo{font-family:system-ui,sans-serif}
     .clk-aviso{position:fixed;z-index:89;left:16px;bottom:calc(var(--barra,0px) + 16px + var(--seguro-baixo,0px));box-sizing:border-box;
       max-width:min(440px,calc(100vw - 32px));display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px;border-radius:14px;
       background:var(--painel-3,#1f2026);border:1px solid var(--linha-forte,#ece6d329);box-shadow:var(--sombra-2,0 8px 30px #0009);
@@ -975,22 +974,23 @@
     'M128,156s-42-23-42-52a21,21,0,0,1,42-6,21,21,0,0,1,42,6C170,133,128,156,128,156Z');
   const ICONE_TEM = icone(24, 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16.5 4.3a3.5 3.5 0 0 1 0 6.4M18 14.2a6.5 6.5 0 0 1 3.5 5.8');
 
-  // Tamanho da letra (px na tela) para as pílulas caberem numa linha só na largura da carta.
-  // Em cada pílula, ícone, respiros e borda somam ~2,5em (1,9em na compacta) e cada algarismo ~0,62em.
+  // Tamanho da letra (px na tela) para os números caberem numa linha só na largura da carta.
+  // Em cada número, ícone e respiros somam ~1,7em (1,5em na compacta) e cada algarismo ~0,62em. Só o estilo novo usa,
+  // menos no resumo da troca, que vale para os dois.
   // No resumo da troca, de mil para cima abrevia (1,3 mil vira 1k); o número inteiro fica no título.
   const curto = (n) => n >= 1000 ? Math.floor(n / 1000) + 'k' : String(n);
   const letraDoSelo = (s, semObra, largura, { compacto, mini, resumo }) => {
-    const maior = compacto ? 10 : 12;
-    if (!s || typeof s !== 'object' || !largura) return resumo ? 8 : maior;
+    const maior = compacto ? 13 : 15;
+    if (!s || typeof s !== 'object' || !largura) return resumo ? 8 : 12;
     if (resumo) {
       const nums = semObra ? [s.quer, s.tem] : [s.quer, s.obra, s.tem];
-      return Math.max(5, Math.min(9, largura / (nums.map(curto).join('').length * 0.6 + nums.length * 0.35)));
+      return Math.max(5, Math.min(11, largura / (nums.map(curto).join('').length * 0.6 + nums.length * 0.28)));
     }
     const nums = [s.quer];
     if (!semObra) nums.push(s.obra);
     if (!mini || semObra) nums.push(s.tem);
-    const ems = nums.reduce((t, n) => t + String(n).length * 0.62 + (compacto ? 1.9 : 2.5), 0);
-    return Math.max(6, Math.min(maior, (largura - 4) / ems));
+    const ems = nums.reduce((t, n) => t + String(n).length * 0.62 + (compacto ? 1.5 : 1.7), 0);
+    return Math.max(6, Math.min(maior, (largura - (compacto ? 4 : 10)) / ems));
   };
 
   const textoDoSelo = (k, s, resumo) => {
@@ -1065,16 +1065,16 @@
       const compacto = m.largura < 130;
       const mini = m.largura < 70;
       selo.classList.toggle('clk-antigo', estilo === 'antigo');
-      selo.classList.toggle('clk-pilulas', estilo !== 'antigo');
+      selo.classList.toggle('clk-novo', estilo !== 'antigo');
       // Só o estilo antigo usa: na Lista de desejos, letra menor para caber numa linha
       selo.classList.toggle('clk-desejos', telaAtual() === '/desejos' && !pai.closest('.modal__caixa'));
-      selo.classList.toggle('clk-compacto', compacto); // pílulas mais justas
+      selo.classList.toggle('clk-compacto', compacto); // faixa mais justa
       selo.classList.toggle('clk-mini', mini);         // sem o número de quem tem
       // Resumo da troca: cartas minúsculas, então só os números
       const resumo = m.largura < 60 && !!pai.closest('.resumo-troca');
       const mudouTexto = selo.classList.contains('clk-resumo') !== resumo; // ali o texto é outro
       selo.classList.toggle('clk-resumo', resumo);
-      const bottom = resumo ? '0px' : m.bottom;
+      const bottom = resumo ? (estilo === 'antigo' ? '0px' : '1px') : m.bottom;
       if (selo.style.bottom !== bottom) selo.style.bottom = bottom;
       const dados = s === 'manter' ? stats.get(k) : s;
       const letra = letraDoSelo(dados, obraSemSentido(k), m.largura, { compacto, mini, resumo }).toFixed(1) + 'px';

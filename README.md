@@ -18,7 +18,7 @@ ao abrir o site e de hora em hora; também dá para checar na hora em **Procurar
 
 ## Opções
 
-Ficam no menu do Tampermonkey, com o cartinha aberto: estilo do selo (pílulas ou o antigo), desligar numa tela, selos na janela de troca,
+Ficam no menu do Tampermonkey, com o cartinha aberto: estilo do selo (novo ou antigo), desligar numa tela, selos na janela de troca,
 média no Leilão e abrir perfis em "Quem quer" (começa desligada).
 
 O script consulta o cartinha com a conta de quem está usando, no ritmo de cerca de uma busca por segundo, e não dá lances nem propõe trocas sozinho.
