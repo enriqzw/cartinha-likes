@@ -1,0 +1,1189 @@
+// ==UserScript==
+// @name         cartinha: likes nas cartas da troca
+// @namespace    https://cartinha.net/
+// @version      3.13
+// @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
+// @match        https://cartinha.net/*
+// @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
+// @downloadURL  https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
+// @run-at       document-start
+// @grant        GM_registerMenuCommand
+// @grant        GM_unregisterMenuCommand
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        unsafeWindow
+// ==/UserScript==
+
+(() => {
+  'use strict';
+  // Com @grant o script roda separado da página; unsafeWindow é a janela do jogo.
+  const pagina = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  if (pagina.__cartinhaLikes) return;
+  pagina.__cartinhaLikes = true;
+
+  // ---------- opções no menu do Tampermonkey (ficam salvas no próprio Tampermonkey) ----------
+  // 1) selo horizontal (embaixo) ou vertical (à direita)
+  // 2) desligar o script numa tela do site (ex. /trocas, /desejos): lá não busca nada nem mostra selo
+  // 3) abertura automática dos perfis no "Quem quer"; começa desligada, porque o site acusou cliques automáticos
+  // 4) selos na janela de montar a troca ("Propor troca"), onde o jogo passou a mostrar os números
+  // 5) média de preço (em selinhos) dos personagens no Leilão
+  const temMenu = typeof GM_registerMenuCommand === 'function';
+  const gmLer = (nome, padrao) => {
+    try { return typeof GM_getValue === 'function' ? GM_getValue(nome, padrao) : padrao; } catch { return padrao; }
+  };
+  const gmGravar = (nome, valor) => { try { if (typeof GM_setValue === 'function') GM_setValue(nome, valor); } catch {} };
+
+  let layout = gmLer('layout', 'horizontal');
+  const desligadas = new Set(gmLer('telasDesligadas', []));
+  // A "tela" é o primeiro pedaço do endereço: /trocas, /desejos, /jogadores...
+  const telaAtual = () => '/' + (location.pathname.split('/')[1] || '');
+  const desligadaAqui = () => desligadas.has(telaAtual());
+
+  // Lê sempre do Tampermonkey: desligar numa aba vale na hora para as outras.
+  const abrirPerfis = () => gmLer('abrirPerfis', false) === true;
+
+  const seloNaTroca = () => gmLer('seloNaTroca', true) !== false;
+
+  const mediaNoLeilao = () => gmLer('mediaNoLeilao', true) !== false;
+
+  let menuIds = [];
+  const montarMenu = () => {
+    if (!temMenu) return;
+    if (typeof GM_unregisterMenuCommand === 'function') for (const id of menuIds) GM_unregisterMenuCommand(id);
+    menuIds = [];
+    menuIds.push(GM_registerMenuCommand(layout === 'vertical'
+      ? 'Selo: vertical à direita ✓  (mudar para horizontal)'
+      : 'Selo: horizontal embaixo ✓  (mudar para vertical)', () => {
+      layout = layout === 'vertical' ? 'horizontal' : 'vertical';
+      gmGravar('layout', layout);
+      montarMenu();
+      redesenharTodos();
+    }));
+    const tela = telaAtual();
+    menuIds.push(GM_registerMenuCommand(desligadaAqui()
+      ? `Ligar nesta tela (${tela})  — está desligada`
+      : `Desligar nesta tela (${tela})`, () => {
+      if (desligadas.has(tela)) desligadas.delete(tela); else desligadas.add(tela);
+      gmGravar('telasDesligadas', [...desligadas]);
+      montarMenu();
+      aplicarLigaDesliga();
+    }));
+    menuIds.push(GM_registerMenuCommand(seloNaTroca()
+      ? 'Selo na lista de cartas da troca ✓  (desligar)'
+      : 'Selo na lista de cartas da troca — desligado  (ligar)', () => {
+      gmGravar('seloNaTroca', !seloNaTroca());
+      montarMenu();
+      aplicarSeloNaTroca();
+    }));
+    menuIds.push(GM_registerMenuCommand(mediaNoLeilao()
+      ? 'Leilão: média em selinhos ✓  (desligar)'
+      : 'Leilão: média em selinhos — desligada  (ligar)', () => {
+      gmGravar('mediaNoLeilao', !mediaNoLeilao());
+      montarMenu();
+      if (!mediaNoLeilao()) tirarMedias();
+      agendar();
+    }));
+    menuIds.push(GM_registerMenuCommand(abrirPerfis()
+      ? 'Quem quer: abrir perfis sozinho ✓  (desligar)'
+      : 'Quem quer: abrir perfis sozinho — desligado  (ligar)', () => {
+      gmGravar('abrirPerfis', !abrirPerfis());
+      montarMenu();
+      abrirQuemQuer(); // ligou com a janela aberta: já começa; desligou: não faz nada
+    }));
+  };
+
+  const API = 'https://api.cartinha.net/v1';
+  // Telas (Catálogo, Coleção) onde a grade do jogo já mostra esses números; lá só as janelas (modais) ganham selo.
+  const IGNORAR = [/^\/catalogo/, /^\/colecao/];
+  // Partes de qualquer tela onde as cartas não ganham selo.
+  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas';
+  const TTL = 1 * 3600 * 1000;   // depois de 1 h, mostra o guardado e atualiza por trás
+  const INTERVALO = 1000;        // no mínimo 1 s entre uma busca e outra do script
+  const INTERVALO_PERFIL = 500;  // "Quem quer": no mínimo 0,5 s entre abrir um perfil e outro
+  const PAUSA = 3 * 60 * 1000;   // se o site reclamar de excesso (429), o script fica 3 min sem buscar
+
+  // chave = pasta da imagem (ex. "/images/games/hollow-knight/pale-king")
+  // Na memória ficam só as cartas desta visita; o resto mora no IndexedDB.
+  const stats = new Map();   // chave -> {quer, obra, tem, nome, em}
+  const refs = new Map();    // chave -> {cid, wid, nome}
+  const obrasBuscadas = new Map(); // work_id -> Promise
+
+  // ---------- cache guardado entre visitas (IndexedDB, sem limite) ----------
+  // Banco "cartinha-likes", tabela "cartas": um registro por personagem,
+  // {k, cid, wid, nome, quer, obra, tem, em}. Só se lê a carta que aparece na tela.
+  const abrirBanco = () => new Promise((ok, erro) => {
+    const pedido = indexedDB.open('cartinha-likes', 1);
+    pedido.onupgradeneeded = () => pedido.result.createObjectStore('cartas', { keyPath: 'k' });
+    pedido.onsuccess = () => ok(pedido.result);
+    pedido.onerror = () => erro(pedido.error);
+  });
+  // Nada pode esperar para sempre: passou do prazo, desiste e segue sem aquilo.
+  const comPrazo = (p, ms, oQue) => new Promise((ok, erro) => {
+    const t = setTimeout(() => erro(new Error('cartinha-likes: sem resposta de ' + oQue)), ms);
+    p.then((v) => { clearTimeout(t); ok(v); }, (e) => { clearTimeout(t); erro(e); });
+  });
+  const banco = comPrazo(abrirBanco(), 3000, 'IndexedDB').catch((e) => { console.warn('cartinha-likes: sem IndexedDB', e); return null; });
+
+  const guardarNaMemoria = (r) => {
+    if (r.wid || r.cid) refs.set(r.k, { cid: r.cid, wid: r.wid, nome: r.nome });
+    if (typeof r.tem === 'number' && !(stats.get(r.k)?.em > r.em)) {
+      stats.set(r.k, { quer: r.quer, obra: r.obra, tem: r.tem, nome: r.nome, em: r.em });
+    }
+  };
+
+  // Lê uma carta do banco (uma vez por visita) e põe na memória.
+  const lidos = new Map(); // chave -> Promise
+  const lerDoBanco = (k) => {
+    if (!lidos.has(k)) {
+      lidos.set(k, banco.then((db) => db && comPrazo(new Promise((ok) => {
+        const pedido = db.transaction('cartas').objectStore('cartas').get(k);
+        pedido.onsuccess = () => { if (pedido.result) guardarNaMemoria(pedido.result); ok(); };
+        pedido.onerror = () => ok();
+      }), 3000, 'IndexedDB')));
+    }
+    return lidos.get(k);
+  };
+
+  // Gravação em lotes: junta o que chegou e grava numa transação só, a cada 1 s.
+  const pendentes = new Set();
+  let salvarTimer = null;
+  const salvar = (k) => {
+    pendentes.add(k);
+    if (salvarTimer) return;
+    salvarTimer = setTimeout(async () => {
+      salvarTimer = null;
+      const lote = [...pendentes];
+      pendentes.clear();
+      const db = await banco;
+      if (!db) return;
+      const loja = db.transaction('cartas', 'readwrite').objectStore('cartas');
+      for (const k of lote) {
+        const novo = { k, ...(refs.get(k) || {}), ...(stats.get(k) || {}) };
+        // junta com o que já está gravado, para não apagar números com um registro só de referência
+        const pedido = loja.get(k);
+        pedido.onsuccess = () => loja.put(Object.assign({}, pedido.result || {}, novo));
+      }
+    }, 1000);
+  };
+
+  // Versão 1.1/1.2 guardava no localStorage: passa para o banco e apaga de lá.
+  try {
+    const antigo = JSON.parse(localStorage.getItem('clk-cache-v1') || 'null');
+    if (antigo) {
+      for (const [k, [quer, obra, tem, nome, em]] of Object.entries(antigo.s || {})) {
+        stats.set(k, { quer, obra, tem, nome, em });
+        salvar(k);
+      }
+      for (const [k, [cid, wid, nome]] of Object.entries(antigo.r || {})) { refs.set(k, { cid, wid, nome }); salvar(k); }
+      localStorage.removeItem('clk-cache-v1');
+    }
+  } catch {}
+
+  // Obras em que o jogo desliga o "desejar a obra inteira" (whole_wish_disabled na API): Solo e Álbuns.
+  // Saem do próprio caminho da imagem (/images/<formato>/<obra>/<personagem>), sem busca nenhuma.
+  const OBRAS_SEM_SENTIDO = new Set(['solo', 'albuns']);
+  const obraSemSentido = (k) => {
+    const obra = (k.split('/')[3] || '').normalize('NFD').replace(/[̀-ͯ]/g, '');
+    return OBRAS_SEM_SENTIDO.has(obra);
+  };
+
+  const chavesPorSrc = new Map();
+  const chave = (url) => {
+    if (chavesPorSrc.has(url)) return chavesPorSrc.get(url);
+    if (chavesPorSrc.size > 5000) chavesPorSrc.clear();
+    const k = chaveDe(url);
+    chavesPorSrc.set(url, k);
+    return k;
+  };
+  const chaveDe = (url) => {
+    try {
+      const u = new URL(url, location.href);
+      if (!u.hostname.endsWith('cartinha.net') || !u.pathname.startsWith('/images/')) return null;
+      const p = decodeURIComponent(u.pathname).split('/');
+      p.pop();
+      return p.join('/').toLowerCase();
+    } catch { return null; }
+  };
+
+  // Guarda o que vier de qualquer objeto da API que tenha personagem + imagem.
+  const anotar = (o) => {
+    const imgs = [o.image, o.image_thumb, ...(o.photos || []), ...(o.photos_thumb || [])].filter(Boolean);
+    const ks = [...new Set(imgs.map(chave).filter(Boolean))];
+    if (!ks.length) return;
+    const wid = o.work && o.work.id;
+    for (const k of ks) {
+      refs.set(k, { cid: o.character_id, wid, nome: o.character_name });
+      // Só confia em objetos do catálogo (trazem os três números); outras rotas mandam campos parciais.
+      if (typeof o.owners === 'number' && typeof o.wanters_work === 'number') {
+        stats.set(k, {
+          quer: o.wanters_character ?? o.wanters ?? 0,
+          obra: o.wanters_work,
+          tem: o.owners,
+          nome: o.character_name,
+          em: Date.now(),
+        });
+      }
+      salvar(k);
+    }
+  };
+  const varrer = (x, n = 0) => {
+    if (!x || typeof x !== 'object' || n > 8) return;
+    if (Array.isArray(x)) { for (const y of x) varrer(y, n + 1); return; }
+    if (x.character_id) anotar(x);
+    for (const v of Object.values(x)) if (v && typeof v === 'object') varrer(v, n + 1);
+  };
+
+  // Roda quando o navegador estiver folgado, para não disputar com o jogo.
+  const ocioso = typeof requestIdleCallback === 'function'
+    ? (f) => requestIdleCallback(f, { timeout: 1500 })
+    : (f) => setTimeout(f, 50);
+
+  // Lê as respostas da API que o próprio jogo pede (não muda nada nelas).
+  const fetchOriginal = pagina.fetch.bind(pagina);
+  pagina.fetch = function (input, init) {
+    const p = fetchOriginal(input, init);
+    try {
+      const url = typeof input === 'string' ? input : input && input.url;
+      if (url && url.startsWith(API)) {
+        p.then((r) => {
+          if (r.status === 429) pausar(r); // o próprio jogo levou bronca: o script também espera
+          return r.clone().json().then((j) => ocioso(() => { varrer(j); agendar(); }));
+        }).catch(() => {});
+      }
+    } catch {}
+    return p;
+  };
+
+  // Token igual ao que o jogo usa.
+  let token = null, tokenAte = 0, tokenP = null;
+  const pegarToken = async () => {
+    if (token && Date.now() < tokenAte - 30000) return token;
+    if (!tokenP) {
+      tokenP = fetchOriginal('/backend/auth/cartinha-token', { method: 'POST', credentials: 'include' })
+        .then((r) => {
+          if (r.status === 429) pausar(r);
+          if (!r.ok) throw new Error('cartinha-likes: ' + r.status + ' no token');
+          return r.json();
+        })
+        .then((j) => {
+          token = j.token;
+          tokenAte = Date.parse(j.expires_at || '') || Date.now() + 300000;
+          return token;
+        })
+        .finally(() => { tokenP = null; });
+    }
+    return tokenP;
+  };
+  // ---------- ritmo das buscas ----------
+  // Uma busca por vez, com INTERVALO entre elas. Se o site responder 429 ("muitas ações"),
+  // pausa por PAUSA (ou pelo Retry-After do site). A pausa fica no localStorage: vale para todas as abas.
+  const sono = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  // Horário absurdo no futuro (relógio do computador mudou) não pode travar as buscas para sempre.
+  const horario = (nome, maximo) => {
+    const v = Number(localStorage.getItem(nome) || 0);
+    return v > Date.now() + maximo ? 0 : v;
+  };
+  const pausaAte = () => horario('clk-pausa-ate', 15 * 60 * 1000);
+  function pausar(resposta) {
+    const pedida = Number(resposta && resposta.headers && resposta.headers.get('Retry-After')) * 1000 || PAUSA;
+    const espera = Math.min(pedida, 14 * 60 * 1000);
+    const ate = Math.max(pausaAte(), Date.now() + espera);
+    try { localStorage.setItem('clk-pausa-ate', String(ate)); } catch {}
+    console.warn('cartinha-likes: o site pediu calma; buscas pausadas até', new Date(ate).toLocaleTimeString());
+    // quem está na fila mostra que é pausa, e não um "…" sem explicação
+    for (const selo of document.querySelectorAll('.clk-selo.clk-carregando')) {
+      const img = selo.parentElement && selo.parentElement.querySelector(':scope > img');
+      if (img && selo.dataset.k) desenhar(img, selo.dataset.k, 'pausa');
+    }
+  }
+  const ultimaBusca = () => horario('clk-ultima-busca', 0);
+  const esperarVez = async (intervalo = INTERVALO) => {
+    for (;;) {
+      const espera = Math.max(ultimaBusca() + intervalo, pausaAte()) - Date.now();
+      if (espera <= 0) break;
+      await sono(espera);
+    }
+    try { localStorage.setItem('clk-ultima-busca', String(Date.now())); } catch {}
+  };
+
+  const api = async (caminho) => {
+    await esperarVez();
+    // a pessoa pode ter desligado a tela enquanto a busca esperava a vez
+    if (desligadaAqui()) throw new Error('cartinha-likes: tela desligada, busca cancelada');
+    const chaveApi = await comPrazo(pegarToken(), 15000, 'token');
+    const r = await comPrazo(fetchOriginal(API + caminho, { headers: { Authorization: 'Bearer ' + chaveApi } }), 15000, caminho);
+    if (r.status === 429) pausar(r);
+    if (r.status === 401) token = null; // venceu: pega outro na próxima
+    if (!r.ok) throw new Error('cartinha-likes: ' + r.status + ' em ' + caminho);
+    return comPrazo(r.json(), 15000, caminho);
+  };
+
+  // Fila de uma busca por vez. Antes de buscar, confere se alguma carta que precisa disso
+  // ainda está na tela; se a pessoa já saiu dali, a busca é descartada.
+  const fila = [];
+  let rodando = false;
+  // Na tela = já tem selo, ou o selo está esperando o próximo quadro para ser desenhado.
+  const naTela = (ks) => [...ks].some((k) =>
+    document.querySelector(`.clk-selo[data-k="${CSS.escape(k)}"]`)
+    || [...pedidos.values()].some((p) => p.k === k));
+  // Quem não é selo de carta (a média do leilão) diz por conta própria se ainda precisa e que prioridade tem.
+  const naFila = (ks, fn, { precisa, nota } = {}) => new Promise((ok, erro) => {
+    fila.push({ ks, fn, ok, erro, precisa, nota });
+    rodarFila();
+  });
+  // Quem passa na frente: carta visível agora e sem número nenhum; depois visível só para atualizar;
+  // depois o resto. Sem isso, quem rolava a tela esperava a vez de tudo o que já tinha passado.
+  const prioridade = (ks) => {
+    let melhor = 0;
+    for (const k of ks) {
+      const visivelAgora = [...document.querySelectorAll(`.clk-selo[data-k="${CSS.escape(k)}"]`)].some((s) => {
+        const r = s.getBoundingClientRect();
+        return r.height > 0 && r.bottom > 0 && r.top < innerHeight;
+      });
+      melhor = Math.max(melhor, (visivelAgora ? 2 : 0) + (stats.has(k) ? 0 : 1));
+    }
+    return melhor;
+  };
+  const tirarDaFila = () => {
+    let i = 0, nota = -1;
+    fila.forEach((x, n) => { const p = x.nota ? x.nota() : prioridade(x.ks); if (p > nota) { nota = p; i = n; } });
+    return fila.splice(i, 1)[0];
+  };
+  const falhas = new Set(); // cartas cuja busca deu erro ou foi pulada: não é "não existe", tenta de novo
+  const falhou = (ks) => (e) => { console.warn(e); for (const k of ks) falhas.add(k); };
+  const rodarFila = async () => {
+    if (rodando) return;
+    rodando = true;
+    while (fila.length) {
+      const { ks, fn, ok, erro, precisa } = tirarDaFila();
+      if (desligadaAqui() || !(precisa ? precisa() : naTela(ks))) { for (const k of ks) falhas.add(k); ok('pulado'); continue; }
+      try { ok(await fn()); } catch (e) { erro(e); }
+    }
+    rodando = false;
+  };
+
+  // Último recurso: a obra, em páginas de 60. Para em 5 páginas, para uma obra enorme não segurar a fila.
+  const quemPrecisaDaObra = new Map(); // work_id -> Set de chaves de cartas na tela
+  const buscarObra = (wid, k) => {
+    if (!quemPrecisaDaObra.has(wid)) quemPrecisaDaObra.set(wid, new Set());
+    quemPrecisaDaObra.get(wid).add(k);
+    const antiga = obrasBuscadas.get(wid);
+    if (antiga && Date.now() - antiga.em < TTL) return antiga.p;
+    const p = naFila(quemPrecisaDaObra.get(wid), async () => {
+      let pag = 1, total = 1;
+      do {
+        const d = await api(`/catalog?work_id=${wid}&page=${pag}&per_page=60`); // api() já espera a vez
+        varrer(d.entries);
+        total = d.total_pages || 1;
+        pag++;
+      } while (pag <= Math.min(total, 5));
+    }).then((res) => {
+      if (res === 'pulado') obrasBuscadas.delete(wid); // ninguém mais precisava: tenta de novo outra hora
+      else quemPrecisaDaObra.delete(wid);
+    }).catch((e) => { falhou(quemPrecisaDaObra.get(wid) || [k])(e); obrasBuscadas.delete(wid); });
+    obrasBuscadas.set(wid, { p, em: Date.now() });
+    return p;
+  };
+
+  // Lista de obras (pasta -> work_id), baixada no máximo uma vez por dia e guardada no banco.
+  let obrasP = null;
+  const idDaObra = async (pasta) => {
+    obrasP = obrasP || (async () => {
+      const db = await banco;
+      const guardada = db && await comPrazo(new Promise((ok) => {
+        const p = db.transaction('cartas').objectStore('cartas').get('#obras');
+        p.onsuccess = () => ok(p.result); p.onerror = () => ok(null);
+      }), 3000, 'IndexedDB').catch(() => null);
+      if (guardada && Date.now() - guardada.em < 24 * 3600 * 1000) return guardada.mapa;
+      const d = await api('/works');
+      const mapa = {};
+      for (const o of Array.isArray(d) ? d : d.works || d.items || []) mapa[o.slug] = o.id;
+      if (db) db.transaction('cartas', 'readwrite').objectStore('cartas').put({ k: '#obras', em: Date.now(), mapa });
+      return mapa;
+    })().catch((e) => { console.warn(e); return {}; }); // sem a lista, procura só pelo nome
+    return (await obrasP)[pasta];
+  };
+
+  // Sem o código do personagem: procura pelo nome (vem da pasta da imagem) dentro da obra. Só pelo nome,
+  // um nome comum ("shino" acha 169) pode cair fora da primeira página; por isso lê até 3.
+  const procurados = new Map(); // chave -> Promise (quem chegar depois espera a mesma busca)
+  const buscarPorNome = (k) => {
+    if (procurados.has(k)) return procurados.get(k);
+    const nome = k.split('/').pop().replace(/-/g, ' ');
+    const p = naFila([k], async () => {
+      const wid = await idDaObra(k.split('/')[3]);
+      const filtro = wid ? '&work_id=' + wid : '';
+      let pag = 1, total = 1;
+      do {
+        const d = await api(`/catalog?q=${encodeURIComponent(nome)}${filtro}&page=${pag}&per_page=60`);
+        varrer(d.entries);
+        total = d.total_pages || 1;
+        pag++;
+      } while (!stats.has(k) && pag <= Math.min(total, 3));
+      if (wid && !refs.has(k)) refs.set(k, { wid });
+    }).catch(falhou([k])).finally(() => procurados.delete(k));
+    procurados.set(k, p);
+    return p;
+  };
+
+  // Uma carta só, pelo código do personagem (o jogo já manda esse código nas telas de pacote,
+  // troca etc.): 1 busca, em vez de baixar a obra inteira.
+  const porPersonagem = new Map(); // character_id -> Promise
+  const buscarPersonagem = (cid, k) => {
+    if (porPersonagem.has(cid)) return porPersonagem.get(cid);
+    const p = naFila([k], async () => {
+      const d = await api(`/catalog?character_id=${encodeURIComponent(cid)}&page=1&per_page=60`);
+      varrer(d.entries);
+      // o código é certeiro: vale para esta carta mesmo que a imagem dela esteja em outra pasta
+      const e = (d.entries || []).find((x) => x.character_id === cid);
+      if (e && !fresco(k)) anotar({ ...e, photos: [], photos_thumb: [], image_thumb: null, image: 'https://cdn.cartinha.net' + encodeURI(k) + '/x.png' });
+    }).catch(falhou([k])).finally(() => porPersonagem.delete(cid));
+    porPersonagem.set(cid, p);
+    return p;
+  };
+
+  const fresco = (k) => { const s = stats.get(k); return s && Date.now() - s.em < TTL ? s : null; };
+  const resolver = async (k) => {
+    if (fresco(k)) return fresco(k);
+    let ref = refs.get(k);
+    // 1) pelo código do personagem, se o jogo já mandou
+    if (ref && ref.cid) {
+      await buscarPersonagem(ref.cid, k);
+      if (fresco(k)) return fresco(k);
+    }
+    // 2) pelo nome (vem da pasta da imagem); 3) em último caso, a obra inteira
+    if (!ref || !ref.wid) {
+      await buscarPorNome(k);
+      const achou = stats.get(k);
+      if (achou && Date.now() - achou.em < TTL) return achou;
+      ref = refs.get(k);
+    }
+    if (ref && ref.wid) await buscarObra(ref.wid, k);
+    return stats.get(k) || null;
+  };
+
+  // ---------- média de preço no Leilão (só leilões por selinhos) ----------
+  // A média sai das vendas encerradas, que o jogo mostra para todos (/auctions?status=closed), e só junta
+  // vendas da mesma versão da carta (acabamento, nível e foil). Conta só os últimos DIAS_VENDAS dias.
+  const DIAS_VENDAS = 10;
+  const JANELA_VENDAS = DIAS_VENDAS * 24 * 3600 * 1000;
+  const MAX_PAGINAS = 12;               // teto por personagem, para um muito vendido não segurar a fila
+  const POUCAS_VENDAS = 3;              // abaixo disso a etiqueta fica cinza
+  const TTL_VENDAS = 30 * 60 * 1000;    // depois de 30 min, mostra o guardado e atualiza por trás
+  const leiloes = new Map();            // id -> leilão aberto que a extensão já buscou
+  const vendas = new Map();             // character_id -> {em, paginas, completo, lista: [{id, preco, versao, em}]}
+  const vendasP = new Map();            // character_id -> Promise da busca em andamento
+  const vendasLidas = new Map();        // character_id -> Promise da leitura do banco
+  const vendasErro = new Map();         // character_id -> {n, ate}: espera antes de tentar de novo
+
+  const versaoDe = (c) => [c.finish || 'normal', c.level || 0, c.foil ? 'foil' : ''].join('|');
+  const anotarLeilao = (a) => {
+    if (!a || !a.id || !a.mode || !a.card || !a.card.character_id) return;
+    const c = a.card;
+    const ks = [c.image, c.image_thumb, c.special_image_2, c.special_image_2_thumb].filter(Boolean).map(chave).filter(Boolean);
+    leiloes.set(a.id, {
+      id: a.id, ks, cid: c.character_id, nome: c.character_name, wid: c.work && c.work.id, versao: versaoDe(c),
+      modo: a.mode, aberto: a.status === 'open', lance: a.top_bid_amount || 0, minimo: a.min_bid || 0,
+      vendedor: a.seller ? [a.seller.display_name, a.seller.nickname && '@' + a.seller.nickname].filter(Boolean) : [],
+      visto: Date.now(),
+    });
+  };
+  // O jogo faz as buscas dele fora do alcance do script. Então a lista de leilões abertos é pedida aqui,
+  // na mesma fila e no mesmo ritmo das outras. Cada lista só é pedida de novo depois de ESPERA_LISTA.
+  const ESPERA_LISTA = 45 * 1000;
+  const listas = new Map(); // caminho -> {em, rodando}
+  const listaEsfriando = (caminho) => {
+    const l = listas.get(caminho);
+    return !!l && (l.rodando || Date.now() - l.em < ESPERA_LISTA);
+  };
+  const buscarLista = (caminho, paginas, precisa, nota) => {
+    if (listaEsfriando(caminho)) return;
+    const estado = { em: Date.now(), rodando: true };
+    listas.set(caminho, estado);
+    naFila([], async () => {
+      for (let pag = 1, total = 1; pag <= Math.min(total, paginas); pag++) {
+        const d = await api(`/auctions?${caminho}&page=${pag}`);
+        (d.items || []).forEach(anotarLeilao);
+        total = d.total_pages || 1;
+      }
+      if (leiloes.size > 1500) for (const id of [...leiloes.keys()].slice(0, 500)) leiloes.delete(id);
+    }, { precisa, nota }).then((r) => { if (r === 'pulado') listas.delete(caminho); }, (e) => console.warn(e))
+      .finally(() => { estado.rodando = false; estado.em = Date.now(); agendar(); });
+  };
+  // A lista que está na tela (12 leilões) costuma resolver tudo de uma vez; o que sobrar vai pelo nome.
+  const procurarLeilao = (nome, ordem, precisa, nota) => {
+    const daVitrine = ordem && `order=${ordem}`;
+    if (daVitrine && !listaEsfriando(daVitrine)) buscarLista(daVitrine, 1, precisa, () => 4);
+    else if (daVitrine && listas.get(daVitrine).rodando) return;
+    else if (nome) buscarLista(`mode=coins&order=ending&q=${encodeURIComponent(nome)}`, 2, precisa, nota);
+  };
+
+  const lerVendas = (cid) => {
+    if (!vendasLidas.has(cid)) {
+      vendasLidas.set(cid, banco.then((db) => db && comPrazo(new Promise((ok) => {
+        const p = db.transaction('cartas').objectStore('cartas').get('#leilao:' + cid);
+        p.onsuccess = () => { if (p.result && p.result.dias === DIAS_VENDAS && !vendas.has(cid)) vendas.set(cid, p.result); ok(); };
+        p.onerror = () => ok();
+      }), 3000, 'IndexedDB')).catch(() => {}));
+    }
+    return vendasLidas.get(cid);
+  };
+  const daVersao = (cid, versao) => ((vendas.get(cid) || {}).lista || [])
+    .filter((v) => v.versao === versao && v.em >= Date.now() - JANELA_VENDAS);
+
+  // Uma página traz 12 leilões do personagem, do mais novo para o mais antigo: lê até passar da janela.
+  const faltaBuscar = (l) => {
+    const v = vendas.get(l.cid);
+    return !v || Date.now() - v.em > TTL_VENDAS || (!v.completo && v.paginas < MAX_PAGINAS);
+  };
+  const buscarVendas = (l, precisa, nota) => {
+    const erro = vendasErro.get(l.cid);
+    if (vendasP.has(l.cid) || (erro && (erro.n > 3 || erro.ate > Date.now()))) return;
+    const p = naFila([], async () => {
+      const antes = vendas.get(l.cid);
+      const vale = antes && Date.now() - antes.em <= TTL_VENDAS;
+      const pag = vale ? antes.paginas + 1 : 1;
+      const d = await api(`/auctions?status=closed&mode=coins&q=${encodeURIComponent(l.nome)}`
+        + (l.wid ? '&work_id=' + encodeURIComponent(l.wid) : '') + '&page=' + pag);
+      const porId = new Map(((antes && antes.lista) || []).map((v) => [v.id, v]));
+      for (const a of d.items || []) {
+        // cancelado também pode ter lance: só "sold" é venda
+        if (a.status !== 'sold' || a.mode !== 'coins' || !a.top_bid_amount || !a.card || a.card.character_id !== l.cid) continue;
+        porId.set(a.id, { id: a.id, preco: a.top_bid_amount, versao: versaoDe(a.card), em: Date.parse(a.settled_at || a.ends_at) || 0 });
+      }
+      const limite = Date.now() - JANELA_VENDAS;
+      const itens = d.items || [];
+      const ultimo = itens[itens.length - 1];
+      // Na atualização, se a página 1 já encosta no que estava guardado inteiro, não precisa ler o resto de novo.
+      const emendou = pag === 1 && antes && antes.completo && itens.some((a) => antes.lista.some((v) => v.id === a.id));
+      const novo = {
+        k: '#leilao:' + l.cid, dias: DIAS_VENDAS, em: vale ? antes.em : Date.now(), paginas: pag,
+        completo: !!emendou || !ultimo || pag >= (d.total_pages || 1) || Date.parse(ultimo.settled_at || ultimo.ends_at) < limite,
+        lista: [...porId.values()].filter((v) => v.em >= limite).sort((a, b) => b.em - a.em),
+      };
+      vendas.set(l.cid, novo);
+      vendasErro.delete(l.cid);
+      const db = await banco;
+      if (db) db.transaction('cartas', 'readwrite').objectStore('cartas').put(novo);
+    }, { precisa, nota }).catch((e) => {
+      console.warn(e);
+      const n = ((vendasErro.get(l.cid) || {}).n || 0) + 1;
+      vendasErro.set(l.cid, { n, ate: Date.now() + 10000 * n });
+      setTimeout(agendar, 10000 * n + 500);
+    }).finally(() => { vendasP.delete(l.cid); agendar(); });
+    vendasP.set(l.cid, p);
+  };
+
+  const resumoDe = (l) => {
+    const lista = daVersao(l.cid, l.versao);
+    if (!lista.length) return null;
+    const p = lista.map((v) => v.preco).sort((a, b) => a - b), m = p.length >> 1;
+    return {
+      n: p.length, media: Math.round(p.reduce((a, b) => a + b, 0) / p.length),
+      mediana: Math.round(p.length % 2 ? p[m] : (p[m - 1] + p[m]) / 2),
+      menor: p[0], maior: p[p.length - 1], ultimas: lista.slice(0, 5).map((v) => v.preco),
+    };
+  };
+  const num = (n) => Number(n).toLocaleString('pt-BR');
+  const selinhos = (n) => `<span class="moedas"><i class="moeda" aria-hidden="true"></i>${num(n)}</span>`;
+  const etiqueta = (l, r) => {
+    if (!l.aberto) return '';
+    if (!l.lance) return '<span class="clk-comp">sem lances ainda</span>';
+    const pct = Math.round((l.lance / r.media - 1) * 100);
+    const texto = Math.abs(pct) < 5 ? '≈ na média' : pct < 0 ? `▼ ${-pct}% abaixo` : `▲ ${num(pct)}% acima`;
+    const cor = r.n < POUCAS_VENDAS || Math.abs(pct) < 5 ? '' : pct < 0 ? ' clk-bom' : ' clk-caro';
+    return `<span class="clk-comp${cor}">${texto}</span>`;
+  };
+  const semMedia = (l) => {
+    if (vendasP.has(l.cid)) return pausaAte() > Date.now() ? '⏸' : '…';
+    return vendas.has(l.cid) && !faltaBuscar(l) ? 'sem vendas' : vendasErro.has(l.cid) ? '?' : '…';
+  };
+  const htmlDaGrade = (l) => {
+    const r = resumoDe(l);
+    return `<span class="clk-media__linha"><span>média${r ? ` <small>(${r.n})</small>` : ''}</span>`
+      + `<b>${r ? selinhos(r.media) : semMedia(l)}</b></span>` + (r ? etiqueta(l, r) : '');
+  };
+  const htmlDaJanela = (l) => {
+    const r = resumoDe(l);
+    if (!r) return `<small>Média nos leilões por selinhos, desta versão, nos últimos ${DIAS_VENDAS} dias: ${semMedia(l)}</small>`;
+    const lugar = (v) => r.maior === r.menor ? 50 : Math.max(0, Math.min(100, (v - r.menor) / (r.maior - r.menor) * 100));
+    const marca = (v, classe, nome) => `<i class="${classe}" style="left:${lugar(v).toFixed(1)}%" title="${nome}: ${num(v)}"></i>`;
+    const caixa = (nome, v) => `<span><small>${nome}</small><b>${selinhos(v)}</b></span>`;
+    return `<small>${r.n === 1 ? '1 venda' : `${r.n} vendas`} desta versão nos últimos ${DIAS_VENDAS} dias</small>`
+      + `<span class="clk-nums">${caixa('Média', r.media)}${caixa('Mediana', r.mediana)}${caixa('Menor', r.menor)}${caixa('Maior', r.maior)}</span>`
+      + (r.n > 1 ? `<span class="clk-regua">${marca(r.media, 'clk-r-media', 'Média')}${l.lance ? marca(l.lance, 'clk-r-lance', 'Lance atual') : ''}</span>`
+        + `<small class="clk-legenda"><span class="clk-l-media">média</span>${l.lance ? '<span class="clk-l-lance">lance atual</span>' : ''}</small>` : '')
+      + etiqueta(l, r)
+      + `<small>Preços, da mais recente: ${r.ultimas.map(num).join(' · ')}</small>`;
+  };
+
+  // Acha o leilão de um pedaço da tela: a imagem diz o personagem; quem vende ou o preço dizem qual leilão é
+  // (a mesma imagem serve para níveis e acabamentos diferentes, então só a imagem não basta).
+  const leilaoDe = (img, valor, ehVendedor) => {
+    const k = img && chave(img.currentSrc || img.src);
+    if (!k) return null;
+    let melhor = null, nota = 0;
+    for (const l of leiloes.values()) {
+      if (l.modo !== 'coins' || !l.ks.includes(k)) continue;
+      const n = (valor && (l.lance || l.minimo) === valor ? 1 : 0) + (l.vendedor.some(ehVendedor) ? 2 : 0);
+      if (n > nota || (n && n === nota && l.visto >= melhor.visto)) { melhor = l; nota = n; }
+    }
+    return melhor;
+  };
+  const numeroDe = (el) => el ? Number(el.textContent.replace(/\D/g, '')) || 0 : 0;
+  const porMedia = (pai, classe, html) => {
+    let el = pai.querySelector(':scope > .clk-media');
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'clk-media ' + classe;
+      pai.appendChild(el); // no fim, para não atrapalhar o jogo; quem põe no lugar é o "order" do CSS
+    }
+    if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
+  };
+  const tirarMedias = () => { for (const el of document.querySelectorAll('.clk-media')) el.remove(); };
+
+  const vagasVistas = new WeakSet();
+  const vagasNaTela = new Set();
+  const olheiroDeVagas = new IntersectionObserver((itens) => {
+    let entrou = false;
+    for (const it of itens) {
+      if (it.isIntersecting) { vagasNaTela.add(it.target); entrou = true; } else vagasNaTela.delete(it.target);
+    }
+    if (entrou) agendar();
+  }, { rootMargin: '100px' });
+  const mostrarMedia = (pai, classe, l, html, precisa, nota) => {
+    porMedia(pai, classe, html(l));
+    lerVendas(l.cid).then(() => {
+      if (!pai.isConnected || !mediaNoLeilao() || desligadaAqui()) return;
+      if (faltaBuscar(l)) buscarVendas(l, precisa, nota);
+      porMedia(pai, classe, html(l));
+    });
+  };
+  // Ordem de leitura: linha de cima primeiro, da esquerda para a direita. Cartas da mesma linha podem ter
+  // uns pixels de diferença (e os dois quadros da vitrine também), por isso a folga de 60 px.
+  const emOrdem = () => [...vagasNaTela].filter((v) => v.isConnected)
+    .map((v) => ({ v, r: (v.closest('.vaga') || v).getBoundingClientRect() }))
+    .sort((a, b) => Math.abs(a.r.top - b.r.top) > 60 ? a.r.top - b.r.top : a.r.left - b.r.left)
+    .map((x) => x.v);
+  // Calculada na hora de escolher a próxima busca: se a pessoa rolou a tela, vale a posição de agora.
+  const notaDaVaga = (v, base) => { const i = emOrdem().indexOf(v); return base - (i < 0 ? 99 : i) / 1000; };
+  const examinarLeilao = () => {
+    if (!mediaNoLeilao()) return;
+    for (const v of document.querySelectorAll('.leilao-vaga')) {
+      if (!vagasVistas.has(v)) { vagasVistas.add(v); olheiroDeVagas.observe(v); }
+    }
+    for (const v of vagasNaTela) if (!v.isConnected) { vagasNaTela.delete(v); olheiroDeVagas.unobserve(v); }
+    for (const v of emOrdem()) {
+      const preco = v.querySelector('.disputa .moedas'); // leilão por cartas não tem preço em selinhos
+      const vaga = v.closest('.vaga');
+      if (!preco || !vaga || !v.querySelector('.contagem .icone')) continue; // sem relógio = já encerrado
+      const valor = numeroDe(preco);
+      const quem = v.querySelector('.leilao-vaga__quem > span:not(.avatar)');
+      const vendedor = quem && quem.textContent.trim();
+      const precisa = () => mediaNoLeilao() && vagasNaTela.has(v) && v.isConnected;
+      const l = leilaoDe(vaga.querySelector('img[src*="/images/"]'), valor, (n) => n === vendedor);
+      if (!l) {
+        const abrir = vaga.querySelector('.vaga__abrir');
+        const nome = ((abrir && abrir.getAttribute('aria-label')) || '').replace(/^Leilão de /, '');
+        const quadro = v.closest('.leilao-painel');
+        const ordem = !quadro ? 'ending' : ([...quadro.parentElement.children].indexOf(quadro) === 0 ? 'ending' : 'recent');
+        procurarLeilao(nome, ordem, precisa, () => notaDaVaga(v, 2.9));
+        continue;
+      }
+      // o lance vem da tela, que o jogo mantém em dia
+      const agora = { ...l, aberto: true, lance: /começa em/.test(v.querySelector('.disputa').textContent) ? 0 : valor };
+      vaga.dataset.clkLeilao = l.id;
+      mostrarMedia(v, 'clk-media--grade', agora, htmlDaGrade, precisa, () => notaDaVaga(v, vendas.has(l.cid) ? 0.5 : 2.9));
+    }
+    const lado = document.querySelector('.leilao-detalhe .leilao-detalhe__lado');
+    const pilulas = lado && lado.querySelector('.detalhe__pilulas');
+    if (pilulas && /Por selinhos/.test(pilulas.textContent)) {
+      const precisa = () => mediaNoLeilao() && lado.isConnected;
+      const img = lado.closest('.leilao-detalhe').querySelector('.leilao-detalhe__carta img[src*="/images/"]');
+      const topo = numeroDe(lado.querySelector('.lances__item:not(.is-anulado) .moedas'));
+      const clicado = leiloes.get(ultimoAberto);
+      const l = clicado && img && clicado.ks.includes(chave(img.currentSrc || img.src)) ? clicado
+        : leilaoDe(img, topo, (n) => lado.textContent.includes(n));
+      if (l) {
+        const agora = { ...l, aberto: /Aberto/.test(pilulas.textContent), lance: topo };
+        mostrarMedia(lado, 'clk-media--janela', agora, htmlDaJanela, precisa, () => 5);
+      } else {
+        const nome = lado.querySelector('.detalhe__nome');
+        procurarLeilao(nome && nome.textContent.trim(), null, precisa, () => 5);
+      }
+    }
+  };
+  // Clicou numa carta da grade: a janela que abrir é desse leilão.
+  let ultimoAberto = null;
+  document.addEventListener('click', (ev) => {
+    const vaga = ev.target.closest && ev.target.closest('.vaga');
+    if (vaga && vaga.querySelector('.leilao-vaga')) ultimoAberto = vaga.dataset.clkLeilao || null;
+  }, true);
+  // Lance novo só troca o número na tela, o que não dispara o examinar: confere a cada 3 s (sem busca, se já tem os dados).
+  setInterval(() => {
+    if (!document.hidden && !desligadaAqui() && (vagasNaTela.size || document.querySelector('.leilao-detalhe'))) examinarLeilao();
+  }, 3000);
+
+  // ---------- tela ----------
+  // --clk-z desfaz a escala da carta (algumas telas desenham a carta grande e reduzem com transform),
+  // para o selo ter sempre o mesmo tamanho na tela.
+  const css = `
+    .clk-selo{--clk-z:1;position:absolute;z-index:5;display:flex;flex-wrap:wrap;justify-content:center;
+      left:calc(3px*var(--clk-z));right:calc(3px*var(--clk-z));bottom:calc(3px*var(--clk-z));
+      gap:calc(1px*var(--clk-z)) calc(6px*var(--clk-z));padding:calc(2px*var(--clk-z)) calc(4px*var(--clk-z));
+      border-radius:calc(6px*var(--clk-z));background:rgba(0,0,0,.85);color:#fff;
+      font:700 calc(12px*var(--clk-z))/1.2 system-ui,sans-serif;pointer-events:auto}
+    .clk-selo span{white-space:nowrap}
+    .clk-selo .clk-q{color:#ff6b9a}.clk-selo .clk-o{color:#c9a7ff}.clk-selo .clk-t{color:#9fd4ff}
+    .clk-selo.clk-desejos{font-size:calc(10px*var(--clk-z));letter-spacing:-.2px;
+      gap:0 calc(4px*var(--clk-z));padding:calc(2px*var(--clk-z)) calc(2px*var(--clk-z))}
+    .clk-selo.clk-compacto{font-size:calc(9px*var(--clk-z));letter-spacing:-.2px;gap:0 calc(4px*var(--clk-z));
+      flex-wrap:nowrap;overflow:hidden;padding:calc(1px*var(--clk-z)) calc(2px*var(--clk-z))}
+    .clk-selo.clk-mini{font-size:calc(9px*var(--clk-z));gap:0 calc(3px*var(--clk-z));
+      left:calc(1px*var(--clk-z));right:calc(1px*var(--clk-z))}
+    .clk-selo.clk-mini .clk-t{display:none}
+    .clk-selo.clk-mini.clk-semobra .clk-t{display:inline}
+    .clk-selo.clk-pilha{flex-direction:column;flex-wrap:nowrap;align-items:center;left:0;right:0;gap:0;
+      font-size:calc(8px*var(--clk-z));line-height:1.15;letter-spacing:-.2px;padding:calc(1px*var(--clk-z)) 0;
+      border-radius:calc(3px*var(--clk-z))}
+    .clk-selo.clk-pilha .clk-t{display:inline}
+    .clk-selo.clk-carregando{opacity:.55}
+    .clk-selo.clk-vertical{left:auto;right:calc(3px*var(--clk-z));top:50%;bottom:auto;transform:translateY(-50%);
+      flex-direction:column;flex-wrap:nowrap;align-items:flex-end;gap:calc(1px*var(--clk-z));
+      padding:calc(3px*var(--clk-z)) calc(4px*var(--clk-z))}
+    .clk-media{order:1;display:grid;gap:6px;min-width:0;color:var(--tinta-2);font-weight:600}
+    .leilao-vaga>.leilao-vaga__quem,.leilao-vaga>.leilao-vaga__meu{order:2}
+    .clk-media--grade{border-top:1px solid var(--linha);padding-top:6px;font-size:12px}
+    .clk-media__linha{display:flex;justify-content:space-between;align-items:center;gap:6px;white-space:nowrap}
+    .clk-media b{color:var(--tinta)}
+    .clk-comp{justify-self:start;white-space:nowrap;max-width:100%;box-sizing:border-box;border-radius:99px;padding:2px 8px;font-size:11.5px;
+      font-weight:700;background:var(--painel-3);color:var(--tinta-2)}
+    .clk-comp.clk-bom{background:var(--ok-fraco);color:var(--ok)}
+    .clk-comp.clk-caro{background:var(--erro-fraco);color:var(--erro)}
+    .clk-media--janela{background:var(--painel-2);border:1px solid var(--linha);border-radius:14px;padding:12px 14px;gap:10px}
+    .clk-media--janela small{font-size:12px}
+    .clk-nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:8px}
+    .clk-nums>span{display:grid;gap:2px}.clk-nums b{font-size:16px}
+    .clk-regua{position:relative;display:block;height:6px;border-radius:9px;background:var(--painel-3);margin:4px 0}
+    .clk-regua i{position:absolute;top:-4px;width:4px;height:14px;margin-left:-2px;border-radius:2px;background:var(--tinta-2)}
+    .clk-regua i.clk-r-lance{background:var(--ok)}
+    .clk-legenda{display:flex;gap:14px}
+    .clk-legenda span::before{content:'';display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;background:var(--tinta-2)}
+    .clk-legenda .clk-l-lance::before{background:var(--ok)}
+    .leilao-detalhe__lado>:is(.dar-lance,.secao__titulo,.lances,.leilao__vazio,.leilao__nota,.leilao__cancelar){order:2}
+  `;
+  const porCss = () => {
+    if (document.getElementById('clk-css')) return;
+    const st = document.createElement('style');
+    st.id = 'clk-css';
+    st.textContent = css;
+    (document.head || document.documentElement).appendChild(st);
+  };
+
+  const ignorar = () => IGNORAR.some((r) => r.test(location.pathname));
+
+  // Topo (na tela) da marca mais alta que o jogo põe na metade de baixo da imagem, ou null.
+  // Pequenas marcas (coração, nível, pílula do nome) contam pela caixa; .mini__nome tem um
+  // degradê alto, então conta pelo texto.
+  const topoDasMarcas = (img, pai) => {
+    const raiz = img.closest('.opcao') || img.closest('.mini, article');
+    if (!raiz) return null;
+    const ri = img.getBoundingClientRect();
+    if (!ri.height) return null;
+    let topo = null;
+    const considerar = (t) => { if (topo === null || t < topo) topo = t; };
+    for (const el of raiz.querySelectorAll('*')) {
+      if (el === img || el.closest('.clk-selo') || el.contains(img) || el.contains(pai)) continue;
+      if (el.closest('svg') && el.tagName.toLowerCase() !== 'svg') continue;
+      let r;
+      if (el.classList.contains('mini__nome')) {
+        if (!el.textContent.trim()) continue;
+        const faixa = document.createRange();
+        faixa.selectNodeContents(el);
+        r = faixa.getBoundingClientRect();
+      } else {
+        r = el.getBoundingClientRect();
+      }
+      if (!r.height || !r.width) continue;
+      const naFaixaDeBaixo = r.top >= ri.top + ri.height * 0.55 && r.top < ri.bottom;
+      const pequena = r.height < ri.height * 0.35 && r.width < ri.width * 1.2;
+      const encostaNaImagem = r.right > ri.left && r.left < ri.right;
+      if (naFaixaDeBaixo && pequena && encostaNaImagem) considerar(r.top);
+    }
+    return topo;
+  };
+
+  // Desenho em lotes, uma vez por quadro: primeiro mede todas as cartas (só leitura), depois
+  // escreve todos os selos (só escrita). Misturar as duas coisas obriga o navegador a recalcular
+  // a página a cada carta, e era isso que travava telas com muitas cartas.
+  // A medida (tamanho, escala, altura do selo) fica guardada por imagem: só mede de novo se a
+  // imagem ou o layout mudar.
+  const medidas = new WeakMap(); // img -> {largura, escala, bottom, layout, src}
+  const pedidos = new Map();     // img -> {k, s}
+  let desenhoMarcado = false;
+  const desenhar = (img, k, s) => {
+    if (desligadaAqui()) return;
+    pedidos.set(img, { k, s });
+    if (!desenhoMarcado) { desenhoMarcado = true; requestAnimationFrame(aplicarDesenhos); }
+  };
+
+  const medir = (img, pai) => {
+    const largura = img.getBoundingClientRect().width; // largura na tela
+    const escala = (pai.offsetWidth && pai.getBoundingClientRect().width / pai.offsetWidth) || 1;
+    let bottom = '';
+    // Horizontal: logo acima do que o jogo desenha na faixa de baixo da carta (nome, coração, nível...).
+    const topo = layout === 'vertical' ? null : topoDasMarcas(img, pai);
+    if (topo !== null) {
+      const rp = pai.getBoundingClientRect();
+      const dist = rp.bottom - topo;
+      // distância medida na tela; o selo mora dentro da escala da carta, então divide por ela
+      if (dist > 0 && dist < rp.height / 2) bottom = ((dist + 4) / escala).toFixed(1) + 'px';
+    }
+    return { largura, escala, bottom, layout, src: img.src };
+  };
+
+  const textoDoSelo = (k, s) => {
+    if (s === undefined) return { html: '…', title: '', carregando: true };
+    if (s === 'pausa') return { html: '⏸', title: 'O site pediu calma; tento de novo em instantes', carregando: true };
+    if (!s) return { html: '?', title: 'Não achei os números desta carta', carregando: false };
+    // Solo e Álbuns não são obras de verdade (o jogo nem deixa desejar a "obra inteira"):
+    // nelas o 📚 sai, e sobra espaço para o 👥 até nas cartas bem pequenas.
+    const semObra = obraSemSentido(k);
+    return {
+      semObra,
+      carregando: false,
+      html: `<span class="clk-q">♥ ${s.quer}</span>`
+        + (semObra ? '' : `<span class="clk-o">📚 ${s.obra}</span>`)
+        + `<span class="clk-t">👥 ${s.tem}</span>`,
+      title: `${s.nome || ''}\n♥ ${s.quer} querem este personagem`
+        + (semObra ? '' : `\n📚 ${s.obra} querem a obra inteira`)
+        + `\n👥 ${s.tem} têm`,
+    };
+  };
+
+  // Muitas telas fazem a carta entrar com animação (pacote revelado, janelas) e nem toda animação
+  // avisa quando acaba. Então, na primeira vez que uma carta é medida, ela é medida de novo em
+  // 0,4 s, 1,2 s e 3 s, quando já parou. São só 3 medidas a mais por carta, espalhadas no tempo.
+  const conferidas = new WeakSet();
+  const conferirDepois = (img) => {
+    if (conferidas.has(img)) return;
+    conferidas.add(img);
+    for (const ms of [400, 1200, 3000]) {
+      setTimeout(() => {
+        const selo = img.isConnected && img.parentElement && img.parentElement.querySelector(':scope > .clk-selo');
+        if (!selo || !selo.dataset.k) return;
+        medidas.delete(img);
+        desenhar(img, selo.dataset.k, 'manter');
+      }, ms);
+    }
+  };
+
+  function aplicarDesenhos() {
+    desenhoMarcado = false;
+    const lote = [...pedidos];
+    pedidos.clear();
+    if (desligadaAqui()) return;
+    // 1) só leituras
+    const prontos = [];
+    for (const [img, p] of lote) {
+      const pai = img.parentElement;
+      if (!pai || !img.isConnected) continue;
+      let m = medidas.get(img);
+      if (!m || m.layout !== layout || m.src !== img.src) {
+        m = medir(img, pai);
+        conferirDepois(img);
+        if (m.largura) medidas.set(img, m); // imagem ainda sem tamanho: mede de novo na próxima
+      }
+      const selo = pai.querySelector(':scope > .clk-selo');
+      const estatico = !selo && getComputedStyle(pai).position === 'static';
+      prontos.push({ pai, selo, m, estatico, k: p.k, s: p.s });
+    }
+    // 2) só escritas
+    for (let { pai, selo, m, estatico, k, s } of prontos) {
+      if (!selo) {
+        if (estatico) pai.style.position = 'relative';
+        selo = document.createElement('div');
+        selo.className = 'clk-selo';
+        pai.appendChild(selo);
+      }
+      if (selo.dataset.k !== k) selo.dataset.k = k;
+      const z = (1 / m.escala).toFixed(3);
+      if (selo.style.getPropertyValue('--clk-z') !== z) selo.style.setProperty('--clk-z', z);
+      // Lista de desejos: letra menor, para os três números caberem numa linha
+      selo.classList.toggle('clk-desejos', telaAtual() === '/desejos' && !pai.closest('.modal__caixa'));
+      selo.classList.toggle('clk-compacto', m.largura < 130); // letra um pouco menor
+      selo.classList.toggle('clk-mini', m.largura < 70);      // sem o 👥
+      // Resumo da troca: cartas minúsculas, então um número por linha
+      const pilha = m.largura < 60 && !!pai.closest('.resumo-troca');
+      selo.classList.toggle('clk-pilha', pilha);
+      selo.classList.toggle('clk-vertical', layout === 'vertical' && !pilha);
+      const bottom = pilha ? '0px' : m.bottom;
+      if (selo.style.bottom !== bottom) selo.style.bottom = bottom;
+      if (s === 'manter' && selo.innerHTML) continue;
+      const t = textoDoSelo(k, s === 'manter' ? stats.get(k) : s);
+      selo.classList.toggle('clk-carregando', t.carregando);
+      selo.classList.toggle('clk-semobra', !!t.semObra);
+      // só mexe no texto se mudou (cada mudança faz o navegador trabalhar)
+      if (selo.innerHTML !== t.html) selo.innerHTML = t.html;
+      if (selo.title !== t.title) selo.title = t.title;
+    }
+  }
+
+  // Cartas que se mexem (pacote revelado vira cada carta; modais abrem com animação): quando uma
+  // animação ou transição acaba, mede de novo as cartas dali e reposiciona o selo.
+  const remedir = (ev) => remedirEm(ev.target);
+  const remedirEm = (alvo) => {
+    if (!alvo || alvo.nodeType !== 1 || alvo.closest('.clk-selo')) return;
+    const selos = alvo.matches('.clk-selo') ? [] : alvo.querySelectorAll('.clk-selo');
+    const perto = alvo.closest('article, .mini, .opcao');
+    const todos = new Set(selos);
+    if (perto) for (const s of perto.querySelectorAll('.clk-selo')) todos.add(s);
+    for (const selo of todos) {
+      const img = selo.parentElement && selo.parentElement.querySelector(':scope > img');
+      const k = selo.dataset.k;
+      if (!img || !k) continue;
+      medidas.delete(img);
+      desenhar(img, k, 'manter'); // só reposiciona; o texto fica como está
+    }
+  };
+  document.addEventListener('transitionend', remedir, true);
+  document.addEventListener('animationend', remedir, true);
+
+  // Depois de trocar a opção do menu, redesenha os selos que já estão na tela.
+  const redesenharTodos = () => {
+    for (const selo of document.querySelectorAll('.clk-selo')) {
+      const img = selo.parentElement && selo.parentElement.querySelector(':scope > img');
+      const k = selo.dataset.k;
+      if (img && k) desenhar(img, k, stats.has(k) ? stats.get(k) : undefined);
+    }
+  };
+
+  // Liga/desliga pelo menu: desligada, a tela perde os selos e a fila descarta o que era dela.
+  const aplicarLigaDesliga = () => {
+    if (desligadaAqui()) {
+      for (const selo of document.querySelectorAll('.clk-selo')) selo.remove();
+      tirarMedias();
+    } else {
+      vistos = new WeakMap(); // reexamina as cartas que já estão na tela
+      agendar();
+    }
+  };
+
+  // Janela de montar a troca, aberta em qualquer tela. Desligada no menu, a lista de cartas não tem selo
+  // nem busca. O resumo ("Você dá" / "Você pede") fica sempre com selo: lá o jogo não mostra os números.
+  const janelaDeTroca = (el) => {
+    if (el.closest('.resumo-troca')) return false;
+    const j = el.closest('.modal__caixa');
+    return !!j && /^\s*Propor troca|Cartas na troca/.test(j.textContent);
+  };
+  const semSeloNaTroca = (el) => !seloNaTroca() && janelaDeTroca(el);
+  const aplicarSeloNaTroca = () => {
+    vistos = new WeakMap(); // descarta respostas a caminho e reexamina o que está na tela
+    if (!seloNaTroca()) {
+      for (const img of [...pedidos.keys()]) if (janelaDeTroca(img)) pedidos.delete(img);
+      for (const selo of document.querySelectorAll('.modal__caixa .clk-selo')) if (janelaDeTroca(selo)) selo.remove();
+    }
+    agendar();
+  };
+
+  let vistos = new WeakMap(); // img -> chave já tratada
+  const visivel = new IntersectionObserver((itens) => {
+    for (const it of itens) if (it.isIntersecting) { visivel.unobserve(it.target); tratar(it.target); }
+  }, { rootMargin: '200px' });
+
+  const tentativas = new WeakMap(); // img -> quantas vezes já tentou de novo
+  const tratar = (img) => {
+    if (desligadaAqui() || semSeloNaTroca(img)) return;
+    const k = chave(img.currentSrc || img.src);
+    if (!k) return;
+    vistos.set(img, k);
+    const seguir = () => {
+      if (vistos.get(img) !== k) return;
+      const s = stats.get(k);
+      desenhar(img, k, s || (pausaAte() > Date.now() ? 'pausa' : undefined)); // guardado aparece na hora, mesmo se antigo
+      if (s && Date.now() - s.em < TTL) return;
+      resolver(k).then((r) => {
+        if (vistos.get(img) !== k) return;
+        // Sem número por causa da pausa do site: mostra "⏸" e tenta de novo quando a pausa acabar.
+        if (!r && !s && pausaAte() > Date.now()) {
+          desenhar(img, k, 'pausa');
+          setTimeout(() => { if (img.isConnected && vistos.get(img) === k) tratar(img); }, pausaAte() - Date.now() + 1000);
+          return;
+        }
+        // Erro de rede ou busca pulada: tenta de novo, até 3 vezes, em vez de desistir com "?".
+        const n = tentativas.get(img) || 0;
+        if (!r && !s && falhas.delete(k) && n < 3) {
+          tentativas.set(img, n + 1);
+          setTimeout(() => { if (img.isConnected && vistos.get(img) === k) tratar(img); }, 10000 * (n + 1));
+          return;
+        }
+        desenhar(img, k, r || s || null);
+      });
+    };
+    if (stats.has(k)) seguir();
+    else { desenhar(img, k, undefined); lerDoBanco(k).then(seguir, seguir); }
+  };
+
+  let ultimaTela = null;
+  const examinar = () => {
+    // O site troca de tela sem recarregar: ao mudar, refaz o menu (o "Desligar nesta tela" muda de tela).
+    if (telaAtual() !== ultimaTela) {
+      ultimaTela = telaAtual();
+      montarMenu();
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); }
+    }
+    if (desligadaAqui()) return;
+    // No Catálogo/Coleção a grade já tem os números: lá só as janelas (ex. "Propor troca") ganham selo.
+    const seletor = ignorar() ? '.modal__caixa img[src*="/images/"]' : 'img[src*="/images/"]';
+    porCss();
+    examinarLeilao();
+    for (const img of document.querySelectorAll(seletor)) {
+      // Sem selo: Chaveiro do perfil, Hall da fama e "Obras e grupos novos"
+      if (img.closest(SEM_SELO)) continue;
+      const k = chave(img.currentSrc || img.src);
+      if (!k || vistos.get(img) === k || semSeloNaTroca(img)) continue;
+      vistos.set(img, k);
+      visivel.observe(img);
+    }
+  };
+
+  let marcado = false;
+  function agendar() {
+    if (marcado) return;
+    marcado = true;
+    setTimeout(() => { marcado = false; examinar(); abrirQuemQuer(); }, 300);
+  }
+
+  const iniciar = () => {
+    // Só interessa quando entra elemento novo (fora dos selos) ou uma <img> troca de imagem.
+    // Texto mudando (ex. "há 1 minuto") e os próprios selos não disparam nada.
+    // Além disso, se algo aparece ou muda de classe dentro de uma carta que já tem selo (ex. o nome
+    // surgindo depois que a carta do pacote vira), essa carta é medida de novo (no máximo 1x por quadro).
+    const cartasParaMedir = new Set();
+    let medirMarcado = false;
+    const marcarCarta = (el) => {
+      const carta = el.closest && el.closest('article, .mini, .opcao');
+      if (!carta || !carta.querySelector('.clk-selo')) return;
+      cartasParaMedir.add(carta);
+      if (medirMarcado) return;
+      medirMarcado = true;
+      requestAnimationFrame(() => {
+        medirMarcado = false;
+        const lista = [...cartasParaMedir];
+        cartasParaMedir.clear();
+        for (const c of lista) remedirEm(c);
+      });
+    };
+    const relevante = (ms) => {
+      let novo = false;
+      for (const m of ms) {
+        const alvo = m.target;
+        if (alvo.nodeType !== 1 || alvo.closest('.clk-selo, .clk-media')) continue;
+        if (m.type === 'attributes') {
+          if (m.attributeName === 'src' && alvo.tagName === 'IMG') novo = true;
+          else if (m.attributeName === 'class' && !alvo.classList.contains('clk-selo')) marcarCarta(alvo);
+          continue;
+        }
+        for (const n of m.addedNodes) {
+          if (n.nodeType === 1 && !n.matches('.clk-selo, .clk-media')) { novo = true; marcarCarta(alvo); }
+        }
+      }
+      return novo;
+    };
+    new MutationObserver((ms) => { if (relevante(ms)) agendar(); }).observe(document.documentElement, {
+      childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'class'],
+    });
+    agendar();
+  };
+  // ---------- atalho: em "Quem tem", clicar na pessoa já abre a tela de propor troca ----------
+  // Aciona o próprio "Propor troca" do jogo; nada é enviado. Clicar na seta ("1 cópia") continua
+  // só abrindo a linha, para ver as cópias e o "Ver perfil".
+  const botaoPropor = (item) => [...item.querySelectorAll('.donos__menu button')]
+    .find((b) => b.textContent.trim() === 'Propor troca');
+  // Quando a tela de troca aparece, recolhe a linha: ao voltar para a lista ela já está fechada.
+  const trocaAberta = () => [...document.querySelectorAll('.modal__caixa')]
+    .some((j) => /^\s*Propor troca/.test(j.textContent));
+  const recolherDepois = (linha, limite = Date.now() + 10000) => {
+    if (!linha.isConnected || linha.getAttribute('aria-expanded') !== 'true' || Date.now() > limite) return;
+    if (!trocaAberta()) { setTimeout(() => recolherDepois(linha, limite), 50); return; }
+    const seta = linha.querySelector('.donos__direita'); // na seta, o atalho abaixo não reage
+    if (seta) seta.click();
+  };
+  const emAndamento = new WeakSet(); // evita acionar duas vezes num clique duplo
+  document.addEventListener('click', (ev) => {
+    const linha = ev.target.closest && ev.target.closest('.donos__linha');
+    if (!linha || ev.target.closest('.donos__direita, a, button, .tag')) return;
+    const janela = linha.closest('.modal__caixa, [role="dialog"]');
+    const item = linha.closest('.donos__item');
+    // A janela "Quem quer" usa as mesmas linhas; lá o clique fica como é.
+    if (!item || !janela || !/^\s*Quem tem/.test(janela.textContent)) return;
+    const aberta = linha.getAttribute('aria-expanded') === 'true';
+    if (aberta || emAndamento.has(item)) { ev.preventDefault(); ev.stopPropagation(); }
+    if (emAndamento.has(item)) return;
+    emAndamento.add(item);
+    setTimeout(() => emAndamento.delete(item), 1000);
+    // Linha fechada: o clique segue para o jogo, que abre a linha e cria o botão logo depois.
+    const limite = Date.now() + 1000;
+    const acionar = () => {
+      const b = item.isConnected && botaoPropor(item);
+      if (b) { if (!b.disabled) { b.click(); recolherDepois(linha); } return; }
+      if (item.isConnected && Date.now() < limite) setTimeout(acionar, 30);
+    };
+    setTimeout(acionar, 0);
+  }, true);
+
+  // ---------- "Quem quer": os perfis visíveis abrem sozinhos ----------
+  // Abrir um perfil faz o jogo buscar as cartas daquela pessoa (1 busca). Por isso só abre
+  // quem está visível na janela, um de cada vez (abrir a lista toda fez o site pedir confirmação de humano), com INTERVALO_PERFIL entre eles, na mesma fila dos selos e com a mesma pausa do 429.
+  const jaAbertos = new WeakSet(); // cada linha abre sozinha uma vez só: se a pessoa fechar, fica fechada
+  let abrindo = false;
+  const linhasQuemQuer = () => {
+    const janela = [...document.querySelectorAll('.modal__caixa')].find((j) => /^\s*Quem quer/.test(j.textContent));
+    return janela ? [...janela.querySelectorAll('.donos__linha')] : [];
+  };
+  const linhaVisivel = (linha) => {
+    const corpo = linha.closest('.modal__corpo') || linha.closest('.modal__caixa');
+    if (!corpo) return false;
+    const r = linha.getBoundingClientRect(), c = corpo.getBoundingClientRect();
+    return r.height > 0 && r.bottom > Math.max(c.top, 0) && r.top < Math.min(c.bottom, innerHeight);
+  };
+  // Fechou a janela, acabou: sem linhas, a abertura para.
+  const proximaLinha = () => {
+    const faltam = linhasQuemQuer().filter((l) => !jaAbertos.has(l) && l.getAttribute('aria-expanded') !== 'true');
+    return faltam.find(linhaVisivel);
+  };
+  const abrirQuemQuer = async () => {
+    if (abrindo) return;
+    abrindo = true;
+    try {
+      while (abrirPerfis() && !desligadaAqui() && !document.hidden && proximaLinha()) {
+        await esperarVez(INTERVALO_PERFIL);
+        // escolhe só agora: enquanto esperava, a pessoa pode ter rolado ou fechado a janela
+        const linha = abrirPerfis() && !desligadaAqui() && proximaLinha();
+        if (!linha) break;
+        jaAbertos.add(linha);
+        linha.click();
+        // espera as cartas chegarem antes de abrir o próximo
+        const limite = Date.now() + 8000;
+        await sono(150);
+        while (linha.isConnected && Date.now() < limite
+          && linha.closest('.donos__item').querySelector('.rodando')) await sono(100);
+      }
+    } finally { abrindo = false; }
+  };
+  // Clique da pessoa numa linha: dali em diante quem manda nela é a pessoa.
+  document.addEventListener('click', (ev) => {
+    const linha = ev.isTrusted && ev.target.closest && ev.target.closest('.donos__linha');
+    if (linha) jaAbertos.add(linha);
+  }, true);
+  let rolagem = null;
+  document.addEventListener('scroll', (ev) => {
+    if (!ev.target.closest || !ev.target.closest('.modal__caixa')) return;
+    clearTimeout(rolagem);
+    rolagem = setTimeout(abrirQuemQuer, 300); // só quando a rolagem para
+  }, true);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) abrirQuemQuer(); });
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
+  else iniciar();
+})();
