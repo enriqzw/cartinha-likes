@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.34
+// @version      3.35
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -900,8 +900,9 @@
     'Cobriram o seu lance': (valor) => [valor ? 'Novo lance:' : 'Outra pessoa deu um lance maior', 'Os seus selinhos já voltaram para você.'],
     'Você levou a carta!': (valor) => [valor ? 'Por' : '', 'A carta já está no seu álbum.'],
     'Seu leilão terminou com venda': (valor, vendido) => vendido === undefined ? ['', 'O que você ganhou já está na sua conta.'] : [valor ? 'Vendida por' : '', valor ? 'Os selinhos já estão na sua carteira.' : 'A troca do leilão foi concluída.'],
-    'O leilão acabou': (valor, vendido) => vendido === undefined ? ['', 'Outra pessoa levou (ou ninguém levou). O que você ofereceu voltou para você.']
-      : [!vendido ? 'Ninguém levou' : valor ? 'Finalizado por' : 'Outra pessoa levou', (vendido && valor ? 'Outra pessoa levou. ' : '') + 'O que você ofereceu voltou para você.'],
+    // sem a resposta do site ainda, mostra o último lance que o script viu, com esse nome
+    'O leilão acabou': (valor, vendido) => vendido === undefined ? [valor ? 'Último lance visto:' : '', 'Outra pessoa levou (ou ninguém levou). O que você ofereceu voltou para você.']
+      : [!vendido ? 'Ninguém levou' : valor ? 'Vendida por' : 'Outra pessoa levou', (vendido && valor ? 'Outra pessoa levou. ' : '') + 'O que você ofereceu voltou para você.'],
     'Seu leilão terminou sem venda': () => ['', 'A carta voltou para você.'],
   };
   // Apelido de quem está jogando: vem do menu do jogo; se o menu não estiver na tela, pergunta uma vez por visita.
@@ -939,6 +940,9 @@
       };
       const verMediana = () => {
         if (!precisa()) return;
+        // as vendas lidas para a mediana podem já trazer este leilão, com o valor final
+        const venda = !lanceEmDia && leilao && ((vendas.get(leilao.cid) || {}).lista || []).find((v) => v.id === id);
+        if (venda) escrever(leilao.nome, leilao.foto, venda.preco, true);
         pintarExtras();
         if (!leilao || leilao.modo !== 'coins' || !mediaNoLeilao()) return;
         const l = { ...leilao, grade: true }; // como na grade: com 5 vendas da versão já basta
@@ -976,7 +980,8 @@
         lugar.appendChild(img);
       };
       // o aviso some em 9 s: esta busca passa na frente das outras
-      naFila([], () => api('/auctions/' + id), { precisa, nota: () => 10 }).then((a) => {
+      const pedir = () => naFila([], () => api('/auctions/' + id), { precisa, nota: () => 10 });
+      pedir().catch((e) => { if (!precisa()) throw e; return pedir(); }).then((a) => { // falhou: tenta mais uma vez
         if (!a || !a.card) return;
         anotarLeilao(a);
         anotar({ ...a.card, image: fotoDe(a.card) }); // com o código do personagem, a faixa de curtidas sai com 1 busca só
@@ -1001,10 +1006,56 @@
       const l = leiloes.get(id);
       if (l) {
         leilao = l;
-        escrever(l.nome, l.foto, 0);
+        escrever(l.nome, l.foto, l.modo === 'coins' && titulo.textContent.trim() === 'O leilão acabou' ? l.lance : 0);
         lerVendas(l.cid).then(pintarExtras);
       }
     }
+  };
+
+  // ---------- jogo da memória: cartas que a pessoa já virou ----------
+  // A frente só existe na página depois que a carta vira. O script guarda a imagem e a posição, e desenha a
+  // carta apagada no verso (que gira junto, então some sozinha quando a carta está virada para cima).
+  // Não vira cartas nem pergunta nada ao site.
+  const MEMORIA = 'clk-memoria';
+  // Rodadas às 0h, 8h, 14h e 20h de Brasília (UTC-3): o que foi visto numa não vale na outra.
+  const rodadaDaMemoria = () => {
+    const d = new Date(Date.now() - 3 * 3600 * 1000), h = d.getUTCHours();
+    return d.toISOString().slice(0, 10) + '/' + (h < 8 ? 0 : h < 14 ? 8 : h < 20 ? 14 : 20);
+  };
+  let lembradas = null; // posição -> endereço da imagem
+  const examinarMemoria = () => {
+    const cartas = [...document.querySelectorAll('.memoria__grade > .memoria__carta')];
+    if (!cartas.length) { lembradas = null; return; }
+    if (!lembradas) {
+      lembradas = {};
+      try {
+        const g = JSON.parse(localStorage.getItem(MEMORIA) || 'null');
+        if (g && g.rodada === rodadaDaMemoria() && g.total === cartas.length) lembradas = g.cartas;
+      } catch {}
+    }
+    const frentes = cartas.map((c) => c.querySelector('.memoria__face--frente img'));
+    // as 6 jogadas sobrando e nada virado: rodada nova
+    if (numeroDe(document.querySelector('.memoria__jogadas')) >= 6 && !frentes.some(Boolean)) lembradas = {};
+    frentes.forEach((img, i) => { if (img && (img.currentSrc || img.src)) lembradas[i] = img.currentSrc || img.src; });
+    try { localStorage.setItem(MEMORIA, JSON.stringify({ rodada: rodadaDaMemoria(), total: cartas.length, cartas: lembradas })); } catch {}
+    const vezes = {};
+    for (const src of Object.values(lembradas)) vezes[chave(src) || src] = (vezes[chave(src) || src] || 0) + 1;
+    cartas.forEach((carta, i) => {
+      const verso = carta.querySelector('.memoria__face--verso');
+      if (!verso) return;
+      let el = verso.querySelector(':scope > .clk-lembrada');
+      const src = lembradas[i];
+      if (!src) { if (el) el.remove(); return; }
+      if (!el) {
+        el = document.createElement('span');
+        el.className = 'clk-lembrada';
+        el.setAttribute('aria-hidden', 'true');
+        el.appendChild(document.createElement('img')).alt = '';
+        verso.appendChild(el);
+      }
+      if (el.firstChild.src !== src) el.firstChild.src = src;
+      el.toggleAttribute('data-par', vezes[chave(src) || src] > 1);
+    });
   };
 
   // ---------- tela ----------
@@ -1107,6 +1158,10 @@
     .clk-aviso-dados>small .clk-comp{padding:1px 7px;font-size:11px}
     .clk-aviso-dados>span .moedas{font-size:17px;font-weight:800;line-height:1.2;color:var(--marca-forte)}
     .clk-aviso-dados>small .moedas{font-size:13px;font-weight:700;color:var(--tinta)}
+    .clk-lembrada{position:absolute;inset:0;border-radius:inherit;overflow:hidden;background:var(--painel,#111);pointer-events:none}
+    .clk-lembrada>img{display:block;width:100%;height:100%;object-fit:cover;opacity:.5}
+    .clk-lembrada[data-par]>img{opacity:.85}
+    .clk-lembrada[data-par]::after{content:'';position:absolute;inset:0;border:4px solid var(--ok,#6fcf5f);border-radius:inherit}
     .clk-media{order:1;display:grid;gap:6px;min-width:0;color:var(--tinta-2);font-weight:600}
     /* Lance atual maior, só nas cartas em que a média aparece */
     .leilao-vaga:has(>.clk-media--grade) .disputa{gap:5px}
@@ -1494,6 +1549,7 @@
     aplicarAvisosNoTopo(); // relê a opção: ligada numa aba, vale nas outras
     examinarAvisos();
     examinarLeilao();
+    examinarMemoria();
     for (const img of document.querySelectorAll(seletor)) {
       // Sem selo: Chaveiro do perfil, Hall da fama e "Obras e grupos novos"
       if (img.closest(SEM_SELO)) continue;

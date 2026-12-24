@@ -5,7 +5,8 @@ Script para o Tampermonkey, não oficial, para o [cartinha.net](https://cartinha
 - **Nas cartas:** quantas pessoas querem o personagem (♥), quantas querem a obra (📚) e quantas têm (👥).
 - **No Leilão por selinhos:** a mediana das vendas da mesma versão da carta nos últimos 10 dias, comparada com o lance atual.
   Ao abrir o leilão, também mostra média, menor, maior, as últimas 15 vendas e a mediana e a média do nível 1.
-- **Nos avisos de leilão do jogo:** a carta, o personagem, o valor, o seu último lance e a mediana.
+- **Nos avisos de leilão do jogo:** a carta, o personagem, o valor (também quando outra pessoa levou), o seu último lance e a mediana.
+- **No Jogo da memória:** as cartas que você já virou na rodada continuam à vista, apagadas, e os pares já vistos ganham contorno verde.
 
 ## Instalar
 
