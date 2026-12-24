@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.23
+// @version      3.24
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -848,6 +848,15 @@
     .clk-selo.clk-resumo.clk-resumo .clk-t{display:block;color:#9fd4ff}
     .clk-selo.clk-resumo.clk-resumo.clk-antigo{font-family:system-ui,sans-serif}
     :has(>.clk-selo)>.mini__foil[style*="--clk-foil"]{top:auto!important;bottom:var(--clk-foil)!important;z-index:6}
+    /* Coluna do resumo da troca (só no computador, onde ela existe): cartas de 34 para 64 px, 4 por linha,
+       e a "Renda por janela" no pé da coluna, no espaço que sobrava */
+    @media (min-width:900px){
+      .escolha__lateral.resumo-troca{display:flex;flex-direction:column;align-items:stretch}
+      .escolha__lateral.resumo-troca>*{flex:none}
+      .escolha__lateral.resumo-troca>.resumo-troca__conta{margin-top:auto}
+      .escolha__lateral .resumo-troca__carta :is(.mini,.mini-selos){width:64px!important}
+      .escolha__lateral .resumo-troca__mais{width:64px;font-size:16px}
+    }
     .clk-aviso{position:fixed;z-index:89;left:16px;bottom:calc(var(--barra,0px) + 16px + var(--seguro-baixo,0px));box-sizing:border-box;
       max-width:min(440px,calc(100vw - 32px));display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px;border-radius:14px;
       background:var(--painel-3,#1f2026);border:1px solid var(--linha-forte,#ece6d329);box-shadow:var(--sombra-2,0 8px 30px #0009);
@@ -1090,7 +1099,7 @@
       selo.classList.toggle('clk-compacto', compacto); // faixa mais justa
       selo.classList.toggle('clk-mini', mini);         // sem o número de quem tem
       // Resumo da troca: cartas minúsculas, então só os números
-      const resumo = m.largura < 60 && !!pai.closest('.resumo-troca');
+      const resumo = m.largura < 80 && !!pai.closest('.resumo-troca');
       const mudouTexto = selo.classList.contains('clk-resumo') !== resumo; // ali o texto é outro
       selo.classList.toggle('clk-resumo', resumo);
       const bottom = resumo ? '0px' : m.bottom;
