@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.14
+// @version      3.15
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -27,6 +27,7 @@
   // 3) abertura automática dos perfis no "Quem quer"; começa desligada, porque o site acusou cliques automáticos
   // 4) selos na janela de montar a troca ("Propor troca"), onde o jogo passou a mostrar os números
   // 5) média de preço (em selinhos) dos personagens no Leilão
+  // 6) estilo do selo: pílulas iguais às do jogo ou o antigo (barra preta com emojis)
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
     try { return typeof GM_getValue === 'function' ? GM_getValue(nome, padrao) : padrao; } catch { return padrao; }
@@ -34,6 +35,7 @@
   const gmGravar = (nome, valor) => { try { if (typeof GM_setValue === 'function') GM_setValue(nome, valor); } catch {} };
 
   let layout = gmLer('layout', 'horizontal');
+  let estilo = gmLer('estilo', 'pilulas'); // ou 'antigo'
   const desligadas = new Set(gmLer('telasDesligadas', []));
   // A "tela" é o primeiro pedaço do endereço: /trocas, /desejos, /jogadores...
   const telaAtual = () => '/' + (location.pathname.split('/')[1] || '');
@@ -56,6 +58,14 @@
       : 'Selo: horizontal embaixo ✓  (mudar para vertical)', () => {
       layout = layout === 'vertical' ? 'horizontal' : 'vertical';
       gmGravar('layout', layout);
+      montarMenu();
+      redesenharTodos();
+    }));
+    menuIds.push(GM_registerMenuCommand(estilo === 'antigo'
+      ? 'Estilo do selo: antigo ✓  (mudar para pílulas)'
+      : 'Estilo do selo: pílulas ✓  (mudar para o antigo)', () => {
+      estilo = estilo === 'antigo' ? 'pilulas' : 'antigo';
+      gmGravar('estilo', estilo);
       montarMenu();
       redesenharTodos();
     }));
@@ -748,27 +758,49 @@
   // --clk-z desfaz a escala da carta (algumas telas desenham a carta grande e reduzem com transform),
   // para o selo ter sempre o mesmo tamanho na tela.
   const css = `
-    .clk-selo{--clk-z:1;position:absolute;z-index:5;display:flex;flex-wrap:wrap;justify-content:center;
+    /* Pílulas iguais às do jogo (.vaga__canto--querem / .opcao__querem-plaquinha), com as cores do tema dele.
+       --clk-f é o tamanho da letra, calculado para as três caberem numa linha; o resto acompanha em em. */
+    .clk-selo.clk-pilulas{--clk-z:1;--clk-f:12px;position:absolute;z-index:5;display:flex;flex-wrap:nowrap;justify-content:center;
+      left:0;right:0;bottom:calc(3px*var(--clk-z));gap:.25em;color:var(--tinta,#f2eddf);
+      font:700 calc(var(--clk-f)*var(--clk-z))/1 var(--fonte,"Outfit",system-ui,sans-serif);
+      font-variant-numeric:tabular-nums;pointer-events:none}
+    .clk-selo.clk-pilulas span{display:inline-flex;align-items:center;flex:none;gap:.25em;box-sizing:border-box;height:1.9em;
+      padding:0 .55em 0 .45em;border:calc(1px*var(--clk-z)) solid var(--linha-forte,#ece6d329);border-radius:99px;
+      background:var(--vidro,#000c);white-space:nowrap;pointer-events:auto}
+    .clk-selo.clk-pilulas svg{flex:none;width:1.08em;height:1.08em;color:#ff5c8a;fill:currentColor;stroke:none}
+    .clk-selo.clk-pilulas .clk-t svg{color:var(--tinta-2,#aca697);fill:none;stroke:currentColor;stroke-width:1.8px;
+      stroke-linecap:round;stroke-linejoin:round}
+    .clk-selo.clk-pilulas.clk-compacto{gap:.15em}
+    .clk-selo.clk-pilulas.clk-compacto span{height:1.7em;gap:.15em;padding:0 .3em 0 .25em}
+    .clk-selo.clk-pilulas.clk-mini .clk-t{display:none}
+    .clk-selo.clk-pilulas.clk-mini.clk-semobra .clk-t,.clk-selo.clk-pilulas.clk-pilha .clk-t{display:inline-flex}
+    .clk-selo.clk-pilulas.clk-pilha{flex-direction:column;align-items:center;gap:calc(1px*var(--clk-z))}
+    .clk-selo.clk-pilulas.clk-pilha span{height:1.35em}
+    .clk-selo.clk-pilulas.clk-carregando{opacity:.55}
+    .clk-selo.clk-pilulas.clk-vertical{left:auto;right:calc(3px*var(--clk-z));top:50%;bottom:auto;transform:translateY(-50%);
+      flex-direction:column;align-items:flex-end}
+    /* Estilo antigo (opção do menu): barra preta com emojis */
+    .clk-selo.clk-antigo{--clk-z:1;position:absolute;z-index:5;display:flex;flex-wrap:wrap;justify-content:center;
       left:calc(3px*var(--clk-z));right:calc(3px*var(--clk-z));bottom:calc(3px*var(--clk-z));
       gap:calc(1px*var(--clk-z)) calc(6px*var(--clk-z));padding:calc(2px*var(--clk-z)) calc(4px*var(--clk-z));
       border-radius:calc(6px*var(--clk-z));background:rgba(0,0,0,.85);color:#fff;
       font:700 calc(12px*var(--clk-z))/1.2 system-ui,sans-serif;pointer-events:auto}
-    .clk-selo span{white-space:nowrap}
-    .clk-selo .clk-q{color:#ff6b9a}.clk-selo .clk-o{color:#c9a7ff}.clk-selo .clk-t{color:#9fd4ff}
-    .clk-selo.clk-desejos{font-size:calc(10px*var(--clk-z));letter-spacing:-.2px;
+    .clk-selo.clk-antigo span{white-space:nowrap}
+    .clk-selo.clk-antigo .clk-q{color:#ff6b9a}.clk-selo.clk-antigo .clk-o{color:#c9a7ff}.clk-selo.clk-antigo .clk-t{color:#9fd4ff}
+    .clk-selo.clk-antigo.clk-desejos{font-size:calc(10px*var(--clk-z));letter-spacing:-.2px;
       gap:0 calc(4px*var(--clk-z));padding:calc(2px*var(--clk-z)) calc(2px*var(--clk-z))}
-    .clk-selo.clk-compacto{font-size:calc(9px*var(--clk-z));letter-spacing:-.2px;gap:0 calc(4px*var(--clk-z));
+    .clk-selo.clk-antigo.clk-compacto{font-size:calc(9px*var(--clk-z));letter-spacing:-.2px;gap:0 calc(4px*var(--clk-z));
       flex-wrap:nowrap;overflow:hidden;padding:calc(1px*var(--clk-z)) calc(2px*var(--clk-z))}
-    .clk-selo.clk-mini{font-size:calc(9px*var(--clk-z));gap:0 calc(3px*var(--clk-z));
+    .clk-selo.clk-antigo.clk-mini{font-size:calc(9px*var(--clk-z));gap:0 calc(3px*var(--clk-z));
       left:calc(1px*var(--clk-z));right:calc(1px*var(--clk-z))}
-    .clk-selo.clk-mini .clk-t{display:none}
-    .clk-selo.clk-mini.clk-semobra .clk-t{display:inline}
-    .clk-selo.clk-pilha{flex-direction:column;flex-wrap:nowrap;align-items:center;left:0;right:0;gap:0;
+    .clk-selo.clk-antigo.clk-mini .clk-t{display:none}
+    .clk-selo.clk-antigo.clk-mini.clk-semobra .clk-t{display:inline}
+    .clk-selo.clk-antigo.clk-pilha{flex-direction:column;flex-wrap:nowrap;align-items:center;left:0;right:0;gap:0;
       font-size:calc(8px*var(--clk-z));line-height:1.15;letter-spacing:-.2px;padding:calc(1px*var(--clk-z)) 0;
       border-radius:calc(3px*var(--clk-z))}
-    .clk-selo.clk-pilha .clk-t{display:inline}
-    .clk-selo.clk-carregando{opacity:.55}
-    .clk-selo.clk-vertical{left:auto;right:calc(3px*var(--clk-z));top:50%;bottom:auto;transform:translateY(-50%);
+    .clk-selo.clk-antigo.clk-pilha .clk-t{display:inline}
+    .clk-selo.clk-antigo.clk-carregando{opacity:.55}
+    .clk-selo.clk-antigo.clk-vertical{left:auto;right:calc(3px*var(--clk-z));top:50%;bottom:auto;transform:translateY(-50%);
       flex-direction:column;flex-wrap:nowrap;align-items:flex-end;gap:calc(1px*var(--clk-z));
       padding:calc(3px*var(--clk-z)) calc(4px*var(--clk-z))}
     .clk-media{order:1;display:grid;gap:6px;min-width:0;color:var(--tinta-2);font-weight:600}
@@ -875,19 +907,42 @@
     return { largura, escala, bottom, layout, src: img.src };
   };
 
+  // Ícones do próprio jogo: coracao, livro-coracao e amigos. Escritos como o navegador os devolve no
+  // innerHTML, para a comparação "só mexe se mudou" continuar valendo.
+  const icone = (lado, ...ds) => `<svg viewBox="0 0 ${lado} ${lado}" aria-hidden="true">${ds.map((d) => `<path d="${d}"></path>`).join('')}</svg>`;
+  const ICONE_QUER = icone(24, 'M12 20.5S3.5 15.4 3.5 9.2A4.7 4.7 0 0 1 12 6.6a4.7 4.7 0 0 1 8.5 2.6c0 6.2-8.5 11.3-8.5 11.3z');
+  const ICONE_OBRA = icone(256,
+    'M208,24H72A32,32,0,0,0,40,56V224a8,8,0,0,0,8,8H192a8,8,0,0,0,0-16H56a16,16,0,0,1,16-16H208a8,8,0,0,0,8-8V32A8,8,0,0,0,208,24Zm-8,160H72a31.82,31.82,0,0,0-16,4.29V56A16,16,0,0,1,72,40H200Z',
+    'M128,156s-42-23-42-52a21,21,0,0,1,42-6,21,21,0,0,1,42,6C170,133,128,156,128,156Z');
+  const ICONE_TEM = icone(24, 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16.5 4.3a3.5 3.5 0 0 1 0 6.4M18 14.2a6.5 6.5 0 0 1 3.5 5.8');
+
+  // Tamanho da letra (px na tela) para as pílulas caberem numa linha só na largura da carta.
+  // Em cada pílula, ícone, respiros e borda somam ~2,5em (1,9em na compacta) e cada algarismo ~0,62em.
+  const letraDoSelo = (s, semObra, largura, { compacto, mini, coluna }) => {
+    const maior = compacto ? 10 : 12;
+    if (coluna) return coluna === 'pilha' ? 8 : maior;
+    if (!s || typeof s !== 'object' || !largura) return maior;
+    const nums = [s.quer];
+    if (!semObra) nums.push(s.obra);
+    if (!mini || semObra) nums.push(s.tem);
+    const ems = nums.reduce((t, n) => t + String(n).length * 0.62 + (compacto ? 1.9 : 2.5), 0);
+    return Math.max(6, Math.min(maior, (largura - 4) / ems));
+  };
+
   const textoDoSelo = (k, s) => {
-    if (s === undefined) return { html: '…', title: '', carregando: true };
-    if (s === 'pausa') return { html: '⏸', title: 'O site pediu calma; tento de novo em instantes', carregando: true };
-    if (!s) return { html: '?', title: 'Não achei os números desta carta', carregando: false };
+    if (s === undefined) return { html: '<span>…</span>', title: '', carregando: true };
+    if (s === 'pausa') return { html: '<span>⏸</span>', title: 'O site pediu calma; tento de novo em instantes', carregando: true };
+    if (!s) return { html: '<span>?</span>', title: 'Não achei os números desta carta', carregando: false };
     // Solo e Álbuns não são obras de verdade (o jogo nem deixa desejar a "obra inteira"):
     // nelas o 📚 sai, e sobra espaço para o 👥 até nas cartas bem pequenas.
     const semObra = obraSemSentido(k);
+    const [quer, obra, tem] = estilo === 'antigo' ? ['♥ ', '📚 ', '👥 '] : [ICONE_QUER, ICONE_OBRA, ICONE_TEM];
     return {
       semObra,
       carregando: false,
-      html: `<span class="clk-q">♥ ${s.quer}</span>`
-        + (semObra ? '' : `<span class="clk-o">📚 ${s.obra}</span>`)
-        + `<span class="clk-t">👥 ${s.tem}</span>`,
+      html: `<span class="clk-q">${quer}${s.quer}</span>`
+        + (semObra ? '' : `<span class="clk-o">${obra}${s.obra}</span>`)
+        + `<span class="clk-t">${tem}${s.tem}</span>`,
       title: `${s.nome || ''}\n♥ ${s.quer} querem este personagem`
         + (semObra ? '' : `\n📚 ${s.obra} querem a obra inteira`)
         + `\n👥 ${s.tem} têm`,
@@ -942,18 +997,26 @@
       if (selo.dataset.k !== k) selo.dataset.k = k;
       const z = (1 / m.escala).toFixed(3);
       if (selo.style.getPropertyValue('--clk-z') !== z) selo.style.setProperty('--clk-z', z);
-      // Lista de desejos: letra menor, para os três números caberem numa linha
+      const compacto = m.largura < 130;
+      const mini = m.largura < 70;
+      selo.classList.toggle('clk-antigo', estilo === 'antigo');
+      selo.classList.toggle('clk-pilulas', estilo !== 'antigo');
+      // Só o estilo antigo usa: na Lista de desejos, letra menor para caber numa linha
       selo.classList.toggle('clk-desejos', telaAtual() === '/desejos' && !pai.closest('.modal__caixa'));
-      selo.classList.toggle('clk-compacto', m.largura < 130); // letra um pouco menor
-      selo.classList.toggle('clk-mini', m.largura < 70);      // sem o 👥
+      selo.classList.toggle('clk-compacto', compacto); // pílulas mais justas
+      selo.classList.toggle('clk-mini', mini);         // sem o número de quem tem
       // Resumo da troca: cartas minúsculas, então um número por linha
       const pilha = m.largura < 60 && !!pai.closest('.resumo-troca');
       selo.classList.toggle('clk-pilha', pilha);
       selo.classList.toggle('clk-vertical', layout === 'vertical' && !pilha);
       const bottom = pilha ? '0px' : m.bottom;
       if (selo.style.bottom !== bottom) selo.style.bottom = bottom;
+      const dados = s === 'manter' ? stats.get(k) : s;
+      const coluna = pilha ? 'pilha' : layout === 'vertical' ? 'vertical' : '';
+      const letra = letraDoSelo(dados, obraSemSentido(k), m.largura, { compacto, mini, coluna }).toFixed(1) + 'px';
+      if (selo.style.getPropertyValue('--clk-f') !== letra) selo.style.setProperty('--clk-f', letra);
       if (s === 'manter' && selo.innerHTML) continue;
-      const t = textoDoSelo(k, s === 'manter' ? stats.get(k) : s);
+      const t = textoDoSelo(k, dados);
       selo.classList.toggle('clk-carregando', t.carregando);
       selo.classList.toggle('clk-semobra', !!t.semObra);
       // só mexe no texto se mudou (cada mudança faz o navegador trabalhar)
