@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.30
+// @version      3.31
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -347,6 +347,20 @@
     return v > Date.now() + maximo ? 0 : v;
   };
   const pausaAte = () => horario('clk-pausa-ate', 15 * 60 * 1000);
+  // Quanto falta para a pausa acabar ("2:41"). O relógio abaixo atualiza o texto a cada segundo.
+  const faltaDaPausa = () => {
+    const seg = Math.ceil((pausaAte() - Date.now()) / 1000);
+    return seg > 0 ? `↻ ${Math.floor(seg / 60)}:${String(seg % 60).padStart(2, '0')}` : '…';
+  };
+  const htmlDaPausa = () => `<span class="clk-falta">${faltaDaPausa()}</span>`;
+  setInterval(() => {
+    if (document.hidden) return;
+    const marcas = document.querySelectorAll('.clk-falta');
+    if (!marcas.length) return;
+    const texto = faltaDaPausa();
+    // troca o valor do nó de texto, sem criar nós: assim não dispara o examinar
+    for (const m of marcas) if (m.firstChild && m.firstChild.data !== texto) m.firstChild.data = texto;
+  }, 1000);
   function pausar(resposta) {
     const pedida = Number(resposta && resposta.headers && resposta.headers.get('Retry-After')) * 1000 || PAUSA;
     const espera = Math.min(pedida, 14 * 60 * 1000);
@@ -660,7 +674,7 @@
     return `<span class="clk-comp${cor}">${texto}</span>`;
   };
   const semMedia = (l) => {
-    if (vendasP.has(l.cid)) return pausaAte() > Date.now() ? '⏸' : '…';
+    if (vendasP.has(l.cid)) return pausaAte() > Date.now() ? htmlDaPausa() : '…';
     return vendas.has(l.cid) && !faltaBuscar(l) ? '0 vendas' : vendasErro.has(l.cid) ? '?' : '…';
   };
   const htmlDaGrade = (l) => {
@@ -827,6 +841,7 @@
     .clk-selo.clk-novo.clk-mini .clk-t{display:none}
     .clk-selo.clk-novo.clk-mini.clk-semobra .clk-t{display:inline-flex}
     .clk-selo.clk-novo.clk-carregando{opacity:.55}
+    .clk-selo.clk-carregando.clk-carregando:has(.clk-falta){opacity:.9}
     /* Estilo antigo (opção do menu): barra preta com emojis */
     .clk-selo.clk-antigo{--clk-z:1;position:absolute;z-index:5;display:flex;flex-wrap:wrap;justify-content:center;
       left:calc(3px*var(--clk-z));right:calc(3px*var(--clk-z));bottom:calc(3px*var(--clk-z));
@@ -1055,7 +1070,7 @@
 
   const textoDoSelo = (k, s, resumo, abrevia = resumo) => {
     if (s === undefined) return { html: '<span>…</span>', title: '', carregando: true };
-    if (s === 'pausa') return { html: '<span>⏸</span>', title: 'O site pediu calma; tento de novo em instantes', carregando: true };
+    if (s === 'pausa') return { html: htmlDaPausa(), title: 'O site pediu calma; as buscas voltam sozinhas quando este tempo acabar', carregando: true };
     if (!s) return { html: '<span>?</span>', title: 'Não achei os números desta carta', carregando: false };
     // Solo e Álbuns não são obras de verdade (o jogo nem deixa desejar a "obra inteira"):
     // nelas o 📚 sai, e sobra espaço para o 👥 até nas cartas bem pequenas.
@@ -1229,7 +1244,7 @@
       if (s && Date.now() - s.em < TTL) return;
       resolver(k).then((r) => {
         if (vistos.get(img) !== k) return;
-        // Sem número por causa da pausa do site: mostra "⏸" e tenta de novo quando a pausa acabar.
+        // Sem número por causa da pausa do site: mostra quanto falta e tenta de novo quando a pausa acabar.
         if (!r && !s && pausaAte() > Date.now()) {
           desenhar(img, k, 'pausa');
           setTimeout(() => { if (img.isConnected && vistos.get(img) === k) tratar(img); }, pausaAte() - Date.now() + 1000);
