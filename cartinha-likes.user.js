@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.24
+// @version      3.25
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -848,6 +848,8 @@
     .clk-selo.clk-resumo.clk-resumo .clk-t{display:block;color:#9fd4ff}
     .clk-selo.clk-resumo.clk-resumo.clk-antigo{font-family:system-ui,sans-serif}
     :has(>.clk-selo)>.mini__foil[style*="--clk-foil"]{top:auto!important;bottom:var(--clk-foil)!important;z-index:6}
+    /* "Só para você ter a referência...": a única frase que o jogo põe nessa nota */
+    .resumo-troca__conta>.resumo-troca__nota{display:none}
     /* Coluna do resumo da troca (só no computador, onde ela existe): cartas de 34 para 64 px, 4 por linha,
        e a "Renda por janela" no pé da coluna, no espaço que sobrava */
     @media (min-width:900px){
@@ -856,6 +858,19 @@
       .escolha__lateral.resumo-troca>.resumo-troca__conta{margin-top:auto}
       .escolha__lateral .resumo-troca__carta :is(.mini,.mini-selos){width:64px!important}
       .escolha__lateral .resumo-troca__mais{width:64px;font-size:16px}
+    }
+    /* O ✓ do jogo ("Você tem este personagem") vira uma etiqueta verde "você tem". Em carta estreita, ou quando
+       disputaria o canto com os números do próprio jogo, o ✓ continua, só que em fundo verde */
+    :is(.mini-selos__tenho,.vaga__voce-tem){background:#1b8f5a;border-color:#ffffff59;color:#fff}
+    .mini-selos__desejo{background:#ff5c8a;border-color:#ffffff59;color:#a3123f} /* coração da lista de desejos */
+    .vaga__voce-tem{width:auto;border-radius:99px;padding:0 8px}
+    .vaga__voce-tem .icone{display:none}
+    .vaga__voce-tem::after{content:"você tem";font:700 11.5px/1 var(--fonte,"Outfit",system-ui,sans-serif);white-space:nowrap}
+    @container (width>=88px){
+      .mini-selos__tenho:not(.opcao:has(.opcao__querem) *){width:auto;border-radius:99px;padding:0 calc(var(--selo)*.3)}
+      .mini-selos__tenho:not(.opcao:has(.opcao__querem) *) .icone{display:none}
+      .mini-selos__tenho:not(.opcao:has(.opcao__querem) *)::after{content:"você tem";white-space:nowrap;
+        font:700 calc(var(--selo)*.46)/1 var(--fonte,"Outfit",system-ui,sans-serif)}
     }
     .clk-aviso{position:fixed;z-index:89;left:16px;bottom:calc(var(--barra,0px) + 16px + var(--seguro-baixo,0px));box-sizing:border-box;
       max-width:min(440px,calc(100vw - 32px));display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px;border-radius:14px;
@@ -994,8 +1009,8 @@
   // menos no resumo da troca, que vale para os dois.
   // No resumo da troca, de mil para cima abrevia (1,3 mil vira 1k); o número inteiro fica no título.
   const curto = (n) => n >= 1000 ? Math.floor(n / 1000) + 'k' : String(n);
-  const letraDoSelo = (s, semObra, largura, { compacto, mini, resumo }) => {
-    const maior = compacto ? 12 : 13;
+  const letraDoSelo = (s, semObra, largura, { compacto, mini, resumo, naTroca }) => {
+    const maior = naTroca ? 10 : compacto ? 12 : 13;
     if (!s || typeof s !== 'object' || !largura) return resumo ? 8 : 12;
     if (resumo) {
       const nums = semObra ? [s.quer, s.tem] : [s.quer, s.obra];
@@ -1019,7 +1034,7 @@
     if (foil.style.getPropertyValue('--clk-foil') !== v) foil.style.setProperty('--clk-foil', v);
   };
 
-  const textoDoSelo = (k, s, resumo) => {
+  const textoDoSelo = (k, s, resumo, abrevia = resumo) => {
     if (s === undefined) return { html: '<span>…</span>', title: '', carregando: true };
     if (s === 'pausa') return { html: '<span>⏸</span>', title: 'O site pediu calma; tento de novo em instantes', carregando: true };
     if (!s) return { html: '<span>?</span>', title: 'Não achei os números desta carta', carregando: false };
@@ -1027,7 +1042,7 @@
     // nelas o 📚 sai, e sobra espaço para o 👥 até nas cartas bem pequenas.
     const semObra = obraSemSentido(k);
     const [quer, obra, tem] = resumo ? ['', '', ''] : estilo === 'antigo' ? ['♥ ', '📚 ', '👥 '] : [ICONE_QUER, ICONE_OBRA, ICONE_TEM];
-    const n = resumo ? curto : String;
+    const n = abrevia ? curto : String;
     return {
       semObra,
       carregando: false,
@@ -1099,17 +1114,19 @@
       selo.classList.toggle('clk-compacto', compacto); // faixa mais justa
       selo.classList.toggle('clk-mini', mini);         // sem o número de quem tem
       // Resumo da troca: cartas minúsculas, então só os números
-      const resumo = m.largura < 80 && !!pai.closest('.resumo-troca');
+      // (no celular; no computador elas têm 64 px e cabem os ícones, com dois números)
+      const naTroca = m.largura < 80 && !!pai.closest('.resumo-troca');
+      const resumo = naTroca && m.largura < 50;
       const mudouTexto = selo.classList.contains('clk-resumo') !== resumo; // ali o texto é outro
       selo.classList.toggle('clk-resumo', resumo);
-      const bottom = resumo ? '0px' : m.bottom;
+      const bottom = naTroca ? '0px' : m.bottom;
       if (selo.style.bottom !== bottom) selo.style.bottom = bottom;
       const dados = s === 'manter' ? stats.get(k) : s;
-      const letra = letraDoSelo(dados, obraSemSentido(k), m.largura, { compacto, mini, resumo }).toFixed(1) + 'px';
+      const letra = letraDoSelo(dados, obraSemSentido(k), m.largura, { compacto, mini, resumo, naTroca }).toFixed(1) + 'px';
       if (selo.style.getPropertyValue('--clk-f') !== letra) selo.style.setProperty('--clk-f', letra);
       etiquetaFoil(pai, m, bottom, parseFloat(letra), { compacto, resumo, desejos });
       if (s === 'manter' && selo.innerHTML && !mudouTexto) continue;
-      const t = textoDoSelo(k, dados, resumo);
+      const t = textoDoSelo(k, dados, resumo, naTroca && (resumo || estilo === 'antigo')); // no antigo a letra não encolhe
       selo.classList.toggle('clk-carregando', t.carregando);
       selo.classList.toggle('clk-semobra', !!t.semObra);
       // só mexe no texto se mudou (cada mudança faz o navegador trabalhar)
