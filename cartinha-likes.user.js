@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.25
+// @version      3.26
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -859,19 +859,22 @@
       .escolha__lateral .resumo-troca__carta :is(.mini,.mini-selos){width:64px!important}
       .escolha__lateral .resumo-troca__mais{width:64px;font-size:16px}
     }
-    /* O ✓ do jogo ("Você tem este personagem") vira uma etiqueta verde "você tem". Em carta estreita, ou quando
-       disputaria o canto com os números do próprio jogo, o ✓ continua, só que em fundo verde */
+    /* Selos do jogo no canto da carta, com fundo colorido: ✓ de "Você tem este personagem" e coração da lista de desejos */
     :is(.mini-selos__tenho,.vaga__voce-tem){background:#1b8f5a;border-color:#ffffff59;color:#fff}
-    .mini-selos__desejo{background:#ff5c8a;border-color:#ffffff59;color:#a3123f} /* coração da lista de desejos */
-    .vaga__voce-tem{width:auto;border-radius:99px;padding:0 8px}
-    .vaga__voce-tem .icone{display:none}
-    .vaga__voce-tem::after{content:"você tem";font:700 11.5px/1 var(--fonte,"Outfit",system-ui,sans-serif);white-space:nowrap}
-    @container (width>=88px){
-      .mini-selos__tenho:not(.opcao:has(.opcao__querem) *){width:auto;border-radius:99px;padding:0 calc(var(--selo)*.3)}
-      .mini-selos__tenho:not(.opcao:has(.opcao__querem) *) .icone{display:none}
-      .mini-selos__tenho:not(.opcao:has(.opcao__querem) *)::after{content:"você tem";white-space:nowrap;
-        font:700 calc(var(--selo)*.46)/1 var(--fonte,"Outfit",system-ui,sans-serif)}
+    .mini-selos__desejo{background:#ff5c8a;border-color:#ffffff59;color:#a3123f}
+    /* Carta da lista de desejos: contorno rosa e o coração no topo direito, no lugar do nível. A fila de selos passa a
+       cobrir a carta inteira (não recebe cliques), para o coração ir ao topo e o ✓ ficar onde estava */
+    .mini-selos:has(.mini-selos__desejo)>.mini{outline:2.5px solid #ff5c8a}
+    .mini-selos__fila:has(>.mini-selos__desejo){top:0;right:0;align-items:flex-end}
+    .mini-selos__fila>.mini-selos__desejo{position:absolute;top:4px;right:4px}
+    /* o nível só sai onde ele fica no topo; FOIL e NOVO, que ficam embaixo dele, descem um pouco */
+    @container (width>90px){
+      .mini-selos:has(.mini-selos__desejo) .mini__nivel{display:none}
+      .mini-selos:has(.mini-selos__desejo) :is(.mini__foil,.mini__novo){top:31px}
+      .mini-selos:has(.mini-selos__desejo) .mini__novo.is-abaixo{top:47px}
     }
+    .escolha__grade .mini-selos:has(.mini-selos__desejo) .mini__nivel{display:none}
+    .escolha__grade .mini-selos:has(.mini-selos__desejo) .mini__foil{top:calc(clamp(16px,(100cqw + 7px)/3,24px) + 7px);bottom:auto}
     .clk-aviso{position:fixed;z-index:89;left:16px;bottom:calc(var(--barra,0px) + 16px + var(--seguro-baixo,0px));box-sizing:border-box;
       max-width:min(440px,calc(100vw - 32px));display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px;border-radius:14px;
       background:var(--painel-3,#1f2026);border:1px solid var(--linha-forte,#ece6d329);box-shadow:var(--sombra-2,0 8px 30px #0009);
@@ -949,7 +952,9 @@
         if (!el.textContent.trim()) continue;
         const faixa = document.createRange();
         faixa.selectNodeContents(el);
-        r = faixa.getBoundingClientRect();
+        // nome comprido, cortado com "…": o texto mede mais que a carta, então a largura vem da caixa
+        const texto = faixa.getBoundingClientRect(), caixa = el.getBoundingClientRect();
+        r = { top: texto.top, height: texto.height, left: caixa.left, right: caixa.right, width: caixa.width };
       } else {
         r = el.getBoundingClientRect();
       }
