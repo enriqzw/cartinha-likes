@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.18
+// @version      3.19
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -22,19 +22,18 @@
   pagina.__cartinhaLikes = true;
 
   // ---------- opções no menu do Tampermonkey (ficam salvas no próprio Tampermonkey) ----------
-  // 1) selo horizontal (embaixo) ou vertical (à direita)
-  // 2) desligar o script numa tela do site (ex. /trocas, /desejos): lá não busca nada nem mostra selo
-  // 3) abertura automática dos perfis no "Quem quer"; começa desligada, porque o site acusou cliques automáticos
-  // 4) selos na janela de montar a troca ("Propor troca"), onde o jogo passou a mostrar os números
-  // 5) média de preço (em selinhos) dos personagens no Leilão
-  // 6) estilo do selo: pílulas iguais às do jogo ou o antigo (barra preta com emojis)
+  // 1) desligar o script numa tela do site (ex. /trocas, /desejos): lá não busca nada nem mostra selo
+  // 2) abertura automática dos perfis no "Quem quer"; começa desligada, porque o site acusou cliques automáticos
+  // 3) selos na janela de montar a troca ("Propor troca"), onde o jogo passou a mostrar os números
+  // 4) média de preço (em selinhos) dos personagens no Leilão
+  // 5) estilo do selo: pílulas iguais às do jogo ou o antigo (barra preta com emojis)
+  // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
     try { return typeof GM_getValue === 'function' ? GM_getValue(nome, padrao) : padrao; } catch { return padrao; }
   };
   const gmGravar = (nome, valor) => { try { if (typeof GM_setValue === 'function') GM_setValue(nome, valor); } catch {} };
 
-  let layout = gmLer('layout', 'horizontal');
   let estilo = gmLer('estilo', 'pilulas'); // ou 'antigo'
   const desligadas = new Set(gmLer('telasDesligadas', []));
   // A "tela" é o primeiro pedaço do endereço: /trocas, /desejos, /jogadores...
@@ -48,19 +47,67 @@
 
   const mediaNoLeilao = () => gmLer('mediaNoLeilao', true) !== false;
 
+  // ---------- aviso de versão nova ----------
+  // Lê o número da versão no GitHub ao abrir o site e depois de hora em hora. Só avisa: quem instala é a
+  // pessoa, na tela do Tampermonkey (ou o próprio Tampermonkey, na atualização automática dele).
+  const ENDERECO = 'https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js';
+  const VERSAO = typeof GM_info !== 'undefined' && GM_info.script ? String(GM_info.script.version) : '';
+  const CHECAGEM = 3600 * 1000;
+  const maisNova = (a, b) => { // 3.10 é mais nova que 3.9
+    const x = a.split('.').map(Number), y = b.split('.').map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+    return false;
+  };
+  let sumirAviso = null;
+  const fecharAviso = () => { clearTimeout(sumirAviso); const el = document.querySelector('.clk-aviso'); if (el) el.remove(); };
+  const mostrarAviso = (texto, botoes = []) => {
+    fecharAviso();
+    porCss();
+    const el = document.createElement('div');
+    el.className = 'clk-aviso';
+    el.setAttribute('role', 'status');
+    const t = document.createElement('span');
+    t.textContent = texto;
+    el.append(t, ...botoes.map(([nome, aoClicar, link]) => {
+      const bt = document.createElement(link ? 'a' : 'button');
+      if (link) { bt.href = link; bt.target = '_blank'; bt.rel = 'noopener'; bt.className = 'clk-aviso__sim'; } else bt.type = 'button';
+      bt.textContent = nome;
+      bt.addEventListener('click', aoClicar);
+      return bt;
+    }));
+    document.body.appendChild(el);
+    if (!botoes.length) sumirAviso = setTimeout(fecharAviso, 5000);
+  };
+  const avisarVersao = (nova) => mostrarAviso(`Nova versão ${nova} do cartinha likes`, [
+    // o "depois" deixa o navegador abrir o link antes de o aviso mudar
+    ['Atualizar', () => setTimeout(() => mostrarAviso('Depois de confirmar no Tampermonkey, recarregue a página.', [
+      ['Recarregar', () => location.reload()], ['Fechar', fecharAviso],
+    ])), ENDERECO],
+    ['Agora não', () => { gmGravar('versaoIgnorada', nova); fecharAviso(); }],
+  ]);
+  let checouEm = 0;
+  const procurarVersao = async (pelaPessoa) => {
+    if (!VERSAO) return;
+    checouEm = Date.now();
+    try {
+      const resp = await fetch(ENDERECO, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+      const m = resp.ok && (await resp.text()).match(/^\/\/ @version\s+(\d+(?:\.\d+)*)\s*$/m);
+      if (!m) throw new Error('sem versão');
+      if (maisNova(m[1], VERSAO)) {
+        if (pelaPessoa || gmLer('versaoIgnorada', '') !== m[1]) avisarVersao(m[1]);
+      } else if (pelaPessoa) mostrarAviso(`Você já tem a versão mais recente (${VERSAO}).`);
+    } catch {
+      if (pelaPessoa) mostrarAviso('Não consegui consultar o GitHub agora. Tente de novo mais tarde.');
+    }
+  };
+  // Aba escondida não consulta; ao voltar para ela, consulta se já passou 1 h.
+  const checarVersao = () => { if (!document.hidden && Date.now() - checouEm >= CHECAGEM) procurarVersao(false); };
+
   let menuIds = [];
   const montarMenu = () => {
     if (!temMenu) return;
     if (typeof GM_unregisterMenuCommand === 'function') for (const id of menuIds) GM_unregisterMenuCommand(id);
     menuIds = [];
-    menuIds.push(GM_registerMenuCommand(layout === 'vertical'
-      ? 'Selo: vertical à direita ✓  (mudar para horizontal)'
-      : 'Selo: horizontal embaixo ✓  (mudar para vertical)', () => {
-      layout = layout === 'vertical' ? 'horizontal' : 'vertical';
-      gmGravar('layout', layout);
-      montarMenu();
-      redesenharTodos();
-    }));
     menuIds.push(GM_registerMenuCommand(estilo === 'antigo'
       ? 'Estilo do selo: antigo ✓  (mudar para pílulas)'
       : 'Estilo do selo: pílulas ✓  (mudar para o antigo)', () => {
@@ -100,6 +147,7 @@
       montarMenu();
       abrirQuemQuer(); // ligou com a janela aberta: já começa; desligou: não faz nada
     }));
+    if (VERSAO) menuIds.push(GM_registerMenuCommand(`Procurar atualização  (instalada: ${VERSAO})`, () => procurarVersao(true)));
   };
 
   const API = 'https://api.cartinha.net/v1';
@@ -779,8 +827,6 @@
     .clk-selo.clk-pilulas.clk-pilha{flex-direction:column;align-items:center;gap:calc(1px*var(--clk-z))}
     .clk-selo.clk-pilulas.clk-pilha span{height:1.35em}
     .clk-selo.clk-pilulas.clk-carregando{opacity:.55}
-    .clk-selo.clk-pilulas.clk-vertical{left:auto;right:calc(3px*var(--clk-z));top:50%;bottom:auto;transform:translateY(-50%);
-      flex-direction:column;align-items:flex-end}
     /* Estilo antigo (opção do menu): barra preta com emojis */
     .clk-selo.clk-antigo{--clk-z:1;position:absolute;z-index:5;display:flex;flex-wrap:wrap;justify-content:center;
       left:calc(3px*var(--clk-z));right:calc(3px*var(--clk-z));bottom:calc(3px*var(--clk-z));
@@ -802,9 +848,14 @@
       border-radius:calc(3px*var(--clk-z))}
     .clk-selo.clk-antigo.clk-pilha .clk-t{display:inline}
     .clk-selo.clk-antigo.clk-carregando{opacity:.55}
-    .clk-selo.clk-antigo.clk-vertical{left:auto;right:calc(3px*var(--clk-z));top:50%;bottom:auto;transform:translateY(-50%);
-      flex-direction:column;flex-wrap:nowrap;align-items:flex-end;gap:calc(1px*var(--clk-z));
-      padding:calc(3px*var(--clk-z)) calc(4px*var(--clk-z))}
+    .clk-aviso{position:fixed;z-index:89;left:16px;bottom:calc(var(--barra,0px) + 16px + var(--seguro-baixo,0px));box-sizing:border-box;
+      max-width:min(440px,calc(100vw - 32px));display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px;border-radius:14px;
+      background:var(--painel-3,#1f2026);border:1px solid var(--linha-forte,#ece6d329);box-shadow:var(--sombra-2,0 8px 30px #0009);
+      color:var(--tinta,#f2eddf);font:600 14px/1.35 var(--fonte,"Outfit",system-ui,sans-serif)}
+    .clk-aviso>span{margin-right:4px}
+    .clk-aviso>:is(a,button){font:inherit;font-size:13.5px;cursor:pointer;text-decoration:none;border-radius:10px;padding:7px 12px;
+      border:1px solid var(--linha-forte,#ece6d329);background:var(--painel-2,#15161a);color:var(--tinta,#f2eddf)}
+    .clk-aviso>.clk-aviso__sim{background:var(--gema,#cdb98a);color:var(--sobre-marca,#1d1505);border-color:transparent}
     .clk-media{order:1;display:grid;gap:6px;min-width:0;color:var(--tinta-2);font-weight:600}
     /* Lance atual maior, só nas cartas em que a média aparece */
     .leilao-vaga:has(>.clk-media--grade) .disputa{gap:5px}
@@ -890,8 +941,8 @@
   // escreve todos os selos (só escrita). Misturar as duas coisas obriga o navegador a recalcular
   // a página a cada carta, e era isso que travava telas com muitas cartas.
   // A medida (tamanho, escala, altura do selo) fica guardada por imagem: só mede de novo se a
-  // imagem ou o layout mudar.
-  const medidas = new WeakMap(); // img -> {largura, escala, bottom, layout, src}
+  // imagem mudar.
+  const medidas = new WeakMap(); // img -> {largura, escala, bottom, src}
   const pedidos = new Map();     // img -> {k, s}
   let desenhoMarcado = false;
   const desenhar = (img, k, s) => {
@@ -904,15 +955,15 @@
     const largura = img.getBoundingClientRect().width; // largura na tela
     const escala = (pai.offsetWidth && pai.getBoundingClientRect().width / pai.offsetWidth) || 1;
     let bottom = '';
-    // Horizontal: logo acima do que o jogo desenha na faixa de baixo da carta (nome, coração, nível...).
-    const topo = layout === 'vertical' ? null : topoDasMarcas(img, pai);
+    // Logo acima do que o jogo desenha na faixa de baixo da carta (nome, coração, nível...).
+    const topo = topoDasMarcas(img, pai);
     if (topo !== null) {
       const rp = pai.getBoundingClientRect();
       const dist = rp.bottom - topo;
       // distância medida na tela; o selo mora dentro da escala da carta, então divide por ela
       if (dist > 0 && dist < rp.height / 2) bottom = ((dist + 4) / escala).toFixed(1) + 'px';
     }
-    return { largura, escala, bottom, layout, src: img.src };
+    return { largura, escala, bottom, src: img.src };
   };
 
   // Ícones do próprio jogo: coracao, livro-coracao e amigos. Escritos como o navegador os devolve no
@@ -926,9 +977,9 @@
 
   // Tamanho da letra (px na tela) para as pílulas caberem numa linha só na largura da carta.
   // Em cada pílula, ícone, respiros e borda somam ~2,5em (1,9em na compacta) e cada algarismo ~0,62em.
-  const letraDoSelo = (s, semObra, largura, { compacto, mini, coluna }) => {
+  const letraDoSelo = (s, semObra, largura, { compacto, mini, pilha }) => {
     const maior = compacto ? 10 : 12;
-    if (coluna) return coluna === 'pilha' ? 8 : maior;
+    if (pilha) return 8;
     if (!s || typeof s !== 'object' || !largura) return maior;
     const nums = [s.quer];
     if (!semObra) nums.push(s.obra);
@@ -985,7 +1036,7 @@
       const pai = img.parentElement;
       if (!pai || !img.isConnected) continue;
       let m = medidas.get(img);
-      if (!m || m.layout !== layout || m.src !== img.src) {
+      if (!m || m.src !== img.src) {
         m = medir(img, pai);
         conferirDepois(img);
         if (m.largura) medidas.set(img, m); // imagem ainda sem tamanho: mede de novo na próxima
@@ -1016,12 +1067,10 @@
       // Resumo da troca: cartas minúsculas, então um número por linha
       const pilha = m.largura < 60 && !!pai.closest('.resumo-troca');
       selo.classList.toggle('clk-pilha', pilha);
-      selo.classList.toggle('clk-vertical', layout === 'vertical' && !pilha);
       const bottom = pilha ? '0px' : m.bottom;
       if (selo.style.bottom !== bottom) selo.style.bottom = bottom;
       const dados = s === 'manter' ? stats.get(k) : s;
-      const coluna = pilha ? 'pilha' : layout === 'vertical' ? 'vertical' : '';
-      const letra = letraDoSelo(dados, obraSemSentido(k), m.largura, { compacto, mini, coluna }).toFixed(1) + 'px';
+      const letra = letraDoSelo(dados, obraSemSentido(k), m.largura, { compacto, mini, pilha }).toFixed(1) + 'px';
       if (selo.style.getPropertyValue('--clk-f') !== letra) selo.style.setProperty('--clk-f', letra);
       if (s === 'manter' && selo.innerHTML) continue;
       const t = textoDoSelo(k, dados);
@@ -1198,6 +1247,9 @@
       childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'class'],
     });
     agendar();
+    checarVersao();
+    setInterval(checarVersao, 60 * 1000); // só consulta quando completar 1 h
+    document.addEventListener('visibilitychange', checarVersao);
   };
   // ---------- atalho: em "Quem tem", clicar na pessoa já abre a tela de propor troca ----------
   // Aciona o próprio "Propor troca" do jogo; nada é enviado. Clicar na seta ("1 cópia") continua
