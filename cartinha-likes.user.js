@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.27
+// @version      3.28
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -867,23 +867,25 @@
     /* Selos do jogo no canto da carta, com fundo colorido: ✓ de "Você tem este personagem" e coração da lista de desejos */
     :is(.mini-selos__tenho,.vaga__voce-tem){background:#1b8f5a;border-color:#ffffff59;color:#fff}
     .mini-selos__desejo{background:#ff5c8a;border-color:#ffffff59;color:#a3123f}
-    /* Carta da lista de desejos: contorno rosa e o coração no topo, perto da direita, sem o nível. A fila de selos passa a
-       cobrir a carta inteira (não recebe cliques), para o coração ir ao topo e o ✓ ficar onde estava */
+    /* Selos no topo da carta: o coração na quina direita, no lugar do nível, e o ✓ à esquerda dele. Para isso, a fila de
+       selos passa a cobrir a carta inteira (não recebe cliques). A carta da lista de desejos ganha contorno rosa */
     .mini-selos:has(.mini-selos__desejo)>.mini{outline:2.5px solid #ff5c8a}
-    /* Carta escolhida para a troca: no lugar do contorno do jogo, uma camada verde leve por cima da carta */
+    /* Carta escolhida para a troca: no lugar do contorno e da marca do jogo, uma camada verde leve por cima da carta */
     .opcao.is-ligada{box-shadow:none}
+    .opcao.is-ligada>.opcao__marca{display:none}
     .opcao.is-ligada::after{content:"";position:absolute;inset:0;z-index:2;border-radius:inherit;background:#2fd07a3d;pointer-events:none}
-    .mini-selos__fila:has(>.mini-selos__desejo){top:0;right:0;align-items:flex-end}
-    .mini-selos__fila>.mini-selos__desejo{position:absolute;top:4px;right:30px} /* ao lado da quina, que é da marca de carta escolhida */
-    @container (width<=90px){.mini-selos__fila>.mini-selos__desejo{right:25px}} /* carta pequena: sem encostar na sigla da obra */
+    .mini-selos__fila:has(>:is(.mini-selos__desejo,.mini-selos__tenho)){top:0;right:0;align-items:flex-end}
+    .mini-selos__fila>.mini-selos__desejo{position:absolute;top:4px;right:4px}
+    /* em carta muito pequena o ✓ fica embaixo, porque em cima não sobra espaço ao lado da sigla da obra */
+    @container (width>70px){.mini-selos__fila>.mini-selos__tenho{position:absolute;top:4px;right:calc(6px + var(--selo))}}
     /* o nível só sai onde ele fica no topo; FOIL e NOVO, que ficam embaixo dele, descem um pouco */
     @container (width>90px){
       .mini-selos:has(.mini-selos__desejo) .mini__nivel{display:none}
-      .mini-selos:has(.mini-selos__desejo) :is(.mini__foil,.mini__novo){top:31px}
-      .mini-selos:has(.mini-selos__desejo) .mini__novo.is-abaixo{top:47px}
+      .mini-selos:has(.mini-selos__desejo,.mini-selos__tenho) :is(.mini__foil,.mini__novo){top:31px}
+      .mini-selos:has(.mini-selos__desejo,.mini-selos__tenho) .mini__novo.is-abaixo{top:47px}
     }
     .escolha__grade .mini-selos:has(.mini-selos__desejo) .mini__nivel{display:none}
-    .escolha__grade .mini-selos:has(.mini-selos__desejo) .mini__foil{top:calc(clamp(16px,(100cqw + 7px)/3,24px) + 7px);bottom:auto}
+    .escolha__grade .mini-selos:has(.mini-selos__desejo,.mini-selos__tenho) .mini__foil{top:calc(clamp(16px,(100cqw + 7px)/3,24px) + 7px);bottom:auto}
     .clk-aviso{position:fixed;z-index:89;top:calc(12px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);box-sizing:border-box;
       width:max-content;max-width:min(760px,calc(100vw - 24px));display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;
       padding:10px 12px 10px 14px;border-radius:14px;background:var(--gema,#cdb98a);color:var(--sobre-marca,#1d1505);
