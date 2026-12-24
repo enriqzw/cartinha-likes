@@ -4,7 +4,7 @@ Script para o Tampermonkey, não oficial, para o [cartinha.net](https://cartinha
 
 - **Nas cartas:** quantas pessoas querem o personagem (♥), quantas querem a obra (📚) e quantas têm (👥).
 - **No Leilão por selinhos:** a média das vendas da mesma versão da carta nos últimos 10 dias, comparada com o lance atual.
-  Ao abrir o leilão, também mostra mediana, menor, maior e os últimos preços.
+  Ao abrir o leilão, também mostra mediana, menor, maior, as últimas 15 vendas e a média e a mediana do nível 1.
 
 ## Instalar
 

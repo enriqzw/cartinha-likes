@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.13
+// @version      3.14
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -476,6 +476,7 @@
   const vendasLidas = new Map();        // character_id -> Promise da leitura do banco
   const vendasErro = new Map();         // character_id -> {n, ate}: espera antes de tentar de novo
 
+  const NIVEL_1 = 'normal|1|'; // a carta comum nível 1, sem foil: referência embaixo da carta aberta
   const versaoDe = (c) => [c.finish || 'normal', c.level || 0, c.foil ? 'foil' : ''].join('|');
   const anotarLeilao = (a) => {
     if (!a || !a.id || !a.mode || !a.card || !a.card.character_id) return;
@@ -581,7 +582,7 @@
     return {
       n: p.length, media: Math.round(p.reduce((a, b) => a + b, 0) / p.length),
       mediana: Math.round(p.length % 2 ? p[m] : (p[m - 1] + p[m]) / 2),
-      menor: p[0], maior: p[p.length - 1], ultimas: lista.slice(0, 5).map((v) => v.preco),
+      menor: p[0], maior: p[p.length - 1], ultimas: lista.slice(0, 15).map((v) => v.preco),
     };
   };
   const num = (n) => Number(n).toLocaleString('pt-BR');
@@ -609,12 +610,25 @@
     const lugar = (v) => r.maior === r.menor ? 50 : Math.max(0, Math.min(100, (v - r.menor) / (r.maior - r.menor) * 100));
     const marca = (v, classe, nome) => `<i class="${classe}" style="left:${lugar(v).toFixed(1)}%" title="${nome}: ${num(v)}"></i>`;
     const caixa = (nome, v) => `<span><small>${nome}</small><b>${selinhos(v)}</b></span>`;
-    return `<small>${r.n === 1 ? '1 venda' : `${r.n} vendas`} desta versão nos últimos ${DIAS_VENDAS} dias</small>`
-      + `<span class="clk-nums">${caixa('Média', r.media)}${caixa('Mediana', r.mediana)}${caixa('Menor', r.menor)}${caixa('Maior', r.maior)}</span>`
-      + (r.n > 1 ? `<span class="clk-regua">${marca(r.media, 'clk-r-media', 'Média')}${l.lance ? marca(l.lance, 'clk-r-lance', 'Lance atual') : ''}</span>`
-        + `<small class="clk-legenda"><span class="clk-l-media">média</span>${l.lance ? '<span class="clk-l-lance">lance atual</span>' : ''}</small>` : '')
-      + etiqueta(l, r)
-      + `<small>Preços, da mais recente: ${r.ultimas.map(num).join(' · ')}</small>`;
+    const vendidas = `${r.n === 1 ? '1 venda' : `${r.n} vendas`} desta versão nos últimos ${DIAS_VENDAS} dias`;
+    return `<span class="clk-nums" title="${vendidas}">${caixa('Média', r.media)}${caixa('Mediana', r.mediana)}${caixa('Menor', r.menor)}${caixa('Maior', r.maior)}</span>`
+      + (r.n > 1 ? `<span class="clk-regua">${marca(r.media, 'clk-r-media', 'Média')}${l.lance ? marca(l.lance, 'clk-r-lance', 'Lance atual') : ''}</span>` : '')
+      + `<span class="clk-rodape">${etiqueta(l, r)}`
+      + (r.n > 1 ? `<small class="clk-legenda"><span class="clk-l-media">média</span>${l.lance ? '<span class="clk-l-lance">lance atual</span>' : ''}</small>` : '')
+      + '</span>';
+  };
+
+  // Embaixo da carta: média e mediana do personagem no nível 1, seja qual for a versão do leilão aberto,
+  // e depois as últimas vendas da versão aberta (as mesmas que entram no quadro principal).
+  const htmlDoNivel1 = (l) => {
+    const r = resumoDe({ cid: l.cid, versao: NIVEL_1 });
+    const linha = (nome, v) => `<span class="clk-linha"><span>${nome}</span><b>${v}</b></span>`;
+    const nivel1 = l.versao === NIVEL_1 ? '<small>Esta carta já é nível 1</small>' // seria repetir o quadro principal
+      : `<small>Nível 1, últimos ${DIAS_VENDAS} dias${r ? ` (${r.n})` : ''}</small>`
+        + (r ? linha('Média', selinhos(r.media)) + linha('Mediana', selinhos(r.mediana)) : linha('Média', semMedia(l)));
+    const desta = resumoDe(l);
+    return nivel1 + (desta ? '<small class="clk-hist">Últimas vendas desta versão</small>'
+      + `<span class="clk-ultimas" style="grid-template-rows:repeat(${Math.min(desta.ultimas.length, 8)},auto)" title="1 é a venda mais recente">${desta.ultimas.map((v, i) => `<span class="clk-venda"><i>${i + 1}.</i>${selinhos(v)}</span>`).join('')}</span>` : '');
   };
 
   // Acha o leilão de um pedaço da tela: a imagem diz o personagem; quem vende ou o preço dizem qual leilão é
@@ -632,7 +646,7 @@
   };
   const numeroDe = (el) => el ? Number(el.textContent.replace(/\D/g, '')) || 0 : 0;
   const porMedia = (pai, classe, html) => {
-    let el = pai.querySelector(':scope > .clk-media');
+    let el = pai.querySelector(':scope > .' + classe);
     if (!el) {
       el = document.createElement('div');
       el.className = 'clk-media ' + classe;
@@ -707,6 +721,12 @@
       if (l) {
         const agora = { ...l, aberto: /Aberto/.test(pilulas.textContent), lance: topo };
         mostrarMedia(lado, 'clk-media--janela', agora, htmlDaJanela, precisa, () => 5);
+        // O nível 1 fica embaixo da carta. No celular a carta é pequena (corte de 640 px do jogo): vai para a largura toda.
+        const carta = lado.closest('.leilao-detalhe').querySelector('.leilao-detalhe__carta');
+        const lugar = matchMedia('(max-width:640px)').matches ? lado : carta;
+        const outro = (lugar === lado ? carta : lado).querySelector(':scope > .clk-media--nivel1');
+        if (outro) outro.remove();
+        porMedia(lugar, 'clk-media--nivel1', htmlDoNivel1(agora));
       } else {
         const nome = lado.querySelector('.detalhe__nome');
         procurarLeilao(nome && nome.textContent.trim(), null, precisa, () => 5);
@@ -760,10 +780,23 @@
       font-weight:700;background:var(--painel-3);color:var(--tinta-2)}
     .clk-comp.clk-bom{background:var(--ok-fraco);color:var(--ok)}
     .clk-comp.clk-caro{background:var(--erro-fraco);color:var(--erro)}
-    .clk-media--janela{background:var(--painel-2);border:1px solid var(--linha);border-radius:14px;padding:12px 14px;gap:10px}
-    .clk-media--janela small{font-size:12px}
+    .clk-media:is(.clk-media--janela,.clk-media--nivel1){background:var(--painel-2);border:1px solid var(--linha);border-radius:14px;padding:12px 14px;gap:10px}
+    .clk-media:is(.clk-media--janela,.clk-media--nivel1) small{font-size:12px}
+    .leilao-detalhe__carta>.clk-media--nivel1{margin-top:14px;padding:12px;box-sizing:border-box;width:0;min-width:100%}
+    .clk-linha{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px}
+    .clk-linha b{white-space:nowrap}
+    .clk-rodape{display:flex;justify-content:space-between;align-items:center;gap:8px}
+    .clk-rodape:empty{display:none}
+    .clk-rodape .clk-comp{flex:none}
+    .clk-rodape .clk-legenda{margin-left:auto}
     .clk-nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:8px}
     .clk-nums>span{display:grid;gap:2px}.clk-nums b{font-size:16px}
+    .clk-hist{border-top:1px solid var(--linha);padding-top:10px}
+    .clk-ultimas{display:grid;grid-auto-flow:column;grid-auto-columns:calc(50% - 3px);gap:5px 6px;font-size:12px}
+    .clk-venda{display:flex;align-items:center;gap:4px;white-space:nowrap}
+    .clk-venda>i{font-style:normal;min-width:18px;text-align:right;opacity:.65;font-variant-numeric:tabular-nums}
+    .clk-ultimas .moedas{gap:3px;font-size:inherit;white-space:nowrap}
+    .clk-ultimas .moeda{width:12px;height:12px;margin:0}
     .clk-regua{position:relative;display:block;height:6px;border-radius:9px;background:var(--painel-3);margin:4px 0}
     .clk-regua i{position:absolute;top:-4px;width:4px;height:14px;margin-left:-2px;border-radius:2px;background:var(--tinta-2)}
     .clk-regua i.clk-r-lance{background:var(--ok)}
