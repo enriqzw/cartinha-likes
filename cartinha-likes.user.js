@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.21
+// @version      3.22
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -980,11 +980,11 @@
   // No resumo da troca, de mil para cima abrevia (1,3 mil vira 1k); o número inteiro fica no título.
   const curto = (n) => n >= 1000 ? Math.floor(n / 1000) + 'k' : String(n);
   const letraDoSelo = (s, semObra, largura, { compacto, mini, resumo }) => {
-    const maior = compacto ? 13 : 15;
+    const maior = compacto ? 12 : 13;
     if (!s || typeof s !== 'object' || !largura) return resumo ? 8 : 12;
     if (resumo) {
-      const nums = semObra ? [s.quer, s.tem] : [s.quer, s.obra, s.tem];
-      return Math.max(5, Math.min(11, largura / (nums.map(curto).join('').length * 0.6 + nums.length * 0.28)));
+      const nums = semObra ? [s.quer, s.tem] : [s.quer, s.obra];
+      return Math.max(5, Math.min(13, largura / (nums.map(curto).join('').length * 0.6 + nums.length * 0.28)));
     }
     const nums = [s.quer];
     if (!semObra) nums.push(s.obra);
@@ -1007,7 +1007,8 @@
       carregando: false,
       html: `<span class="clk-q">${quer}${n(s.quer)}</span>`
         + (semObra ? '' : `<span class="clk-o">${obra}${n(s.obra)}</span>`)
-        + `<span class="clk-t">${tem}${n(s.tem)}</span>`,
+        // no resumo da troca, quem tem só aparece quando não há número da obra: assim os dois ficam maiores
+        + (resumo && !semObra ? '' : `<span class="clk-t">${tem}${n(s.tem)}</span>`),
       title: `${s.nome || ''}\n♥ ${s.quer} querem este personagem`
         + (semObra ? '' : `\n📚 ${s.obra} querem a obra inteira`)
         + `\n👥 ${s.tem} têm`,
@@ -1074,7 +1075,7 @@
       const resumo = m.largura < 60 && !!pai.closest('.resumo-troca');
       const mudouTexto = selo.classList.contains('clk-resumo') !== resumo; // ali o texto é outro
       selo.classList.toggle('clk-resumo', resumo);
-      const bottom = resumo ? (estilo === 'antigo' ? '0px' : '1px') : m.bottom;
+      const bottom = resumo ? '0px' : m.bottom;
       if (selo.style.bottom !== bottom) selo.style.bottom = bottom;
       const dados = s === 'manter' ? stats.get(k) : s;
       const letra = letraDoSelo(dados, obraSemSentido(k), m.largura, { compacto, mini, resumo }).toFixed(1) + 'px';
