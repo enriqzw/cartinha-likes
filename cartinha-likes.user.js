@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.28
+// @version      3.29
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -868,8 +868,7 @@
     :is(.mini-selos__tenho,.vaga__voce-tem){background:#1b8f5a;border-color:#ffffff59;color:#fff}
     .mini-selos__desejo{background:#ff5c8a;border-color:#ffffff59;color:#a3123f}
     /* Selos no topo da carta: o coração na quina direita, no lugar do nível, e o ✓ à esquerda dele. Para isso, a fila de
-       selos passa a cobrir a carta inteira (não recebe cliques). A carta da lista de desejos ganha contorno rosa */
-    .mini-selos:has(.mini-selos__desejo)>.mini{outline:2.5px solid #ff5c8a}
+       selos passa a cobrir a carta inteira (não recebe cliques). */
     /* Carta escolhida para a troca: no lugar do contorno e da marca do jogo, uma camada verde leve por cima da carta */
     .opcao.is-ligada{box-shadow:none}
     .opcao.is-ligada>.opcao__marca{display:none}
