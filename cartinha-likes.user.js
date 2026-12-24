@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.16
+// @version      3.17
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -597,12 +597,14 @@
   };
   const num = (n) => Number(n).toLocaleString('pt-BR');
   const selinhos = (n) => `<span class="moedas"><i class="moeda" aria-hidden="true"></i>${num(n)}</span>`;
-  const etiqueta = (l, r) => {
+  // curta: na grade, para caber na mesma linha da média (o texto inteiro aparece ao passar o mouse)
+  const etiqueta = (l, r, curta) => {
     if (!l.aberto) return '';
-    if (!l.lance) return '<span class="clk-comp">sem lances ainda</span>';
+    if (!l.lance) return `<span class="clk-comp">${curta ? 'sem lances' : 'sem lances ainda'}</span>`;
     const pct = Math.round((l.lance / r.media - 1) * 100);
     const texto = Math.abs(pct) < 5 ? '≈ na média' : pct < 0 ? `▼ ${-pct}% abaixo` : `▲ ${num(pct)}% acima`;
     const cor = r.n < POUCAS_VENDAS || Math.abs(pct) < 5 ? '' : pct < 0 ? ' clk-bom' : ' clk-caro';
+    if (curta) return `<span class="clk-comp${cor}" title="${texto}">${texto.replace(/ (abaixo|acima|na média)$/, (t) => t === ' na média' ? ' média' : '')}</span>`;
     return `<span class="clk-comp${cor}">${texto}</span>`;
   };
   const semMedia = (l) => {
@@ -612,7 +614,7 @@
   const htmlDaGrade = (l) => {
     const r = resumoDe(l);
     return `<span class="clk-media__linha"><span>média${r ? ` <small>(${r.n})</small>` : ''}</span>`
-      + `<b>${r ? selinhos(r.media) : semMedia(l)}</b></span>` + (r ? etiqueta(l, r) : '');
+      + (r ? etiqueta(l, r, true) : '') + `<b>${r ? selinhos(r.media) : semMedia(l)}</b></span>`;
   };
   const htmlDaJanela = (l) => {
     const r = resumoDe(l);
@@ -806,6 +808,9 @@
     .clk-media{order:1;display:grid;gap:6px;min-width:0;color:var(--tinta-2);font-weight:600}
     .clk-media--grade{border-top:1px solid var(--linha);padding-top:6px;font-size:12px}
     .clk-media__linha{display:flex;justify-content:space-between;align-items:center;gap:6px;white-space:nowrap}
+    .clk-media--grade .clk-media__linha{flex-wrap:wrap;gap:4px 6px}
+    .clk-media--grade .clk-comp{margin-right:auto;padding:1px 7px;font-size:11px}
+    .clk-media--grade b{margin-left:auto}
     .clk-media b{color:var(--tinta)}
     .clk-comp{justify-self:start;white-space:nowrap;max-width:100%;box-sizing:border-box;border-radius:99px;padding:2px 8px;font-size:11.5px;
       font-weight:700;background:var(--painel-3);color:var(--tinta-2)}
