@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.29
-// @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
+// @version      3.30
+// @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
 // @downloadURL  https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -138,8 +138,8 @@
       aplicarSeloNaTroca();
     }));
     menuIds.push(GM_registerMenuCommand(mediaNoLeilao()
-      ? 'Leilão: média em selinhos ✓  (desligar)'
-      : 'Leilão: média em selinhos — desligada  (ligar)', () => {
+      ? 'Leilão: mediana em selinhos ✓  (desligar)'
+      : 'Leilão: mediana em selinhos — desligada  (ligar)', () => {
       gmGravar('mediaNoLeilao', !mediaNoLeilao());
       montarMenu();
       if (!mediaNoLeilao()) tirarMedias();
@@ -649,36 +649,36 @@
   };
   const num = (n) => Number(n).toLocaleString('pt-BR');
   const selinhos = (n) => `<span class="moedas"><i class="moeda" aria-hidden="true"></i>${num(n)}</span>`;
-  // curta: na grade, para caber na mesma linha da média (o texto inteiro aparece ao passar o mouse)
+  // curta: na grade, para caber na mesma linha da mediana (o texto inteiro aparece ao passar o mouse)
   const etiqueta = (l, r, curta) => {
     if (!l.aberto) return '';
     if (!l.lance) return `<span class="clk-comp">${curta ? 'sem lances' : 'sem lances ainda'}</span>`;
-    const pct = Math.round((l.lance / r.media - 1) * 100);
-    const texto = Math.abs(pct) < 5 ? '≈ na média' : pct < 0 ? `▼ ${-pct}% abaixo` : `▲ ${num(pct)}% acima`;
+    const pct = Math.round((l.lance / r.mediana - 1) * 100);
+    const texto = Math.abs(pct) < 5 ? '≈ na mediana' : pct < 0 ? `▼ ${-pct}% abaixo` : `▲ ${num(pct)}% acima`;
     const cor = Math.abs(pct) < 5 ? '' : pct < 0 ? ' clk-bom' : ' clk-caro';
-    if (curta) return `<span class="clk-comp${cor}" title="${texto}">${texto.replace(/ (abaixo|acima|na média)$/, (t) => t === ' na média' ? ' média' : '')}</span>`;
+    if (curta) return `<span class="clk-comp${cor}" title="${texto}">${texto.replace(/ (abaixo|acima|na mediana)$/, '')}</span>`;
     return `<span class="clk-comp${cor}">${texto}</span>`;
   };
   const semMedia = (l) => {
     if (vendasP.has(l.cid)) return pausaAte() > Date.now() ? '⏸' : '…';
-    return vendas.has(l.cid) && !faltaBuscar(l) ? 'sem vendas' : vendasErro.has(l.cid) ? '?' : '…';
+    return vendas.has(l.cid) && !faltaBuscar(l) ? '0 vendas' : vendasErro.has(l.cid) ? '?' : '…';
   };
   const htmlDaGrade = (l) => {
     const r = resumoDe(l);
-    return `<span class="clk-media__linha"><span>média${r ? ` <small>(${r.n})</small>` : ''}</span>`
-      + (r ? etiqueta(l, r, true) : '') + `<b>${r ? selinhos(r.media) : semMedia(l)}</b></span>`;
+    return `<span class="clk-media__linha"><span>mediana${r ? ` <small>(${r.n})</small>` : ''}</span>`
+      + (r ? etiqueta(l, r, true) : '') + `<b>${r ? selinhos(r.mediana) : semMedia(l)}</b></span>`;
   };
   const htmlDaJanela = (l) => {
     const r = resumoDe(l);
-    if (!r) return `<small>Média nos leilões por selinhos, desta versão, nos últimos ${DIAS_VENDAS} dias: ${semMedia(l)}</small>`;
+    if (!r) return `<small>Mediana nos leilões por selinhos, desta versão, nos últimos ${DIAS_VENDAS} dias: ${semMedia(l)}</small>`;
     const lugar = (v) => r.maior === r.menor ? 50 : Math.max(0, Math.min(100, (v - r.menor) / (r.maior - r.menor) * 100));
     const marca = (v, classe, nome) => `<i class="${classe}" style="left:${lugar(v).toFixed(1)}%" title="${nome}: ${num(v)}"></i>`;
     const caixa = (nome, v) => `<span><small>${nome}</small><b>${selinhos(v)}</b></span>`;
     const vendidas = `${r.n === 1 ? '1 venda' : `${r.n} vendas`} desta versão nos últimos ${DIAS_VENDAS} dias`;
-    return `<span class="clk-nums" title="${vendidas}">${caixa('Média', r.media)}${caixa('Mediana', r.mediana)}${caixa('Menor', r.menor)}${caixa('Maior', r.maior)}</span>`
-      + (r.n > 1 ? `<span class="clk-regua">${marca(r.media, 'clk-r-media', 'Média')}${l.lance ? marca(l.lance, 'clk-r-lance', 'Lance atual') : ''}</span>` : '')
+    return `<span class="clk-nums" title="${vendidas}">${caixa('Mediana', r.mediana)}${caixa('Média', r.media)}${caixa('Menor', r.menor)}${caixa('Maior', r.maior)}</span>`
+      + (r.n > 1 ? `<span class="clk-regua">${marca(r.mediana, 'clk-r-media', 'Mediana')}${l.lance ? marca(l.lance, 'clk-r-lance', 'Lance atual') : ''}</span>` : '')
       + `<span class="clk-rodape">${etiqueta(l, r)}`
-      + (r.n > 1 ? `<small class="clk-legenda"><span class="clk-l-media">média</span>${l.lance ? '<span class="clk-l-lance">lance atual</span>' : ''}</small>` : '')
+      + (r.n > 1 ? `<small class="clk-legenda"><span class="clk-l-media">mediana</span>${l.lance ? '<span class="clk-l-lance">lance atual</span>' : ''}</small>` : '')
       + '</span>';
   };
 
@@ -687,9 +687,9 @@
   const htmlDoNivel1 = (l) => {
     const r = resumoDe({ cid: l.cid, versao: NIVEL_1 });
     const linha = (nome, v) => `<span class="clk-linha"><span>${nome}</span><b>${v}</b></span>`;
-    const nivel1 = l.versao === NIVEL_1 ? '<small>Esta carta já é nível 1</small>' // seria repetir o quadro principal
-      : `<small>Nível 1, últimos ${DIAS_VENDAS} dias${r ? ` (${r.n})` : ''}</small>`
-        + (r ? linha('Média', selinhos(r.media)) + linha('Mediana', selinhos(r.mediana)) : linha('Média', semMedia(l)));
+    const nivel1 = l.versao === NIVEL_1 ? '<span class="clk-nivel1"><b>Esta carta já é nível 1</b></span>' // seria repetir o quadro principal
+      : `<span class="clk-nivel1"><b>Nível 1</b><small>últimos ${DIAS_VENDAS} dias</small>${r ? `<small class="clk-nivel1__n" title="${r.n === 1 ? '1 venda' : `${r.n} vendas`}">(${r.n})</small>` : ''}</span>`
+        + (r ? linha('Mediana', selinhos(r.mediana)) + linha('Média', selinhos(r.media)) : linha('Mediana', semMedia(l)));
     const desta = resumoDe(l);
     return nivel1 + (desta ? '<small class="clk-hist">Últimas vendas desta versão</small>'
       + `<span class="clk-ultimas" style="grid-template-rows:repeat(${Math.min(desta.ultimas.length, 8)},auto)" title="1 é a venda mais recente">${desta.ultimas.map((v, i) => `<span class="clk-venda"><i>${i + 1}.</i>${selinhos(v)}</span>`).join('')}</span>` : '');
@@ -911,6 +911,9 @@
     .clk-comp.clk-caro{background:var(--erro-fraco);color:var(--erro)}
     .clk-media:is(.clk-media--janela,.clk-media--nivel1){background:var(--painel-2);border:1px solid var(--linha);border-radius:14px;padding:12px 14px;gap:10px}
     .clk-media:is(.clk-media--janela,.clk-media--nivel1) small{font-size:12px}
+    .clk-nivel1{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+    .clk-nivel1>.clk-nivel1__n{margin-left:auto}
+    .clk-nivel1>b{padding:4px 11px;border-radius:99px;background:var(--gema,#cdb98a);color:var(--sobre-marca,#1d1505);font-size:13px;font-weight:800;line-height:1.3}
     .leilao-detalhe__carta>.clk-media--nivel1{margin-top:14px;padding:12px;box-sizing:border-box;width:0;min-width:100%}
     .clk-linha{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px}
     .clk-linha b{white-space:nowrap}

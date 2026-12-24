@@ -3,8 +3,8 @@
 Script para o Tampermonkey, não oficial, para o [cartinha.net](https://cartinha.net).
 
 - **Nas cartas:** quantas pessoas querem o personagem (♥), quantas querem a obra (📚) e quantas têm (👥).
-- **No Leilão por selinhos:** a média das vendas da mesma versão da carta nos últimos 10 dias, comparada com o lance atual.
-  Ao abrir o leilão, também mostra mediana, menor, maior, as últimas 15 vendas e a média e a mediana do nível 1.
+- **No Leilão por selinhos:** a mediana das vendas da mesma versão da carta nos últimos 10 dias, comparada com o lance atual.
+  Ao abrir o leilão, também mostra média, menor, maior, as últimas 15 vendas e a mediana e a média do nível 1.
 
 ## Instalar
 
@@ -19,6 +19,6 @@ ao abrir o site e de hora em hora; também dá para checar na hora em **Procurar
 ## Opções
 
 Ficam no menu do Tampermonkey, com o cartinha aberto: estilo do selo (novo ou antigo), desligar numa tela, selos na janela de troca,
-média no Leilão e abrir perfis em "Quem quer" (começa desligada).
+mediana no Leilão e abrir perfis em "Quem quer" (começa desligada).
 
 O script consulta o cartinha com a conta de quem está usando, no ritmo de cerca de uma busca por segundo, e não dá lances nem propõe trocas sozinho.
