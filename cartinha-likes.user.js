@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.36
+// @version      3.37
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -28,6 +28,7 @@
   // 4) média de preço (em selinhos) dos personagens no Leilão
   // 5) estilo do selo: novo (ícones e fonte do jogo) ou antigo (emojis)
   // 6) avisos do jogo no topo da tela; começa desligada (ficam embaixo, como o jogo põe)
+  // 7) em "Quem tem", clicar na pessoa já abre a tela de troca; desligada, o clique só abre a linha, como no jogo
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
@@ -45,6 +46,8 @@
   const abrirPerfis = () => gmLer('abrirPerfis', false) === true;
 
   const seloNaTroca = () => gmLer('seloNaTroca', true) !== false;
+
+  const atalhoTroca = () => gmLer('atalhoTroca', true) !== false;
 
   const mediaNoLeilao = () => gmLer('mediaNoLeilao', true) !== false;
 
@@ -156,6 +159,12 @@
       gmGravar('avisosNoTopo', !avisosNoTopo());
       montarMenu();
       aplicarAvisosNoTopo();
+    }));
+    menuIds.push(GM_registerMenuCommand(atalhoTroca()
+      ? 'Quem tem: clicar na pessoa abre a troca ✓  (desligar)'
+      : 'Quem tem: clicar na pessoa abre a troca — desligado  (ligar)', () => {
+      gmGravar('atalhoTroca', !atalhoTroca());
+      montarMenu();
     }));
     menuIds.push(GM_registerMenuCommand(abrirPerfis()
       ? 'Quem quer: abrir perfis sozinho ✓  (desligar)'
@@ -1929,7 +1938,7 @@
   const emAndamento = new WeakSet(); // evita acionar duas vezes num clique duplo
   document.addEventListener('click', (ev) => {
     const linha = ev.target.closest && ev.target.closest('.donos__linha');
-    if (!linha || ev.target.closest('.donos__direita, a, button, .tag')) return;
+    if (!linha || !atalhoTroca() || desligadaAqui() || ev.target.closest('.donos__direita, a, button, .tag')) return;
     const janela = linha.closest('.modal__caixa, [role="dialog"]');
     const item = linha.closest('.donos__item');
     // A janela "Quem quer" usa as mesmas linhas; lá o clique fica como é.
