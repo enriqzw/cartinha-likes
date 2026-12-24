@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.35
+// @version      3.36
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -164,6 +164,7 @@
       montarMenu();
       abrirQuemQuer(); // ligou com a janela aberta: já começa; desligou: não faz nada
     }));
+    menuIds.push(GM_registerMenuCommand('Ver recusas do site', () => mostrarRecusas()));
     if (VERSAO) menuIds.push(GM_registerMenuCommand(`Procurar atualização  (instalada: ${VERSAO})`, () => procurarVersao(true)));
   };
 
@@ -171,12 +172,12 @@
   // Telas (Catálogo, Coleção) onde a grade do jogo já mostra esses números; lá só as janelas (modais) ganham selo.
   const IGNORAR = [/^\/catalogo/, /^\/colecao/];
   // Partes de qualquer tela onde as cartas não ganham selo.
-  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas';
+  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-tardes';
   const TTL = 24 * 3600 * 1000;  // depois de 24 h, mostra o guardado e atualiza por trás
   const INTERVALO = 1500;        // no mínimo 1,5 s entre uma busca e outra do script
   const INTERVALO_PERFIL = 500;  // "Quem quer": no mínimo 0,5 s entre abrir um perfil e outro
   const DEVAGAR = 30 * 60 * 1000; // depois de uma pausa, fica este tempo com o dobro do intervalo
-  const PAUSA = 3 * 60 * 1000;   // se o site reclamar de excesso (429), o script fica 3 min sem buscar
+  const PAUSA = 60 * 1000;       // se o site reclamar de excesso (429) sem dizer o tempo, o script fica 1 min sem buscar
 
   // chave = pasta da imagem (ex. "/images/games/hollow-knight/pale-king")
   // Na memória ficam só as cartas desta visita; o resto mora no IndexedDB.
@@ -322,7 +323,7 @@
       const url = typeof input === 'string' ? input : input && input.url;
       if (url && url.startsWith(API)) {
         p.then((r) => {
-          if (r.status === 429) pausar(r); // o próprio jogo levou bronca: o script também espera
+          if (r.status === 429) pausar(r, 'jogo', url); // o próprio jogo levou bronca: o script também espera
           return r.clone().json().then((j) => ocioso(() => { varrer(j); agendar(); }));
         }).catch(() => {});
       }
@@ -337,7 +338,7 @@
     if (!tokenP) {
       tokenP = fetchOriginal('/backend/auth/cartinha-token', { method: 'POST', credentials: 'include' })
         .then((r) => {
-          if (r.status === 429) pausar(r);
+          if (r.status === 429) pausar(r, 'extensão', '/backend/auth/cartinha-token');
           if (!r.ok) throw new Error('cartinha-likes: ' + r.status + ' no token');
           return r.json();
         })
@@ -374,8 +375,27 @@
     // troca o valor do nó de texto, sem criar nós: assim não dispara o examinar
     for (const m of marcas) if (m.firstChild && m.firstChild.data !== texto) m.firstChild.data = texto;
   }, 1000);
-  function pausar(resposta) {
-    const pedida = Number(resposta && resposta.headers && resposta.headers.get('Retry-After')) * 1000 || PAUSA;
+  // Diário das recusas: as últimas 50, só neste navegador. Aparece em "Ver recusas do site", no menu.
+  const RECUSAS = 'clk-recusas';
+  const lerRecusas = () => {
+    try { const l = JSON.parse(localStorage.getItem(RECUSAS) || '[]'); return Array.isArray(l) ? l : []; } catch { return []; }
+  };
+  const anotarRecusa = (quem, busca, pediu) => {
+    const nova = { em: Date.now(), quem, tela: location.pathname, busca: String(busca).replace(API, ''), pediu, versao: VERSAO };
+    try { localStorage.setItem(RECUSAS, JSON.stringify([...lerRecusas(), nova].slice(-50))); } catch {}
+  };
+  function mostrarRecusas() {
+    const l = lerRecusas();
+    if (!l.length) { mostrarAviso('Nenhuma recusa do site registrada até agora.'); return; }
+    const hoje = l.filter((x) => Date.now() - x.em < 24 * 3600 * 1000).length;
+    alert(`Recusas do site: ${hoje} nas últimas 24 h, ${l.length} guardadas. As 10 mais recentes:\n\n`
+      + l.slice(-10).reverse().map((x) => `${new Date(x.em).toLocaleString('pt-BR')} · ${x.quem} · na tela ${x.tela}\n${x.busca}\n`
+        + (x.pediu ? `o site pediu ${x.pediu} s` : 'o site não disse quanto esperar')).join('\n\n'));
+  }
+  function pausar(resposta, quem, busca) {
+    const segundos = Number(resposta && resposta.headers && resposta.headers.get('Retry-After')) || 0;
+    anotarRecusa(quem, busca, segundos);
+    const pedida = segundos * 1000 || PAUSA;
     const espera = Math.min(pedida, 14 * 60 * 1000);
     const ate = Math.max(pausaAte(), Date.now() + espera);
     try {
@@ -406,7 +426,7 @@
     if (desligadaAqui()) throw new Error('cartinha-likes: tela desligada, busca cancelada');
     const chaveApi = await comPrazo(pegarToken(), 15000, 'token');
     const r = await comPrazo(fetchOriginal(API + caminho, { headers: { Authorization: 'Bearer ' + chaveApi } }), 15000, caminho);
-    if (r.status === 429) pausar(r);
+    if (r.status === 429) pausar(r, 'extensão', caminho);
     if (r.status === 401) token = null; // venceu: pega outro na próxima
     if (!r.ok) throw new Error('cartinha-likes: ' + r.status + ' em ' + caminho);
     return comPrazo(r.json(), 15000, caminho);
@@ -597,6 +617,19 @@
       vendedor: a.seller ? [a.seller.display_name, a.seller.nickname && '@' + a.seller.nickname].filter(Boolean) : [],
       visto: Date.now(), foto: fotoDe(c),
     });
+    if (!guardarTimer) guardarTimer = setTimeout(guardarLeiloes, 1000);
+  };
+  // Os últimos leilões vistos ficam no navegador: o aviso de fim de leilão tem carta e nome na hora, mesmo
+  // depois de recarregar a página ou com as buscas em pausa.
+  const LEILOES = 'clk-leiloes';
+  let guardarTimer = null;
+  const leiloesGuardados = () => { try { return JSON.parse(localStorage.getItem(LEILOES) || '{}') || {}; } catch { return {}; } };
+  const guardarLeiloes = () => {
+    guardarTimer = null;
+    const todos = leiloesGuardados(); // junta com o que as outras abas guardaram
+    for (const { ks, vendedor, ...l } of leiloes.values()) if (!todos[l.id] || todos[l.id].visto < l.visto) todos[l.id] = l;
+    const ultimos = Object.values(todos).sort((a, b) => b.visto - a.visto).slice(0, 400);
+    try { localStorage.setItem(LEILOES, JSON.stringify(Object.fromEntries(ultimos.map((l) => [l.id, l])))); } catch {}
   };
   // O jogo faz as buscas dele fora do alcance do script. Então a lista de leilões abertos é pedida aqui,
   // na mesma fila e no mesmo ritmo das outras. Cada lista só é pedida de novo depois de ESPERA_LISTA.
@@ -628,9 +661,10 @@
   };
   // A lista que está na tela (12 leilões) costuma resolver tudo de uma vez; o que sobrar vai pelo nome.
   const caminhoDoNome = (nome) => `mode=coins&order=ending&q=${encodeURIComponent(nome)}`;
+  const MEUS_LANCES = 'scope=bidding'; // a lista da aba "Meus lances"
   const procurarLeilao = (nome, ordem, precisa, nota) => {
-    const daVitrine = ordem && `order=${ordem}`;
-    if (daVitrine && !listaEsfriando(daVitrine)) buscarLista(daVitrine, 1, precisa, () => 4);
+    const daVitrine = ordem && (ordem === MEUS_LANCES ? ordem : `order=${ordem}`);
+    if (daVitrine && !listaEsfriando(daVitrine)) buscarLista(daVitrine, ordem === MEUS_LANCES ? 3 : 1, precisa, () => 4);
     else if (daVitrine && listas.get(daVitrine).rodando) return;
     else if (nome) buscarLista(caminhoDoNome(nome), 2, precisa, nota, ordem ? ESPERA_NOME : ESPERA_LISTA);
   };
@@ -792,7 +826,7 @@
   const mostrarMedia = (pai, classe, l, html, precisa, nota) => {
     porMedia(pai, classe, html(l));
     lerVendas(l.cid).then(() => {
-      if (!pai.isConnected || !mediaNoLeilao() || desligadaAqui()) return;
+      if (!pai.isConnected || !mediaNoLeilao() || desligadaAqui() || !precisa()) return;
       if (faltaBuscar(l)) buscarVendas(l, precisa, nota);
       porMedia(pai, classe, html(l));
     });
@@ -805,12 +839,64 @@
     .map((x) => x.v);
   // Calculada na hora de escolher a próxima busca: se a pessoa rolou a tela, vale a posição de agora.
   const notaDaVaga = (v, base) => { const i = emOrdem().indexOf(v); return base - (i < 0 ? 99 : i) / 1000; };
+  // ---------- aba "Meus lances": ganhando ou coberto, e o seu lance ----------
+  // Quem está ganhando o jogo já diz na carta (is-meu), sem busca. O valor do seu lance numa carta coberta vem
+  // dos lances do leilão: 1 busca por carta, e outra só se o preço mudar depois de ESPERA_MEU.
+  const ESPERA_MEU = 2 * 60 * 1000;
+  const meusLances = new Map(); // id do leilão -> {valor, topo, em, rodando}
+  const naAbaMeusLances = () => [...document.querySelectorAll('.abas__aba[aria-selected="true"]')]
+    .some((b) => b.textContent.trim() === 'Meus lances');
+  const buscarMeuLance = (id, topo, precisa, nota) => {
+    const antes = meusLances.get(id);
+    if (antes && (antes.rodando || antes.topo === topo || Date.now() - antes.em < ESPERA_MEU)) return;
+    const novo = { valor: antes ? antes.valor : 0, topo, em: Date.now(), rodando: true };
+    meusLances.set(id, novo);
+    naFila([], () => api('/auctions/' + id), { precisa, nota }).then(async (a) => {
+      if (a === 'pulado') { novo.topo = null; novo.em = 0; return; } // saiu da tela: busca quando voltar
+      const eu = await meuApelido(precisa);
+      if (!eu) { novo.topo = null; return; }
+      const meus = (a.bids || []).filter((b) => !b.cancelled && b.bidder && b.bidder.nickname === eu).map((b) => b.amount);
+      if (meus.length) novo.valor = Math.max(...meus);
+    }).catch((e) => { console.warn(e); novo.topo = null; novo.em = Date.now() - ESPERA_MEU + ESPERA_FALHA; })
+      .finally(() => { novo.rodando = false; agendar(); });
+  };
+  const examinarMeusLances = () => {
+    if (!naAbaMeusLances()) { for (const el of document.querySelectorAll('.clk-meu')) el.remove(); return; }
+    for (const v of emOrdem()) {
+      const preco = v.querySelector('.disputa .moedas'), vaga = v.closest('.vaga');
+      const velho = v.querySelector(':scope > .clk-meu');
+      if (!preco || !vaga || !v.querySelector('.contagem .icone') || /começa em/.test(v.querySelector('.disputa').textContent)) {
+        if (velho) velho.remove();
+        continue;
+      }
+      const topo = numeroDe(preco), ganhando = v.classList.contains('is-meu');
+      const precisa = () => naAbaMeusLances() && vagasNaTela.has(v) && v.isConnected;
+      const quem = v.querySelector('.leilao-vaga__quem > span:not(.avatar)');
+      const vendedor = quem && quem.textContent.trim();
+      const l = leilaoDe(vaga.querySelector('img[src*="/images/"]'), topo, (n) => n === vendedor);
+      if (ganhando && l) meusLances.set(l.id, { valor: topo, topo, em: Date.now(), rodando: false }); // se cobrirem, o valor já é sabido
+      if (!ganhando && l) buscarMeuLance(l.id, topo, precisa, () => notaDaVaga(v, 3.5));
+      if (!l) procurarLeilao('', MEUS_LANCES, precisa);
+      const meu = ganhando ? topo : l && (meusLances.get(l.id) || {}).valor;
+      porMedia(v, 'clk-meu', `<span class="clk-comp ${ganhando ? 'clk-bom">Ganhando' : 'clk-caro">Cobriram'}</span>`
+        + (meu ? `<span class="clk-meu__valor">seu lance <b>${selinhos(meu)}</b></span>` : ''));
+    }
+  };
+  // A mediana só entra (e só gasta busca) nos leilões que acabam em até HORAS_MEDIANA horas, na grade e na janela do
+  // leilão. O tempo vem do relógio do jogo ("9 h 29 min", "26 min", "1 min 8 s"); encerrado não tem horas e passa.
+  const HORAS_MEDIANA = 8;
+  const acabaLogo = (v) => {
+    const relogio = v.querySelector('.contagem');
+    const m = relogio && /(\d+) h (\d+) min/.exec(relogio.textContent);
+    return !m || Number(m[1]) * 60 + Number(m[2]) <= HORAS_MEDIANA * 60;
+  };
   const examinarLeilao = () => {
-    if (!mediaNoLeilao()) return;
     for (const v of document.querySelectorAll('.leilao-vaga')) {
       if (!vagasVistas.has(v)) { vagasVistas.add(v); olheiroDeVagas.observe(v); }
     }
     for (const v of vagasNaTela) if (!v.isConnected) { vagasNaTela.delete(v); olheiroDeVagas.unobserve(v); }
+    examinarMeusLances();
+    if (!mediaNoLeilao()) return;
     for (const v of emOrdem()) {
       const preco = v.querySelector('.disputa .moedas'); // leilão por cartas não tem preço em selinhos
       const vaga = v.closest('.vaga');
@@ -818,25 +904,32 @@
       const valor = numeroDe(preco);
       const quem = v.querySelector('.leilao-vaga__quem > span:not(.avatar)');
       const vendedor = quem && quem.textContent.trim();
-      const precisa = () => mediaNoLeilao() && vagasNaTela.has(v) && v.isConnected;
+      const precisa = () => mediaNoLeilao() && vagasNaTela.has(v) && v.isConnected && acabaLogo(v);
       const l = leilaoDe(vaga.querySelector('img[src*="/images/"]'), valor, (n) => n === vendedor);
+      if (l) vaga.dataset.clkLeilao = l.id; else delete vaga.dataset.clkLeilao;
+      if (!acabaLogo(v)) {
+        const velha = v.querySelector(':scope > .clk-media--grade');
+        if (velha) velha.remove();
+        continue;
+      }
       if (!l) {
         const abrir = vaga.querySelector('.vaga__abrir');
         const nome = ((abrir && abrir.getAttribute('aria-label')) || '').replace(/^Leilão de /, '');
         const quadro = v.closest('.leilao-painel');
-        const ordem = !quadro ? 'ending' : ([...quadro.parentElement.children].indexOf(quadro) === 0 ? 'ending' : 'recent');
+        const ordem = naAbaMeusLances() ? MEUS_LANCES : !quadro ? 'ending' : ([...quadro.parentElement.children].indexOf(quadro) === 0 ? 'ending' : 'recent');
         procurarLeilao(nome, ordem, precisa, () => notaDaVaga(v, 2.9));
         continue;
       }
       // o lance vem da tela, que o jogo mantém em dia
       const agora = { ...l, grade: true, aberto: true, lance: /começa em/.test(v.querySelector('.disputa').textContent) ? 0 : valor };
-      vaga.dataset.clkLeilao = l.id;
       mostrarMedia(v, 'clk-media--grade', agora, htmlDaGrade, precisa, () => notaDaVaga(v, vendas.has(l.cid) ? 0.5 : 2.9));
     }
     const lado = document.querySelector('.leilao-detalhe .leilao-detalhe__lado');
     const pilulas = lado && lado.querySelector('.detalhe__pilulas');
-    if (pilulas && /Por selinhos/.test(pilulas.textContent)) {
-      const precisa = () => mediaNoLeilao() && lado.isConnected;
+    if (pilulas && !acabaLogo(pilulas)) {
+      for (const el of document.querySelectorAll('.leilao-detalhe .clk-media:is(.clk-media--janela,.clk-media--nivel1)')) el.remove();
+    } else if (pilulas && /Por selinhos/.test(pilulas.textContent)) {
+      const precisa = () => mediaNoLeilao() && lado.isConnected && acabaLogo(pilulas);
       const img = lado.closest('.leilao-detalhe').querySelector('.leilao-detalhe__carta img[src*="/images/"]');
       const topo = numeroDe(lado.querySelector('.lances__item:not(.is-anulado) .moedas'));
       const clicado = leiloes.get(ultimoAberto);
@@ -887,7 +980,8 @@
       for (const lado of [f, f.alternate]) {
         for (let h = lado && lado.memoizedState; h; h = h.next) {
           const a = Array.isArray(h.memoizedState) && h.memoizedState.find((x) => x && x.texto && String(x.id) === fibra.key);
-          if (a) return (/[?&]leilao=([0-9a-f-]{36})$/i.exec(a.ir || '') || [])[1] || null;
+          const id = a && (/[?&]leilao=([0-9a-f-]{36})$/i.exec(a.ir || '') || [])[1];
+          if (a) return id ? { id, ir: a.ir } : null;
         }
       }
     }
@@ -901,8 +995,8 @@
     'Você levou a carta!': (valor) => [valor ? 'Por' : '', 'A carta já está no seu álbum.'],
     'Seu leilão terminou com venda': (valor, vendido) => vendido === undefined ? ['', 'O que você ganhou já está na sua conta.'] : [valor ? 'Vendida por' : '', valor ? 'Os selinhos já estão na sua carteira.' : 'A troca do leilão foi concluída.'],
     // sem a resposta do site ainda, mostra o último lance que o script viu, com esse nome
-    'O leilão acabou': (valor, vendido) => vendido === undefined ? [valor ? 'Último lance visto:' : '', 'Outra pessoa levou (ou ninguém levou). O que você ofereceu voltou para você.']
-      : [!vendido ? 'Ninguém levou' : valor ? 'Vendida por' : 'Outra pessoa levou', (vendido && valor ? 'Outra pessoa levou. ' : '') + 'O que você ofereceu voltou para você.'],
+    'O leilão acabou': (valor, vendido) => vendido === undefined ? [valor ? 'Último lance visto:' : '', 'Outra pessoa levou (ou ninguém levou).']
+      : [!vendido ? 'Ninguém levou' : valor ? 'Vendida por' : 'Outra pessoa levou', vendido && valor ? 'Outra pessoa levou.' : ''],
     'Seu leilão terminou sem venda': () => ['', 'A carta voltou para você.'],
   };
   // Apelido de quem está jogando: vem do menu do jogo; se o menu não estiver na tela, pergunta uma vez por visita.
@@ -915,28 +1009,148 @@
       .catch(() => { apelidoP = null; return ''; });
     return apelidoP;
   };
+  // ---------- avisos do jogo: cartas da proposta aceita ou recusada ----------
+  // O aviso só traz o nome da pessoa. As cartas vêm do histórico de trocas (1 busca): a proposta sua mais recente
+  // com aquela pessoa e aquele fim. Avisos que chegam juntos dividem a mesma busca.
+  const AVISO_DE_TROCA = {
+    'Troca aceita': { status: 'completed', tom: 'bom', frase: / aceitou a sua proposta/, deu: 'Você deu', recebeu: 'Você recebeu' },
+    'Proposta recusada': { status: 'rejected', tom: 'ruim', frase: / recusou a sua proposta/, deu: 'Você ofereceu', recebeu: 'Você pediu' },
+  };
+  const RECENTE = 15 * 60 * 1000; // folga para o relógio do computador
+  const MAX_CARTAS = 4;           // de cada lado; o resto vira "+3"
+  const trocasUsadas = new Set(); // duas propostas à mesma pessoa: cada aviso fica com uma
+  let historicoP = null, esperandoHistorico = [];
+  const pedirHistorico = (el) => {
+    esperandoHistorico.push(el);
+    historicoP = historicoP || naFila([], () => {
+      historicoP = null; // quem chegar daqui em diante precisa de uma busca nova
+      esperandoHistorico = [];
+      return api('/me/trades/history');
+    }, { precisa: () => esperandoHistorico.some((x) => x.isConnected), nota: () => 10 })
+      .then((d) => { if (d === 'pulado') { historicoP = null; esperandoHistorico = []; } return d; });
+    return historicoP;
+  };
+  const semEspacos = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  const acharTroca = (d, eu, nome, status) => (d && d.items || []).filter((t) => t.status === status && !trocasUsadas.has(t.id)
+    && t.initiator && t.initiator.nickname === eu && t.receiver
+    && [t.receiver.display_name, t.receiver.nickname, '@' + t.receiver.nickname].some((n) => semEspacos(n) === nome)
+    && Math.abs(Date.now() - Date.parse(t.completed_at)) < RECENTE)
+    .sort((a, b) => Date.parse(b.completed_at) - Date.parse(a.completed_at))[0];
+  const ladoDaTroca = (rotulo, cartas) => {
+    const lado = document.createElement('span'), nome = document.createElement('small'), fila = document.createElement('span');
+    lado.className = 'clk-troca__lado';
+    nome.textContent = rotulo;
+    fila.className = 'clk-troca__cartas';
+    const cabem = cartas.length > MAX_CARTAS ? MAX_CARTAS - 1 : MAX_CARTAS;
+    for (const c of cartas.slice(0, cabem)) {
+      const img = document.createElement('img');
+      img.alt = img.title = c.character_name || '';
+      img.src = fotoDe(c);
+      fila.appendChild(img);
+    }
+    if (cartas.length > cabem) {
+      const resto = document.createElement('b');
+      resto.textContent = '+' + (cartas.length - cabem);
+      resto.title = cartas.slice(cabem).map((c) => c.character_name).join(', ');
+      fila.appendChild(resto);
+    }
+    if (!cartas.length) fila.textContent = 'nenhuma carta';
+    lado.append(nome, fila);
+    if (cartas.length === 1) {
+      const qual = document.createElement('strong');
+      qual.textContent = cartas[0].character_name || '';
+      lado.appendChild(qual);
+    }
+    return lado;
+  };
+  const mostrarTroca = async (el, titulo, texto) => {
+    const tipo = AVISO_DE_TROCA[titulo];
+    el.dataset.clkTroca = tipo.tom; // a cor do título não espera a busca
+    const nome = semEspacos(texto.split(tipo.frase)[0]);
+    const precisa = () => el.isConnected;
+    // o histórico pode atrasar um instante, ou a busca falhar: tenta mais uma vez
+    for (let vez = 0; vez < 2 && precisa(); vez++) {
+      try {
+        const d = await pedirHistorico(el);
+        const eu = await meuApelido(precisa);
+        const t = acharTroca(d, eu, nome, tipo.status);
+        if (!t) continue;
+        trocasUsadas.add(t.id);
+        const corpo = el.querySelector('.aviso__corpo');
+        if (!corpo || !precisa()) return;
+        const bloco = document.createElement('span');
+        bloco.className = 'clk-troca';
+        bloco.append(ladoDaTroca(tipo.deu, t.initiator_cards || []), ladoDaTroca(tipo.recebeu, t.receiver_cards || []));
+        corpo.appendChild(bloco); // no fim, para não atrapalhar o React
+        return;
+      } catch (e) { console.warn(e); } // sem resposta: fica o texto do jogo
+    }
+  };
+  // O aviso do jogo some em 9 s. Se a resposta só chegar depois (ex. buscas em pausa), o resultado sai num aviso do script.
+  const mostrarTarde = (oque, nome, foto, antes, valor, nota, { extras = '', ir = '' } = {}) => {
+    porCss();
+    let lista = document.querySelector('.clk-tardes');
+    if (!lista) {
+      lista = document.createElement('div');
+      lista.className = 'clk-tardes';
+      lista.setAttribute('role', 'status');
+      document.body.appendChild(lista);
+    }
+    const el = document.createElement('div');
+    if (foto) { const img = document.createElement('img'); img.alt = ''; img.onerror = () => img.remove(); img.src = foto; el.appendChild(img); }
+    const dados = document.createElement('span');
+    dados.append(...['small', 'strong', 'span', 'div', 'em'].map((x) => document.createElement(x)));
+    dados.children[0].textContent = oque;
+    dados.children[1].textContent = nome;
+    dados.children[2].innerHTML = antes + (valor ? ' ' + selinhos(valor) : '');
+    dados.children[3].innerHTML = extras;
+    dados.children[4].textContent = nota;
+    const fechar = document.createElement('button');
+    fechar.type = 'button'; fechar.textContent = '✕'; fechar.setAttribute('aria-label', 'Fechar');
+    fechar.onclick = () => el.remove();
+    el.append(dados);
+    if (/^\/(?!\/)/.test(ir)) { const a = document.createElement('a'); a.href = ir; a.textContent = 'Ir'; el.appendChild(a); }
+    el.append(fechar);
+    lista.appendChild(el);
+    while (lista.children.length > 3) lista.firstChild.remove();
+    setTimeout(() => el.remove(), 15000);
+  };
+  const ESPERA_AVISO = 10 * 60 * 1000; // depois disso, o resultado já não interessa
   const avisosVistos = new WeakSet();
-  const examinarAvisos = () => {
+  // cedo: chamado no instante em que o aviso entra na página, antes de ele ser desenhado
+  const examinarAvisos = (cedo) => {
     for (const el of document.querySelectorAll('.avisos > .aviso--notificacao')) {
       if (avisosVistos.has(el)) continue;
-      avisosVistos.add(el);
       const titulo = el.querySelector('.aviso__titulo'), texto = el.querySelector('.aviso__texto');
+      if (titulo && texto && AVISO_DE_TROCA[titulo.textContent.trim()]) { avisosVistos.add(el); mostrarTroca(el, titulo.textContent.trim(), texto.textContent); continue; }
       const montar = titulo && texto && TEXTO_DO_AVISO[titulo.textContent.trim()];
-      const id = montar && leilaoDoAviso(el);
-      if (!id) continue;
-      const precisa = () => el.isConnected;
+      const achado = montar && leilaoDoAviso(el);
+      if (!achado && cedo) continue; // tenta de novo no examinar
+      avisosVistos.add(el);
+      if (!achado) continue;
+      const { id, ir } = achado;
+      const oque = titulo.textContent.trim(), chegou = Date.now();
+      // "Cobriram o seu lance" fica escondido até ter todos os números: aparece uma vez só, já completo.
+      // Com as buscas em pausa ele sai na hora, simples e dizendo o porquê, para dar tempo de cobrir de volta.
+      let solto = false, simples = false;
+      const segurar = /^Cobriram/.test(oque);
+      el.toggleAttribute('data-clk-espera', segurar);
+      const interessa = () => !simples && (el.isConnected || Date.now() - chegou < ESPERA_AVISO);
+      const precisa = segurar ? interessa : () => el.isConnected;
       // Linha de baixo: o seu último lance e a mediana da carta (mesma conta do Leilão). Cada um entra quando chega.
       let meuLance = 0, leilao = null, lanceEmDia = false;
-      const pintarExtras = () => {
-        const linha = el.querySelector('.clk-aviso-dados>small');
-        if (!linha) return;
+      const htmlExtras = () => {
         const partes = [];
         if (meuLance) partes.push(`<span>Seu lance: ${selinhos(meuLance)}</span>`);
         if (leilao && leilao.modo === 'coins' && mediaNoLeilao()) {
           const r = resumoDe(leilao);
           partes.push(`<span>Mediana: ${r ? selinhos(r.mediana) + (lanceEmDia ? etiqueta({ ...leilao, aberto: true }, r, true).replace('>≈<', '>≈ na média<') : '') : semMedia({ ...leilao, grade: true })}</span>`);
         }
-        linha.innerHTML = partes.join('');
+        return partes.join('');
+      };
+      const pintarExtras = () => {
+        const linha = el.querySelector('.clk-aviso-dados>small');
+        if (linha && !simples) linha.innerHTML = htmlExtras();
       };
       const verMediana = () => {
         if (!precisa()) return;
@@ -947,25 +1161,30 @@
         if (!leilao || leilao.modo !== 'coins' || !mediaNoLeilao()) return;
         const l = { ...leilao, grade: true }; // como na grade: com 5 vendas da versão já basta
         if (!faltaBuscar(l)) return;
+        // aviso segurado: depois de 5 s, as vendas que já chegaram bastam
+        if (segurar && Date.now() - chegou > 5000 && !vendasP.has(l.cid) && vendas.has(l.cid) && resumoDe(l)) return;
         buscarVendas(l, precisa, () => 9);
         const busca = vendasP.get(l.cid);
         pintarExtras();
-        if (busca) busca.then(verMediana);
+        if (busca) return busca.then(verMediana);
       };
-      const escrever = (nome, foto, valor, vendido) => {
-        if (!nome || !el.isConnected || !texto.firstChild) return;
-        const [antes, frase] = montar(valor, vendido);
-        texto.firstChild.data = frase; // troca só o texto, o nó continua do React
+      const pegarDados = () => {
         let dados = el.querySelector('.clk-aviso-dados');
         if (!dados) {
           dados = document.createElement('span');
           dados.className = 'clk-aviso-dados';
           // cor da frase do que aconteceu: vermelho para lance coberto, verde para carta ganha ou vendida, amarelo para o resto
-          const oque = titulo.textContent.trim();
-          dados.dataset.tom = /^Cobriram/.test(oque) ? 'ruim' : /^Você levou|com venda$/.test(oque) ? 'bom' : 'fim';
+          dados.dataset.tom = segurar ? 'ruim' : /^Você levou|com venda$/.test(oque) ? 'bom' : 'fim';
           dados.append(document.createElement('strong'), document.createElement('span'), document.createElement('small'));
           texto.parentElement.appendChild(dados); // no fim, para não atrapalhar o React; o CSS põe entre o título e a frase
         }
+        return dados;
+      };
+      const escrever = (nome, foto, valor, vendido) => {
+        if (!nome || !el.isConnected || !texto.firstChild) return;
+        const [antes, frase] = montar(valor, vendido);
+        texto.firstChild.data = frase; // troca só o texto, o nó continua do React
+        const dados = pegarDados();
         dados.firstChild.textContent = nome;
         // só mostra o valor quando a frase o anuncia (leilão sem venda não teve preço)
         dados.children[1].innerHTML = antes + (valor && antes.match(/(:|[Pp]or)$/) ? ' ' + selinhos(valor) : '');
@@ -980,9 +1199,26 @@
         lugar.appendChild(img);
       };
       // o aviso some em 9 s: esta busca passa na frente das outras
-      const pedir = () => naFila([], () => api('/auctions/' + id), { precisa, nota: () => 10 });
-      pedir().catch((e) => { if (!precisa()) throw e; return pedir(); }).then((a) => { // falhou: tenta mais uma vez
-        if (!a || !a.card) return;
+      // Leilão encerrado: se o aviso sumir antes, a busca continua e o resultado sai depois.
+      let tevePausa = pausaAte() > chegou;
+      const verPausa = () => { tevePausa = tevePausa || pausaAte() > Date.now(); };
+      setTimeout(verPausa, 4000); setTimeout(verPausa, 9000); // a pausa pode começar com o aviso já na tela
+      const notaDoAtraso = () => {
+        const seg = Math.round((Date.now() - chegou) / 1000);
+        return seg < 9 ? '' : `Aviso antigo, de ${seg < 60 ? `${seg} s` : `${Math.round(seg / 60)} min`} atrás: `
+          + (tevePausa ? 'o site pausou as buscas e elas só voltaram agora.' : 'a resposta do site demorou.');
+      };
+      // Mostra o aviso segurado: o do jogo, se ainda dá tempo de ler; senão, um do script com os mesmos dados.
+      const soltar = (porUltimo) => {
+        if (solto) return;
+        solto = true;
+        if (el.isConnected && Date.now() - chegou < 5000) el.removeAttribute('data-clk-espera');
+        else porUltimo();
+      };
+      const pedir = () => naFila([], () => api('/auctions/' + id), { precisa: interessa, nota: () => 10 });
+      pedir().catch((e) => { if (!interessa()) throw e; return pedir(); }).then((a) => { // falhou: tenta mais uma vez
+        if (simples) return; // já saiu sem os números: não muda mais
+        if (!a || !a.card) throw new Error('cartinha-likes: leilão sem dados');
         anotarLeilao(a);
         anotar({ ...a.card, image: fotoDe(a.card) }); // com o código do personagem, a faixa de curtidas sai com 1 busca só
         leilao = leiloes.get(id) || null;
@@ -990,25 +1226,61 @@
         const valor = a.mode === 'coins' ? a.top_bid_amount || 0 : 0;
         // o aviso pode chegar antes de o site marcar o leilão como encerrado: com lance, foi vendido
         const vendido = a.status === 'open' ? (valor ? true : undefined) : a.status === 'sold';
+        if (!segurar && !el.isConnected) {
+          // resposta rápida com o aviso já fechado: foi a pessoa que fechou, não volta
+          if (Date.now() - chegou > 8000) {
+            const [antes, frase] = montar(valor, vendido);
+            mostrarTarde(oque, a.card.character_name, fotoDe(a.card), antes || frase, /(:|[Pp]or)$/.test(antes) ? valor : 0, notaDoAtraso(), { ir });
+          }
+          return;
+        }
         escrever(a.card.character_name, fotoDe(a.card), valor, vendido);
-        if (leilao) lerVendas(leilao.cid).then(verMediana);
-        if (!(a.bids || []).length) return;
-        meuApelido(precisa).then((eu) => {
+        const mediana = leilao && lerVendas(leilao.cid).then(verMediana);
+        let voltei = false; // você já cobriu de volta
+        const meu = (a.bids || []).length && meuApelido(precisa).then((eu) => {
           const meus = a.bids.filter((b) => eu && !b.cancelled && b.bidder && b.bidder.nickname === eu)
             .sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at));
-          if (!meus.length || meus[0].amount === valor) return; // ganhou: o seu lance já é o valor mostrado
+          voltei = !!meus.length && meus[0].amount === valor;
+          if (!meus.length || voltei) return; // ganhou: o seu lance já é o valor mostrado
           meuLance = meus[0].amount;
           pintarExtras();
         });
-      }).catch((e) => console.warn(e)); // sem resposta: fica o texto do jogo
-      // Leilão já visto nesta visita: carta, nome e mediana guardada na hora, mesmo com as buscas em pausa. O valor
+        if (!segurar) return;
+        // no máximo 20 s pelas vendas, para um personagem muito vendido não atrasar o aviso
+        return Promise.race([Promise.all([mediana, meu]), sono(20000)]).then(() => soltar(() => {
+          if (voltei) return;
+          const nota = [notaDoAtraso(), a.status === 'open' ? '' : 'Este leilão já acabou.'].filter(Boolean).join(' ');
+          mostrarTarde(oque, a.card.character_name, fotoDe(a.card), montar(valor)[0], valor, nota, { extras: htmlExtras(), ir });
+        }));
+      }).catch((e) => { // sem resposta: fica o texto do jogo
+        if (simples) return;
+        console.warn(e);
+        if (segurar) soltar(() => mostrarTarde(oque, leilao ? leilao.nome : '', leilao ? leilao.foto : '', 'Não deu para buscar os números deste leilão.', 0, '', { ir }));
+      });
+      // Leilão já visto (nesta visita ou antes): carta, nome e mediana guardada na hora, mesmo com as buscas em pausa. O valor
       // guardado pode ser velho, então espera a busca.
-      const l = leiloes.get(id);
+      const l = leiloes.get(id) || leiloesGuardados()[id];
       if (l) {
         leilao = l;
-        escrever(l.nome, l.foto, l.modo === 'coins' && titulo.textContent.trim() === 'O leilão acabou' ? l.lance : 0);
+        escrever(l.nome, l.foto, l.modo === 'coins' && oque === 'O leilão acabou' ? l.lance : 0);
         lerVendas(l.cid).then(pintarExtras);
+      } else if (!segurar && pausaAte() > Date.now()) {
+        pegarDados().children[1].innerHTML = `Resultado em ${htmlDaPausa()}`;
       }
+      const mostrarSimples = () => {
+        simples = true;
+        const antes = montar(0)[0], nota = 'Aviso simples: o site pausou as buscas, então não deu para trazer o valor e a mediana.';
+        const dados = el.isConnected && pegarDados();
+        if (dados) { dados.children[1].textContent = antes; dados.children[2].textContent = nota; }
+        soltar(() => mostrarTarde(oque, l ? l.nome : '', l ? l.foto : '', antes, 0, nota, { ir }));
+      };
+      // a pausa pode já estar valendo ou começar enquanto o aviso espera
+      const vigiarPausa = () => {
+        if (solto) return;
+        if (pausaAte() > Date.now()) mostrarSimples();
+        else if (interessa()) setTimeout(vigiarPausa, 500);
+      };
+      if (segurar) vigiarPausa();
     }
   };
 
@@ -1158,15 +1430,41 @@
     .clk-aviso-dados>small .clk-comp{padding:1px 7px;font-size:11px}
     .clk-aviso-dados>span .moedas{font-size:17px;font-weight:800;line-height:1.2;color:var(--marca-forte)}
     .clk-aviso-dados>small .moedas{font-size:13px;font-weight:700;color:var(--tinta)}
+    .aviso[data-clk-troca] .aviso__titulo{font-size:16px;font-weight:800;line-height:1.25;margin-bottom:3px;color:var(--ok)}
+    .aviso[data-clk-troca="ruim"] .aviso__titulo{color:var(--erro)}
+    .clk-troca{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:8px}
+    .clk-troca__lado{display:grid;gap:4px;align-content:start;min-width:0}
+    .clk-troca__lado>small{font-size:12px;font-weight:600;color:var(--tinta-2)}
+    .clk-troca__lado>strong{font-size:12.5px;font-weight:700;line-height:1.2;color:var(--tinta);max-width:110px;overflow-wrap:anywhere}
+    .clk-troca__cartas{display:flex;gap:4px;font-size:12px;color:var(--tinta-2)}
+    .clk-troca__cartas>:is(img,b){width:46px;height:65px;border-radius:5px;box-shadow:0 0 0 1px var(--linha-forte)}
+    .clk-troca__cartas>img{display:block;object-fit:cover}
+    .clk-troca__cartas>b{display:grid;place-items:center;background:var(--painel-3);color:var(--tinta);font-size:14px}
     .clk-lembrada{position:absolute;inset:0;border-radius:inherit;overflow:hidden;background:var(--painel,#111);pointer-events:none}
     .clk-lembrada>img{display:block;width:100%;height:100%;object-fit:cover;opacity:.5}
     .clk-lembrada[data-par]>img{opacity:.85}
     .clk-lembrada[data-par]::after{content:'';position:absolute;inset:0;border:4px solid var(--ok,#6fcf5f);border-radius:inherit}
+    .avisos>[data-clk-espera]{display:none!important}
+    .clk-tardes{position:fixed;z-index:88;top:calc(70px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);display:grid;gap:8px;width:min(400px,calc(100vw - 24px))}
+    .clk-tardes>div{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--painel,#1b1b1b);border:1px solid var(--marca,#6fcf5f);color:var(--tinta,#fff);box-shadow:0 8px 30px rgba(0,0,0,.5)}
+    .clk-tardes img{flex:none;width:52px;border-radius:6px}
+    .clk-tardes>div>span{flex:1;display:grid;gap:2px;min-width:0;font-size:13.5px;font-weight:600}
+    .clk-tardes strong{font-size:17px;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
+    .clk-tardes small{font-size:12.5px;font-weight:700;color:var(--tinta-2,#bbb)}
+    .clk-tardes em{margin-top:3px;font-style:normal;font-size:12px;font-weight:500;line-height:1.35;color:var(--tinta-2,#bbb)}
+    .clk-tardes :empty:not(img){display:none}
+    .clk-tardes>div>span>div{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12.5px;color:var(--tinta-2,#bbb)}
+    .clk-tardes>div>span>div>span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+    .clk-tardes a{flex:none;padding:7px 14px;border-radius:99px;background:var(--marca,#6fcf5f);color:var(--sobre-marca,#111);font-size:13.5px;font-weight:800;text-decoration:none}
+    .clk-tardes button{flex:none;background:none;border:0;color:var(--tinta-2,#bbb);font-size:15px;padding:8px;cursor:pointer}
     .clk-media{order:1;display:grid;gap:6px;min-width:0;color:var(--tinta-2);font-weight:600}
     /* Lance atual maior, só nas cartas em que a média aparece */
     .leilao-vaga:has(>.clk-media--grade) .disputa{gap:5px}
     .leilao-vaga:has(>.clk-media--grade) .disputa .moedas{font-size:17px;font-weight:800;line-height:1.1;gap:4px}
     .leilao-vaga:has(>.clk-media--grade) .disputa small{font-size:11.5px;white-space:nowrap}
+    .clk-meu.clk-meu{order:0;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 6px;font-size:12px}
+    .clk-meu__valor{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+    .leilao-vaga:has(>.clk-meu)>.leilao-vaga__meu{display:none}
     .clk-media--grade{border-top:1px solid var(--linha);padding-top:6px;font-size:12px}
     .clk-media__linha{display:flex;justify-content:space-between;align-items:center;gap:6px;white-space:nowrap}
     .clk-media--grade .clk-media__linha{flex-wrap:wrap;gap:4px 6px}
@@ -1587,7 +1885,10 @@
         for (const c of lista) remedirEm(c);
       });
     };
+    const ehAviso = (n) => n.nodeType === 1 && (n.matches('.aviso--notificacao') || n.querySelector('.aviso--notificacao'));
     const relevante = (ms) => {
+      // já aqui, antes de a tela ser desenhada: um aviso segurado não chega a piscar
+      if (!desligadaAqui() && ms.some((m) => [...m.addedNodes].some(ehAviso))) { porCss(); examinarAvisos(true); }
       let novo = false;
       for (const m of ms) {
         const alvo = m.target;
