@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.33
+// @version      3.34
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -27,6 +27,7 @@
   // 3) selos na janela de montar a troca ("Propor troca"), onde o jogo passou a mostrar os números
   // 4) média de preço (em selinhos) dos personagens no Leilão
   // 5) estilo do selo: novo (ícones e fonte do jogo) ou antigo (emojis)
+  // 6) avisos do jogo no topo da tela; começa desligada (ficam embaixo, como o jogo põe)
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
@@ -46,6 +47,10 @@
   const seloNaTroca = () => gmLer('seloNaTroca', true) !== false;
 
   const mediaNoLeilao = () => gmLer('mediaNoLeilao', true) !== false;
+
+  // A marca no <html> liga o CSS que leva os avisos do jogo para o topo.
+  const avisosNoTopo = () => gmLer('avisosNoTopo', false) === true;
+  const aplicarAvisosNoTopo = () => document.documentElement.toggleAttribute('data-clk-avisos-topo', avisosNoTopo());
 
   // ---------- aviso de versão nova ----------
   // Lê o número da versão no GitHub ao abrir o site e depois de hora em hora. Só avisa: quem instala é a
@@ -144,6 +149,13 @@
       montarMenu();
       if (!mediaNoLeilao()) tirarMedias();
       agendar();
+    }));
+    menuIds.push(GM_registerMenuCommand(avisosNoTopo()
+      ? 'Avisos do jogo no topo da tela ✓  (voltar para baixo)'
+      : 'Avisos do jogo no topo da tela — desligado  (ligar)', () => {
+      gmGravar('avisosNoTopo', !avisosNoTopo());
+      montarMenu();
+      aplicarAvisosNoTopo();
     }));
     menuIds.push(GM_registerMenuCommand(abrirPerfis()
       ? 'Quem quer: abrir perfis sozinho ✓  (desligar)'
@@ -573,6 +585,8 @@
 
   const NIVEL_1 = 'normal|1|'; // a carta comum nível 1, sem foil: referência embaixo da carta aberta
   const versaoDe = (c) => [c.finish || 'normal', c.level || 0, c.foil ? 'foil' : ''].join('|');
+  // Carta de Natal tem foto própria; nas outras, a miniatura de sempre
+  const fotoDe = (c) => (c.finish === 'christmas' && (c.special_image_2_thumb || c.special_image_2)) || c.image_thumb || c.image || '';
   const anotarLeilao = (a) => {
     if (!a || !a.id || !a.mode || !a.card || !a.card.character_id) return;
     const c = a.card;
@@ -581,7 +595,7 @@
       id: a.id, ks, cid: c.character_id, nome: c.character_name, wid: c.work && c.work.id, versao: versaoDe(c),
       modo: a.mode, aberto: a.status === 'open', lance: a.top_bid_amount || 0, minimo: a.min_bid || 0,
       vendedor: a.seller ? [a.seller.display_name, a.seller.nickname && '@' + a.seller.nickname].filter(Boolean) : [],
-      visto: Date.now(),
+      visto: Date.now(), foto: fotoDe(c),
     });
   };
   // O jogo faz as buscas dele fora do alcance do script. Então a lista de leilões abertos é pedida aqui,
@@ -861,6 +875,138 @@
     if (!document.hidden && !desligadaAqui() && (vagasNaTela.size || document.querySelector('.leilao-detalhe'))) examinarLeilao();
   }, 3000);
 
+  // ---------- avisos do jogo: qual leilão foi ----------
+  // O aviso só diz "Cobriram o seu lance". O endereço do botão "Ir" traz o código do leilão, mas ele só existe
+  // nos dados do React: sobe do aviso até a lista de avisos e pega o de mesmo código (key).
+  const leilaoDoAviso = (el) => {
+    const nome = Object.keys(el).find((x) => x.startsWith('__reactFiber$'));
+    const fibra = nome && el[nome];
+    if (!fibra) return null;
+    for (let f = fibra, n = 0; f && n < 8; f = f.return, n++) {
+      if (typeof f.type !== 'function') continue;
+      for (const lado of [f, f.alternate]) {
+        for (let h = lado && lado.memoizedState; h; h = h.next) {
+          const a = Array.isArray(h.memoizedState) && h.memoizedState.find((x) => x && x.texto && String(x.id) === fibra.key);
+          if (a) return (/[?&]leilao=([0-9a-f-]{36})$/i.exec(a.ir || '') || [])[1] || null;
+        }
+      }
+    }
+    return null;
+  };
+  // Os de lance ou oferta no seu leilão já vêm do jogo com personagem e valor.
+  // Cada um devolve [o que vem antes do valor, frase de baixo]; o nome fica numa linha só dele.
+  // vendido indefinido = ainda não se sabe como acabou.
+  const TEXTO_DO_AVISO = {
+    'Cobriram o seu lance': (valor) => [valor ? 'Novo lance:' : 'Outra pessoa deu um lance maior', 'Os seus selinhos já voltaram para você.'],
+    'Você levou a carta!': (valor) => [valor ? 'Por' : '', 'A carta já está no seu álbum.'],
+    'Seu leilão terminou com venda': (valor, vendido) => vendido === undefined ? ['', 'O que você ganhou já está na sua conta.'] : [valor ? 'Vendida por' : '', valor ? 'Os selinhos já estão na sua carteira.' : 'A troca do leilão foi concluída.'],
+    'O leilão acabou': (valor, vendido) => vendido === undefined ? ['', 'Outra pessoa levou (ou ninguém levou). O que você ofereceu voltou para você.']
+      : [!vendido ? 'Ninguém levou' : valor ? 'Finalizado por' : 'Outra pessoa levou', (vendido && valor ? 'Outra pessoa levou. ' : '') + 'O que você ofereceu voltou para você.'],
+    'Seu leilão terminou sem venda': () => ['', 'A carta voltou para você.'],
+  };
+  // Apelido de quem está jogando: vem do menu do jogo; se o menu não estiver na tela, pergunta uma vez por visita.
+  let apelidoP = null;
+  const meuApelido = async (precisa) => {
+    const el = document.querySelector('.casca__eu .pessoa__apelido');
+    if (el) return el.textContent.trim().replace(/^@/, '');
+    apelidoP = apelidoP || naFila([], () => api('/me'), { precisa, nota: () => 8 })
+      .then((eu) => eu && eu.nickname || Promise.reject(new Error('sem apelido')))
+      .catch(() => { apelidoP = null; return ''; });
+    return apelidoP;
+  };
+  const avisosVistos = new WeakSet();
+  const examinarAvisos = () => {
+    for (const el of document.querySelectorAll('.avisos > .aviso--notificacao')) {
+      if (avisosVistos.has(el)) continue;
+      avisosVistos.add(el);
+      const titulo = el.querySelector('.aviso__titulo'), texto = el.querySelector('.aviso__texto');
+      const montar = titulo && texto && TEXTO_DO_AVISO[titulo.textContent.trim()];
+      const id = montar && leilaoDoAviso(el);
+      if (!id) continue;
+      const precisa = () => el.isConnected;
+      // Linha de baixo: o seu último lance e a mediana da carta (mesma conta do Leilão). Cada um entra quando chega.
+      let meuLance = 0, leilao = null, lanceEmDia = false;
+      const pintarExtras = () => {
+        const linha = el.querySelector('.clk-aviso-dados>small');
+        if (!linha) return;
+        const partes = [];
+        if (meuLance) partes.push(`<span>Seu lance: ${selinhos(meuLance)}</span>`);
+        if (leilao && leilao.modo === 'coins' && mediaNoLeilao()) {
+          const r = resumoDe(leilao);
+          partes.push(`<span>Mediana: ${r ? selinhos(r.mediana) + (lanceEmDia ? etiqueta({ ...leilao, aberto: true }, r, true).replace('>≈<', '>≈ na média<') : '') : semMedia({ ...leilao, grade: true })}</span>`);
+        }
+        linha.innerHTML = partes.join('');
+      };
+      const verMediana = () => {
+        if (!precisa()) return;
+        pintarExtras();
+        if (!leilao || leilao.modo !== 'coins' || !mediaNoLeilao()) return;
+        const l = { ...leilao, grade: true }; // como na grade: com 5 vendas da versão já basta
+        if (!faltaBuscar(l)) return;
+        buscarVendas(l, precisa, () => 9);
+        const busca = vendasP.get(l.cid);
+        pintarExtras();
+        if (busca) busca.then(verMediana);
+      };
+      const escrever = (nome, foto, valor, vendido) => {
+        if (!nome || !el.isConnected || !texto.firstChild) return;
+        const [antes, frase] = montar(valor, vendido);
+        texto.firstChild.data = frase; // troca só o texto, o nó continua do React
+        let dados = el.querySelector('.clk-aviso-dados');
+        if (!dados) {
+          dados = document.createElement('span');
+          dados.className = 'clk-aviso-dados';
+          // cor da frase do que aconteceu: vermelho para lance coberto, verde para carta ganha ou vendida, amarelo para o resto
+          const oque = titulo.textContent.trim();
+          dados.dataset.tom = /^Cobriram/.test(oque) ? 'ruim' : /^Você levou|com venda$/.test(oque) ? 'bom' : 'fim';
+          dados.append(document.createElement('strong'), document.createElement('span'), document.createElement('small'));
+          texto.parentElement.appendChild(dados); // no fim, para não atrapalhar o React; o CSS põe entre o título e a frase
+        }
+        dados.firstChild.textContent = nome;
+        // só mostra o valor quando a frase o anuncia (leilão sem venda não teve preço)
+        dados.children[1].innerHTML = antes + (valor && antes.match(/(:|[Pp]or)$/) ? ' ' + selinhos(valor) : '');
+        pintarExtras();
+        const lugar = el.querySelector('.aviso__icone');
+        if (!foto || !lugar || lugar.querySelector('.clk-carta-aviso')) return;
+        const img = document.createElement('img'); // a carta entra no lugar do martelo, que o CSS esconde
+        img.className = 'clk-carta-aviso';
+        img.alt = '';
+        img.onerror = () => img.remove();
+        img.src = foto;
+        lugar.appendChild(img);
+      };
+      // o aviso some em 9 s: esta busca passa na frente das outras
+      naFila([], () => api('/auctions/' + id), { precisa, nota: () => 10 }).then((a) => {
+        if (!a || !a.card) return;
+        anotarLeilao(a);
+        anotar({ ...a.card, image: fotoDe(a.card) }); // com o código do personagem, a faixa de curtidas sai com 1 busca só
+        leilao = leiloes.get(id) || null;
+        lanceEmDia = true;
+        const valor = a.mode === 'coins' ? a.top_bid_amount || 0 : 0;
+        // o aviso pode chegar antes de o site marcar o leilão como encerrado: com lance, foi vendido
+        const vendido = a.status === 'open' ? (valor ? true : undefined) : a.status === 'sold';
+        escrever(a.card.character_name, fotoDe(a.card), valor, vendido);
+        if (leilao) lerVendas(leilao.cid).then(verMediana);
+        if (!(a.bids || []).length) return;
+        meuApelido(precisa).then((eu) => {
+          const meus = a.bids.filter((b) => eu && !b.cancelled && b.bidder && b.bidder.nickname === eu)
+            .sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at));
+          if (!meus.length || meus[0].amount === valor) return; // ganhou: o seu lance já é o valor mostrado
+          meuLance = meus[0].amount;
+          pintarExtras();
+        });
+      }).catch((e) => console.warn(e)); // sem resposta: fica o texto do jogo
+      // Leilão já visto nesta visita: carta, nome e mediana guardada na hora, mesmo com as buscas em pausa. O valor
+      // guardado pode ser velho, então espera a busca.
+      const l = leiloes.get(id);
+      if (l) {
+        leilao = l;
+        escrever(l.nome, l.foto, 0);
+        lerVendas(l.cid).then(pintarExtras);
+      }
+    }
+  };
+
   // ---------- tela ----------
   // --clk-z desfaz a escala da carta (algumas telas desenham a carta grande e reduzem com transform),
   // para o selo ter sempre o mesmo tamanho na tela.
@@ -921,24 +1067,13 @@
     /* Selos do jogo no canto da carta, com fundo colorido: ✓ de "Você tem este personagem" e coração da lista de desejos */
     :is(.mini-selos__tenho,.vaga__voce-tem){background:#1b8f5a;border-color:#ffffff59;color:#fff}
     .mini-selos__desejo{background:#ff5c8a;border-color:#ffffff59;color:#a3123f}
-    /* Selos no topo da carta: o coração na quina direita, no lugar do nível, e o ✓ à esquerda dele. Para isso, a fila de
-       selos passa a cobrir a carta inteira (não recebe cliques). */
     /* Carta escolhida para a troca: no lugar do contorno e da marca do jogo, uma camada verde leve por cima da carta */
     .opcao.is-ligada{box-shadow:none}
     .opcao.is-ligada>.opcao__marca{display:none}
     .opcao.is-ligada::after{content:"";position:absolute;inset:0;z-index:2;border-radius:inherit;background:#2fd07a3d;pointer-events:none}
-    .mini-selos__fila:has(>:is(.mini-selos__desejo,.mini-selos__tenho)){top:0;right:0;align-items:flex-end}
-    .mini-selos__fila>.mini-selos__desejo{position:absolute;top:4px;right:4px}
-    /* em carta muito pequena o ✓ fica embaixo, porque em cima não sobra espaço ao lado da sigla da obra */
-    @container (width>70px){.mini-selos__fila>.mini-selos__tenho{position:absolute;top:4px;right:calc(6px + var(--selo))}}
-    /* o nível só sai onde ele fica no topo; FOIL e NOVO, que ficam embaixo dele, descem um pouco */
-    @container (width>90px){
-      .mini-selos:has(.mini-selos__desejo) .mini__nivel{display:none}
-      .mini-selos:has(.mini-selos__desejo,.mini-selos__tenho) :is(.mini__foil,.mini__novo){top:31px}
-      .mini-selos:has(.mini-selos__desejo,.mini-selos__tenho) .mini__novo.is-abaixo{top:47px}
-    }
-    .escolha__grade .mini-selos:has(.mini-selos__desejo) .mini__nivel{display:none}
-    .escolha__grade .mini-selos:has(.mini-selos__desejo,.mini-selos__tenho) .mini__foil{top:calc(clamp(16px,(100cqw + 7px)/3,24px) + 7px);bottom:auto}
+    /* Selos do jogo na carta (✓, coração...): em fila, no canto esquerdo, logo acima da faixa de números. A altura vem do
+       script; onde não há faixa, ficam no lugar do jogo */
+    .mini-selos__fila[style*="--clk-acima"]{left:var(--clk-esq)!important;bottom:var(--clk-acima)!important}
     .clk-aviso{position:fixed;z-index:89;top:calc(12px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);box-sizing:border-box;
       width:max-content;max-width:min(760px,calc(100vw - 24px));display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;
       padding:10px 12px 10px 14px;border-radius:14px;background:var(--gema,#cdb98a);color:var(--sobre-marca,#1d1505);
@@ -948,6 +1083,30 @@
     .clk-aviso>:is(a,button){font:inherit;font-size:13.5px;cursor:pointer;text-decoration:none;border-radius:10px;padding:7px 12px;
       border:1px solid currentColor;background:transparent;color:inherit}
     .clk-aviso>.clk-aviso__sim{background:#111;color:#fff;border-color:#111}
+    /* Opção do menu: avisos do jogo no topo da tela (o jogo põe embaixo); com o aviso de versão nova aberto, ficam abaixo dele */
+    html[data-clk-avisos-topo] .avisos{top:calc(12px + env(safe-area-inset-top,0px));bottom:auto}
+    html[data-clk-avisos-topo] body:has(>.clk-aviso) .avisos{top:calc(76px + env(safe-area-inset-top,0px))}
+    @media (max-width:640px){html[data-clk-avisos-topo] body:has(>.clk-aviso) .avisos{top:calc(124px + env(safe-area-inset-top,0px))}}
+    @media (prefers-reduced-motion:no-preference){html[data-clk-avisos-topo] .avisos>.aviso{animation-name:clk-descer}}
+    @keyframes clk-descer{from{opacity:0;transform:translateY(-10px)}}
+    .aviso__icone:has(>.clk-carta-aviso){width:auto;height:auto;border-radius:6px;background:none}
+    .aviso__icone:has(>.clk-carta-aviso)>:not(.clk-carta-aviso,.clk-selo){display:none}
+    /* faixa de curtidas embaixo da carta, e não por cima, porque a miniatura é pequena */
+    .aviso__icone>.clk-selo.clk-selo.clk-selo{position:static;width:64px;box-sizing:border-box;margin-top:3px;justify-content:space-evenly}
+    .clk-carta-aviso{display:block;width:64px;height:90px;object-fit:cover;border-radius:6px;box-shadow:0 0 0 1px var(--linha-forte)}
+    .aviso__corpo:has(>.clk-aviso-dados)>.aviso__titulo{font-size:16px;font-weight:800;line-height:1.25;margin-bottom:3px;color:var(--alerta)}
+    .aviso__corpo:has(>.clk-aviso-dados[data-tom="ruim"])>.aviso__titulo{color:var(--erro)}
+    .aviso__corpo:has(>.clk-aviso-dados[data-tom="bom"])>.aviso__titulo{color:var(--ok)}
+    .aviso__corpo:has(>.clk-aviso-dados)>.aviso__texto{order:2;font-size:12px}
+    .clk-aviso-dados{order:1;display:grid;gap:2px;min-width:0}
+    .clk-aviso-dados>strong{font-size:17px;font-weight:800;line-height:1.2;color:var(--tinta);overflow-wrap:anywhere}
+    .clk-aviso-dados>span{display:flex;flex-wrap:wrap;align-items:center;gap:2px 5px;font-size:13.5px;font-weight:600;color:var(--tinta)}
+    .clk-aviso-dados>:empty{display:none}
+    .clk-aviso-dados>small{display:grid;justify-items:start;gap:2px;font-size:12.5px;font-weight:600;color:var(--tinta-2)}
+    .clk-aviso-dados>small>span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+    .clk-aviso-dados>small .clk-comp{padding:1px 7px;font-size:11px}
+    .clk-aviso-dados>span .moedas{font-size:17px;font-weight:800;line-height:1.2;color:var(--marca-forte)}
+    .clk-aviso-dados>small .moedas{font-size:13px;font-weight:700;color:var(--tinta)}
     .clk-media{order:1;display:grid;gap:6px;min-width:0;color:var(--tinta-2);font-weight:600}
     /* Lance atual maior, só nas cartas em que a média aparece */
     .leilao-vaga:has(>.clk-media--grade) .disputa{gap:5px}
@@ -1012,8 +1171,8 @@
     let topo = null;
     const considerar = (t) => { if (topo === null || t < topo) topo = t; };
     for (const el of raiz.querySelectorAll('*')) {
-      // a etiqueta FOIL não empurra a faixa: ela é que sobe para cima dela (ver etiquetaFoil)
-      if (el === img || el.closest('.clk-selo, .mini__foil') || el.contains(img) || el.contains(pai)) continue;
+      // a etiqueta FOIL e a fila de selos não empurram a faixa: elas é que sobem para cima dela (ver etiquetaFoil)
+      if (el === img || el.closest('.clk-selo, .mini__foil, .mini-selos__fila') || el.contains(img) || el.contains(pai)) continue;
       if (el.closest('svg') && el.tagName.toLowerCase() !== 'svg') continue;
       let r;
       if (el.classList.contains('mini__nome')) {
@@ -1065,7 +1224,14 @@
     const foil = pai.querySelector(':scope > .mini__foil');
     const ri = img.getBoundingClientRect(), rf = foil && foil.getBoundingClientRect();
     const foilEmbaixo = !!foil && (!!foil.style.getPropertyValue('--clk-foil') || rf.top + rf.height / 2 > ri.top + ri.height / 2);
-    return { largura, escala, bottom, foilEmbaixo, src: img.src };
+    // Fila de selos do jogo (✓, coração): fica presa à caixa em volta da carta, então mede a diferença entre as duas
+    const caixa = pai.closest('.mini-selos'), fila = caixa && caixa.querySelector(':scope > .mini-selos__fila');
+    let selos = null;
+    if (fila) {
+      const rp = pai.getBoundingClientRect(), rc = caixa.getBoundingClientRect();
+      selos = { fila, n: fila.children.length, baixo: (rc.bottom - rp.bottom) / escala, esq: (rp.left - rc.left) / escala };
+    }
+    return { largura, escala, bottom, foilEmbaixo, selos, src: img.src };
   };
 
   // Ícones do próprio jogo: coracao, livro-coracao e amigos. Escritos como o navegador os devolve no
@@ -1096,14 +1262,22 @@
     return Math.max(6, Math.min(maior, (largura - (compacto ? 4 : 10)) / ems));
   };
 
-  // Põe a etiqueta FOIL logo acima da faixa, para a faixa ficar na mesma altura com ou sem ela.
+  // Põe a etiqueta FOIL (e a fila de selos do jogo) logo acima da faixa, para a faixa ficar na mesma altura com ou sem ela.
   const etiquetaFoil = (pai, m, bottom, letra, { compacto, resumo, desejos }) => {
     const foil = m.foilEmbaixo && pai.querySelector(':scope > .mini__foil');
-    if (!foil) return;
+    if (!foil && !m.selos) return;
     const antigo = estilo === 'antigo';
     const f = antigo && !resumo ? (compacto ? 9 : desejos ? 10 : 12) : letra;
     const faixa = f * 1.2 + (resumo ? 4 : antigo ? (compacto ? 2 : 4) : compacto ? 4 : 6); // letra + respiros do CSS
-    const v = ((bottom ? parseFloat(bottom) : 3 / m.escala) + (faixa + 2) / m.escala).toFixed(1) + 'px';
+    const acima = (bottom ? parseFloat(bottom) : 3 / m.escala) + (faixa + 2) / m.escala;
+    if (m.selos) {
+      m.selos.fila.style.setProperty('--clk-acima', (acima + 1 + m.selos.baixo).toFixed(1) + 'px');
+      m.selos.fila.style.setProperty('--clk-esq', (m.selos.esq + 4).toFixed(1) + 'px');
+    }
+    if (!foil) return;
+    // carta pequena com dois selos: não sobra largura para a FOIL ao lado, então ela sobe mais uma linha
+    const aperta = m.selos && m.selos.n > 1 && m.largura < 85;
+    const v = (acima + (aperta ? (Math.min(24, Math.max(16, m.largura / 3)) + 3) / m.escala : 0)).toFixed(1) + 'px';
     if (foil.style.getPropertyValue('--clk-foil') !== v) foil.style.setProperty('--clk-foil', v);
   };
 
@@ -1315,8 +1489,10 @@
     }
     if (desligadaAqui()) return;
     // No Catálogo/Coleção a grade já tem os números: lá só as janelas (ex. "Propor troca") ganham selo.
-    const seletor = ignorar() ? '.modal__caixa img[src*="/images/"]' : 'img[src*="/images/"]';
+    const seletor = ignorar() ? ':is(.modal__caixa,.avisos) img[src*="/images/"]' : 'img[src*="/images/"]';
     porCss();
+    aplicarAvisosNoTopo(); // relê a opção: ligada numa aba, vale nas outras
+    examinarAvisos();
     examinarLeilao();
     for (const img of document.querySelectorAll(seletor)) {
       // Sem selo: Chaveiro do perfil, Hall da fama e "Obras e grupos novos"
