@@ -23,8 +23,8 @@ ao abrir o site e de hora em hora; também dá para checar na hora em **Procurar
 
 ## Opções
 
-Ficam no menu do Tampermonkey, com o cartinha aberto: estilo do selo (novo ou antigo), desligar numa tela, selos na janela de troca,
-mediana no Leilão, abrir a troca ao clicar na pessoa em "Quem tem", avisos do jogo no topo da tela (começa desligada) e abrir perfis em "Quem quer" (começa desligada).
+Ficam no menu do Tampermonkey, com o cartinha aberto, das mais novas para as mais antigas: abrir a troca ao clicar na pessoa em "Quem tem",
+avisos do jogo no topo da tela (começa desligada), estilo do selo (novo ou antigo), mediana no Leilão, selos na janela de troca e desligar numa tela.
 **Ver recusas do site** mostra quando o site recusou buscas por excesso, em que tela e qual foi a busca. Essa lista fica só no seu navegador.
 
 O script consulta o cartinha com a conta de quem está usando, no ritmo de no máximo uma busca a cada 1,5 segundo (3 segundos por meia hora, se o site pedir calma), e não dá lances nem propõe trocas sozinho.

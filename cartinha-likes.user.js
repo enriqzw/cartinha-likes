@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.37
+// @version      3.38
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -23,12 +23,11 @@
 
   // ---------- opções no menu do Tampermonkey (ficam salvas no próprio Tampermonkey) ----------
   // 1) desligar o script numa tela do site (ex. /trocas, /desejos): lá não busca nada nem mostra selo
-  // 2) abertura automática dos perfis no "Quem quer"; começa desligada, porque o site acusou cliques automáticos
-  // 3) selos na janela de montar a troca ("Propor troca"), onde o jogo passou a mostrar os números
-  // 4) média de preço (em selinhos) dos personagens no Leilão
-  // 5) estilo do selo: novo (ícones e fonte do jogo) ou antigo (emojis)
-  // 6) avisos do jogo no topo da tela; começa desligada (ficam embaixo, como o jogo põe)
-  // 7) em "Quem tem", clicar na pessoa já abre a tela de troca; desligada, o clique só abre a linha, como no jogo
+  // 2) selos na janela de montar a troca ("Propor troca"), onde o jogo passou a mostrar os números
+  // 3) média de preço (em selinhos) dos personagens no Leilão
+  // 4) estilo do selo: novo (ícones e fonte do jogo) ou antigo (emojis)
+  // 5) avisos do jogo no topo da tela; começa desligada (ficam embaixo, como o jogo põe)
+  // 6) em "Quem tem", clicar na pessoa já abre a tela de troca; desligada, o clique só abre a linha, como no jogo
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
@@ -43,8 +42,6 @@
   const desligadaAqui = () => desligadas.has(telaAtual());
 
   // Lê sempre do Tampermonkey: desligar numa aba vale na hora para as outras.
-  const abrirPerfis = () => gmLer('abrirPerfis', false) === true;
-
   const seloNaTroca = () => gmLer('seloNaTroca', true) !== false;
 
   const atalhoTroca = () => gmLer('atalhoTroca', true) !== false;
@@ -121,6 +118,20 @@
     if (!temMenu) return;
     if (typeof GM_unregisterMenuCommand === 'function') for (const id of menuIds) GM_unregisterMenuCommand(id);
     menuIds = [];
+    // Da mais nova para a mais antiga: opção nova entra sempre no topo.
+    menuIds.push(GM_registerMenuCommand(atalhoTroca()
+      ? 'Quem tem: clicar na pessoa abre a troca ✓  (desligar)'
+      : 'Quem tem: clicar na pessoa abre a troca — desligado  (ligar)', () => {
+      gmGravar('atalhoTroca', !atalhoTroca());
+      montarMenu();
+    }));
+    menuIds.push(GM_registerMenuCommand(avisosNoTopo()
+      ? 'Avisos do jogo no topo da tela ✓  (voltar para baixo)'
+      : 'Avisos do jogo no topo da tela — desligado  (ligar)', () => {
+      gmGravar('avisosNoTopo', !avisosNoTopo());
+      montarMenu();
+      aplicarAvisosNoTopo();
+    }));
     menuIds.push(GM_registerMenuCommand(estilo === 'antigo'
       ? 'Estilo do selo: antigo ✓  (mudar para o novo)'
       : 'Estilo do selo: novo ✓  (mudar para o antigo)', () => {
@@ -128,22 +139,6 @@
       gmGravar('estilo', estilo);
       montarMenu();
       redesenharTodos();
-    }));
-    const tela = telaAtual();
-    menuIds.push(GM_registerMenuCommand(desligadaAqui()
-      ? `Ligar nesta tela (${tela})  — está desligada`
-      : `Desligar nesta tela (${tela})`, () => {
-      if (desligadas.has(tela)) desligadas.delete(tela); else desligadas.add(tela);
-      gmGravar('telasDesligadas', [...desligadas]);
-      montarMenu();
-      aplicarLigaDesliga();
-    }));
-    menuIds.push(GM_registerMenuCommand(seloNaTroca()
-      ? 'Selo na lista de cartas da troca ✓  (desligar)'
-      : 'Selo na lista de cartas da troca — desligado  (ligar)', () => {
-      gmGravar('seloNaTroca', !seloNaTroca());
-      montarMenu();
-      aplicarSeloNaTroca();
     }));
     menuIds.push(GM_registerMenuCommand(mediaNoLeilao()
       ? 'Leilão: mediana em selinhos ✓  (desligar)'
@@ -153,25 +148,21 @@
       if (!mediaNoLeilao()) tirarMedias();
       agendar();
     }));
-    menuIds.push(GM_registerMenuCommand(avisosNoTopo()
-      ? 'Avisos do jogo no topo da tela ✓  (voltar para baixo)'
-      : 'Avisos do jogo no topo da tela — desligado  (ligar)', () => {
-      gmGravar('avisosNoTopo', !avisosNoTopo());
+    menuIds.push(GM_registerMenuCommand(seloNaTroca()
+      ? 'Selo na lista de cartas da troca ✓  (desligar)'
+      : 'Selo na lista de cartas da troca — desligado  (ligar)', () => {
+      gmGravar('seloNaTroca', !seloNaTroca());
       montarMenu();
-      aplicarAvisosNoTopo();
+      aplicarSeloNaTroca();
     }));
-    menuIds.push(GM_registerMenuCommand(atalhoTroca()
-      ? 'Quem tem: clicar na pessoa abre a troca ✓  (desligar)'
-      : 'Quem tem: clicar na pessoa abre a troca — desligado  (ligar)', () => {
-      gmGravar('atalhoTroca', !atalhoTroca());
+    const tela = telaAtual();
+    menuIds.push(GM_registerMenuCommand(desligadaAqui()
+      ? `Ligar nesta tela (${tela})  — está desligada`
+      : `Desligar nesta tela (${tela})`, () => {
+      if (desligadas.has(tela)) desligadas.delete(tela); else desligadas.add(tela);
+      gmGravar('telasDesligadas', [...desligadas]);
       montarMenu();
-    }));
-    menuIds.push(GM_registerMenuCommand(abrirPerfis()
-      ? 'Quem quer: abrir perfis sozinho ✓  (desligar)'
-      : 'Quem quer: abrir perfis sozinho — desligado  (ligar)', () => {
-      gmGravar('abrirPerfis', !abrirPerfis());
-      montarMenu();
-      abrirQuemQuer(); // ligou com a janela aberta: já começa; desligou: não faz nada
+      aplicarLigaDesliga();
     }));
     menuIds.push(GM_registerMenuCommand('Ver recusas do site', () => mostrarRecusas()));
     if (VERSAO) menuIds.push(GM_registerMenuCommand(`Procurar atualização  (instalada: ${VERSAO})`, () => procurarVersao(true)));
@@ -184,7 +175,6 @@
   const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-tardes';
   const TTL = 24 * 3600 * 1000;  // depois de 24 h, mostra o guardado e atualiza por trás
   const INTERVALO = 1500;        // no mínimo 1,5 s entre uma busca e outra do script
-  const INTERVALO_PERFIL = 500;  // "Quem quer": no mínimo 0,5 s entre abrir um perfil e outro
   const DEVAGAR = 30 * 60 * 1000; // depois de uma pausa, fica este tempo com o dobro do intervalo
   const PAUSA = 60 * 1000;       // se o site reclamar de excesso (429) sem dizer o tempo, o script fica 1 min sem buscar
 
@@ -419,10 +409,10 @@
     }
   }
   const ultimaBusca = () => horario('clk-ultima-busca', 0);
-  const esperarVez = async (intervalo = INTERVALO) => {
+  const esperarVez = async () => {
     for (;;) {
       const devagar = horario('clk-devagar-ate', 60 * 60 * 1000) > Date.now() ? 2 : 1;
-      const espera = Math.max(ultimaBusca() + intervalo * devagar, pausaAte()) - Date.now();
+      const espera = Math.max(ultimaBusca() + INTERVALO * devagar, pausaAte()) - Date.now();
       if (espera <= 0) break;
       await sono(espera);
     }
@@ -1871,7 +1861,7 @@
   function agendar() {
     if (marcado) return;
     marcado = true;
-    setTimeout(() => { marcado = false; examinar(); abrirQuemQuer(); }, 300);
+    setTimeout(() => { marcado = false; examinar(); }, 300);
   }
 
   const iniciar = () => {
@@ -1957,58 +1947,6 @@
     };
     setTimeout(acionar, 0);
   }, true);
-
-  // ---------- "Quem quer": os perfis visíveis abrem sozinhos ----------
-  // Abrir um perfil faz o jogo buscar as cartas daquela pessoa (1 busca). Por isso só abre
-  // quem está visível na janela, um de cada vez (abrir a lista toda fez o site pedir confirmação de humano), com INTERVALO_PERFIL entre eles, na mesma fila dos selos e com a mesma pausa do 429.
-  const jaAbertos = new WeakSet(); // cada linha abre sozinha uma vez só: se a pessoa fechar, fica fechada
-  let abrindo = false;
-  const linhasQuemQuer = () => {
-    const janela = [...document.querySelectorAll('.modal__caixa')].find((j) => /^\s*Quem quer/.test(j.textContent));
-    return janela ? [...janela.querySelectorAll('.donos__linha')] : [];
-  };
-  const linhaVisivel = (linha) => {
-    const corpo = linha.closest('.modal__corpo') || linha.closest('.modal__caixa');
-    if (!corpo) return false;
-    const r = linha.getBoundingClientRect(), c = corpo.getBoundingClientRect();
-    return r.height > 0 && r.bottom > Math.max(c.top, 0) && r.top < Math.min(c.bottom, innerHeight);
-  };
-  // Fechou a janela, acabou: sem linhas, a abertura para.
-  const proximaLinha = () => {
-    const faltam = linhasQuemQuer().filter((l) => !jaAbertos.has(l) && l.getAttribute('aria-expanded') !== 'true');
-    return faltam.find(linhaVisivel);
-  };
-  const abrirQuemQuer = async () => {
-    if (abrindo) return;
-    abrindo = true;
-    try {
-      while (abrirPerfis() && !desligadaAqui() && !document.hidden && proximaLinha()) {
-        await esperarVez(INTERVALO_PERFIL);
-        // escolhe só agora: enquanto esperava, a pessoa pode ter rolado ou fechado a janela
-        const linha = abrirPerfis() && !desligadaAqui() && proximaLinha();
-        if (!linha) break;
-        jaAbertos.add(linha);
-        linha.click();
-        // espera as cartas chegarem antes de abrir o próximo
-        const limite = Date.now() + 8000;
-        await sono(150);
-        while (linha.isConnected && Date.now() < limite
-          && linha.closest('.donos__item').querySelector('.rodando')) await sono(100);
-      }
-    } finally { abrindo = false; }
-  };
-  // Clique da pessoa numa linha: dali em diante quem manda nela é a pessoa.
-  document.addEventListener('click', (ev) => {
-    const linha = ev.isTrusted && ev.target.closest && ev.target.closest('.donos__linha');
-    if (linha) jaAbertos.add(linha);
-  }, true);
-  let rolagem = null;
-  document.addEventListener('scroll', (ev) => {
-    if (!ev.target.closest || !ev.target.closest('.modal__caixa')) return;
-    clearTimeout(rolagem);
-    rolagem = setTimeout(abrirQuemQuer, 300); // só quando a rolagem para
-  }, true);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) abrirQuemQuer(); });
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
   else iniciar();
