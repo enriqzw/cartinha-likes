@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.22
+// @version      3.23
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -847,6 +847,7 @@
     .clk-selo.clk-resumo.clk-resumo .clk-q{color:#ff6b9a}.clk-selo.clk-resumo.clk-resumo .clk-o{color:#c9a7ff}
     .clk-selo.clk-resumo.clk-resumo .clk-t{display:block;color:#9fd4ff}
     .clk-selo.clk-resumo.clk-resumo.clk-antigo{font-family:system-ui,sans-serif}
+    :has(>.clk-selo)>.mini__foil[style*="--clk-foil"]{top:auto!important;bottom:var(--clk-foil)!important;z-index:6}
     .clk-aviso{position:fixed;z-index:89;left:16px;bottom:calc(var(--barra,0px) + 16px + var(--seguro-baixo,0px));box-sizing:border-box;
       max-width:min(440px,calc(100vw - 32px));display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px;border-radius:14px;
       background:var(--painel-3,#1f2026);border:1px solid var(--linha-forte,#ece6d329);box-shadow:var(--sombra-2,0 8px 30px #0009);
@@ -916,7 +917,8 @@
     let topo = null;
     const considerar = (t) => { if (topo === null || t < topo) topo = t; };
     for (const el of raiz.querySelectorAll('*')) {
-      if (el === img || el.closest('.clk-selo') || el.contains(img) || el.contains(pai)) continue;
+      // a etiqueta FOIL não empurra a faixa: ela é que sobe para cima dela (ver etiquetaFoil)
+      if (el === img || el.closest('.clk-selo, .mini__foil') || el.contains(img) || el.contains(pai)) continue;
       if (el.closest('svg') && el.tagName.toLowerCase() !== 'svg') continue;
       let r;
       if (el.classList.contains('mini__nome')) {
@@ -962,7 +964,11 @@
       // distância medida na tela; o selo mora dentro da escala da carta, então divide por ela
       if (dist > 0 && dist < rp.height / 2) bottom = ((dist + 4) / escala).toFixed(1) + 'px';
     }
-    return { largura, escala, bottom, src: img.src };
+    // FOIL na metade de baixo da carta (nas cartas largas o jogo a põe no alto, e ali ela não atrapalha)
+    const foil = pai.querySelector(':scope > .mini__foil');
+    const ri = img.getBoundingClientRect(), rf = foil && foil.getBoundingClientRect();
+    const foilEmbaixo = !!foil && (!!foil.style.getPropertyValue('--clk-foil') || rf.top + rf.height / 2 > ri.top + ri.height / 2);
+    return { largura, escala, bottom, foilEmbaixo, src: img.src };
   };
 
   // Ícones do próprio jogo: coracao, livro-coracao e amigos. Escritos como o navegador os devolve no
@@ -991,6 +997,17 @@
     if (!mini || semObra) nums.push(s.tem);
     const ems = nums.reduce((t, n) => t + String(n).length * 0.62 + (compacto ? 1.5 : 1.7), 0);
     return Math.max(6, Math.min(maior, (largura - (compacto ? 4 : 10)) / ems));
+  };
+
+  // Põe a etiqueta FOIL logo acima da faixa, para a faixa ficar na mesma altura com ou sem ela.
+  const etiquetaFoil = (pai, m, bottom, letra, { compacto, resumo, desejos }) => {
+    const foil = m.foilEmbaixo && pai.querySelector(':scope > .mini__foil');
+    if (!foil) return;
+    const antigo = estilo === 'antigo';
+    const f = antigo && !resumo ? (compacto ? 9 : desejos ? 10 : 12) : letra;
+    const faixa = f * 1.2 + (resumo ? 4 : antigo ? (compacto ? 2 : 4) : compacto ? 4 : 6); // letra + respiros do CSS
+    const v = ((bottom ? parseFloat(bottom) : 3 / m.escala) + (faixa + 2) / m.escala).toFixed(1) + 'px';
+    if (foil.style.getPropertyValue('--clk-foil') !== v) foil.style.setProperty('--clk-foil', v);
   };
 
   const textoDoSelo = (k, s, resumo) => {
@@ -1068,7 +1085,8 @@
       selo.classList.toggle('clk-antigo', estilo === 'antigo');
       selo.classList.toggle('clk-novo', estilo !== 'antigo');
       // Só o estilo antigo usa: na Lista de desejos, letra menor para caber numa linha
-      selo.classList.toggle('clk-desejos', telaAtual() === '/desejos' && !pai.closest('.modal__caixa'));
+      const desejos = telaAtual() === '/desejos' && !pai.closest('.modal__caixa');
+      selo.classList.toggle('clk-desejos', desejos);
       selo.classList.toggle('clk-compacto', compacto); // faixa mais justa
       selo.classList.toggle('clk-mini', mini);         // sem o número de quem tem
       // Resumo da troca: cartas minúsculas, então só os números
@@ -1080,6 +1098,7 @@
       const dados = s === 'manter' ? stats.get(k) : s;
       const letra = letraDoSelo(dados, obraSemSentido(k), m.largura, { compacto, mini, resumo }).toFixed(1) + 'px';
       if (selo.style.getPropertyValue('--clk-f') !== letra) selo.style.setProperty('--clk-f', letra);
+      etiquetaFoil(pai, m, bottom, parseFloat(letra), { compacto, resumo, desejos });
       if (s === 'manter' && selo.innerHTML && !mudouTexto) continue;
       const t = textoDoSelo(k, dados, resumo);
       selo.classList.toggle('clk-carregando', t.carregando);
