@@ -13,7 +13,7 @@ Script para o Tampermonkey, não oficial, para o [cartinha.net](https://cartinha
 
 Quem já usava uma versão colada à mão precisa instalar uma vez por esse link. Depois disso, o Tampermonkey atualiza sozinho.
 
-Quando sai uma versão nova, aparece um aviso no canto do cartinha com o botão **Atualizar**. O script lê o número da versão no GitHub
+Quando sai uma versão nova, aparece um aviso no topo do cartinha com o botão **Atualizar**. O script lê o número da versão no GitHub
 ao abrir o site e de hora em hora; também dá para checar na hora em **Procurar atualização**, no menu do Tampermonkey.
 
 ## Opções

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.26
+// @version      3.27
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a média de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -59,6 +59,10 @@
     return false;
   };
   let sumirAviso = null;
+  // Ícone do Tampermonkey: é nele que a pessoa vai confirmar a atualização
+  const ICONE_TM = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="5" fill="#1b1b1b"></rect>'
+    + '<circle cx="7" cy="16" r="4.4" fill="#fff"></circle><circle cx="17" cy="16" r="4.4" fill="#fff"></circle>'
+    + '<circle cx="7" cy="16" r="2.5" fill="#1b1b1b"></circle><circle cx="17" cy="16" r="2.5" fill="#1b1b1b"></circle></svg>';
   const fecharAviso = () => { clearTimeout(sumirAviso); const el = document.querySelector('.clk-aviso'); if (el) el.remove(); };
   const mostrarAviso = (texto, botoes = []) => {
     fecharAviso();
@@ -66,6 +70,7 @@
     const el = document.createElement('div');
     el.className = 'clk-aviso';
     el.setAttribute('role', 'status');
+    el.innerHTML = ICONE_TM;
     const t = document.createElement('span');
     t.textContent = texto;
     el.append(t, ...botoes.map(([nome, aoClicar, link]) => {
@@ -78,7 +83,7 @@
     document.body.appendChild(el);
     if (!botoes.length) sumirAviso = setTimeout(fecharAviso, 5000);
   };
-  const avisarVersao = (nova) => mostrarAviso(`Nova versão ${nova} do cartinha likes`, [
+  const avisarVersao = (nova) => mostrarAviso(`Nova versão da extensão ${nova}`, [
     // o "depois" deixa o navegador abrir o link antes de o aviso mudar
     ['Atualizar', () => setTimeout(() => mostrarAviso('Depois de confirmar no Tampermonkey, recarregue a página.', [
       ['Recarregar', () => location.reload()], ['Fechar', fecharAviso],
@@ -862,11 +867,15 @@
     /* Selos do jogo no canto da carta, com fundo colorido: ✓ de "Você tem este personagem" e coração da lista de desejos */
     :is(.mini-selos__tenho,.vaga__voce-tem){background:#1b8f5a;border-color:#ffffff59;color:#fff}
     .mini-selos__desejo{background:#ff5c8a;border-color:#ffffff59;color:#a3123f}
-    /* Carta da lista de desejos: contorno rosa e o coração no topo direito, no lugar do nível. A fila de selos passa a
+    /* Carta da lista de desejos: contorno rosa e o coração no topo, perto da direita, sem o nível. A fila de selos passa a
        cobrir a carta inteira (não recebe cliques), para o coração ir ao topo e o ✓ ficar onde estava */
     .mini-selos:has(.mini-selos__desejo)>.mini{outline:2.5px solid #ff5c8a}
+    /* Carta escolhida para a troca: no lugar do contorno do jogo, uma camada verde leve por cima da carta */
+    .opcao.is-ligada{box-shadow:none}
+    .opcao.is-ligada::after{content:"";position:absolute;inset:0;z-index:2;border-radius:inherit;background:#2fd07a3d;pointer-events:none}
     .mini-selos__fila:has(>.mini-selos__desejo){top:0;right:0;align-items:flex-end}
-    .mini-selos__fila>.mini-selos__desejo{position:absolute;top:4px;right:4px}
+    .mini-selos__fila>.mini-selos__desejo{position:absolute;top:4px;right:30px} /* ao lado da quina, que é da marca de carta escolhida */
+    @container (width<=90px){.mini-selos__fila>.mini-selos__desejo{right:25px}} /* carta pequena: sem encostar na sigla da obra */
     /* o nível só sai onde ele fica no topo; FOIL e NOVO, que ficam embaixo dele, descem um pouco */
     @container (width>90px){
       .mini-selos:has(.mini-selos__desejo) .mini__nivel{display:none}
@@ -875,14 +884,15 @@
     }
     .escolha__grade .mini-selos:has(.mini-selos__desejo) .mini__nivel{display:none}
     .escolha__grade .mini-selos:has(.mini-selos__desejo) .mini__foil{top:calc(clamp(16px,(100cqw + 7px)/3,24px) + 7px);bottom:auto}
-    .clk-aviso{position:fixed;z-index:89;left:16px;bottom:calc(var(--barra,0px) + 16px + var(--seguro-baixo,0px));box-sizing:border-box;
-      max-width:min(440px,calc(100vw - 32px));display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px;border-radius:14px;
-      background:var(--painel-3,#1f2026);border:1px solid var(--linha-forte,#ece6d329);box-shadow:var(--sombra-2,0 8px 30px #0009);
-      color:var(--tinta,#f2eddf);font:600 14px/1.35 var(--fonte,"Outfit",system-ui,sans-serif)}
-    .clk-aviso>span{margin-right:4px}
+    .clk-aviso{position:fixed;z-index:89;top:calc(12px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);box-sizing:border-box;
+      width:max-content;max-width:min(760px,calc(100vw - 24px));display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;
+      padding:10px 12px 10px 14px;border-radius:14px;background:var(--gema,#cdb98a);color:var(--sobre-marca,#1d1505);
+      border:1px solid #ffffff59;box-shadow:0 10px 30px -6px #000c;font:700 14.5px/1.35 var(--fonte,"Outfit",system-ui,sans-serif)}
+    .clk-aviso>svg{flex:none;width:26px;height:26px}
+    .clk-aviso>span{margin-right:6px}
     .clk-aviso>:is(a,button){font:inherit;font-size:13.5px;cursor:pointer;text-decoration:none;border-radius:10px;padding:7px 12px;
-      border:1px solid var(--linha-forte,#ece6d329);background:var(--painel-2,#15161a);color:var(--tinta,#f2eddf)}
-    .clk-aviso>.clk-aviso__sim{background:var(--gema,#cdb98a);color:var(--sobre-marca,#1d1505);border-color:transparent}
+      border:1px solid currentColor;background:transparent;color:inherit}
+    .clk-aviso>.clk-aviso__sim{background:#111;color:#fff;border-color:#111}
     .clk-media{order:1;display:grid;gap:6px;min-width:0;color:var(--tinta-2);font-weight:600}
     /* Lance atual maior, só nas cartas em que a média aparece */
     .leilao-vaga:has(>.clk-media--grade) .disputa{gap:5px}
