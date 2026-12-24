@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.38
+// @version      3.39
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -1010,7 +1010,7 @@
   };
   // ---------- avisos do jogo: cartas da proposta aceita ou recusada ----------
   // O aviso só traz o nome da pessoa. As cartas vêm do histórico de trocas (1 busca): a proposta sua mais recente
-  // com aquela pessoa e aquele fim. Avisos que chegam juntos dividem a mesma busca.
+  // com aquela pessoa e aquele fim.
   const AVISO_DE_TROCA = {
     'Troca aceita': { status: 'completed', tom: 'bom', frase: / aceitou a sua proposta/, deu: 'Você deu', recebeu: 'Você recebeu' },
     'Proposta recusada': { status: 'rejected', tom: 'ruim', frase: / recusou a sua proposta/, deu: 'Você ofereceu', recebeu: 'Você pediu' },
@@ -1018,17 +1018,22 @@
   const RECENTE = 15 * 60 * 1000; // folga para o relógio do computador
   const MAX_CARTAS = 4;           // de cada lado; o resto vira "+3"
   const trocasUsadas = new Set(); // duas propostas à mesma pessoa: cada aviso fica com uma
-  let historicoP = null, esperandoHistorico = [];
-  const pedirHistorico = (el) => {
-    esperandoHistorico.push(el);
-    historicoP = historicoP || naFila([], () => {
-      historicoP = null; // quem chegar daqui em diante precisa de uma busca nova
-      esperandoHistorico = [];
-      return api('/me/trades/history');
-    }, { precisa: () => esperandoHistorico.some((x) => x.isConnected), nota: () => 10 })
-      .then((d) => { if (d === 'pulado') { historicoP = null; esperandoHistorico = []; } return d; });
-    return historicoP;
+  // Avisos que chegam juntos dividem a mesma busca.
+  const buscaDividida = (caminho) => {
+    let p = null, esperando = [];
+    return (el) => {
+      esperando.push(el);
+      p = p || naFila([], () => {
+        p = null; // quem chegar daqui em diante precisa de uma busca nova
+        esperando = [];
+        return api(caminho);
+      }, { precisa: () => esperando.some((x) => x.isConnected), nota: () => 10 })
+        .then((d) => { if (d === 'pulado') { p = null; esperando = []; } return d; });
+      return p;
+    };
   };
+  const pedirHistorico = buscaDividida('/me/trades/history');
+  const pedirPendentes = buscaDividida('/me/trades/pending');
   const semEspacos = (t) => String(t || '').replace(/\s+/g, ' ').trim();
   const acharTroca = (d, eu, nome, status) => (d && d.items || []).filter((t) => t.status === status && !trocasUsadas.has(t.id)
     && t.initiator && t.initiator.nickname === eu && t.receiver
@@ -1085,6 +1090,40 @@
       } catch (e) { console.warn(e); } // sem resposta: fica o texto do jogo
     }
   };
+  // Trocas que chegaram: as cartas vêm da lista de pendentes (1 busca). Quem mandou é sempre o "initiator".
+  const AVISO_DE_RECEBIDA = {
+    'Troca rápida recebida': {
+      serve: (t) => t.counter_only,
+      frase: (n, t) => (t.wanted_cards || []).map((c) => `${n} pediu ${c.character_name}:`),
+      lados: (t) => [['Pediu', t.wanted_cards]],
+    },
+    'Proposta de troca nova': {
+      serve: (t) => !t.counter_only && !t.countered_from_id,
+      frase: (n) => [`${n} te propôs uma troca`],
+      lados: (t) => [['Você dá', t.wanted_cards], ['Você recebe', t.offered_cards]],
+    },
+    'Contraproposta recebida': {
+      serve: (t) => !t.counter_only && t.countered_from_id,
+      frase: (n) => [`${n} respondeu a sua proposta`],
+      lados: (t) => [['Você dá', t.wanted_cards], ['Você recebe', t.offered_cards]],
+    },
+  };
+  const mostrarRecebida = async (el, tipo, texto) => {
+    try {
+      const d = await pedirPendentes(el);
+      const t = (d && d.received || []).filter((x) => tipo.serve(x) && !trocasUsadas.has(x.id) && x.initiator
+        && [x.initiator.display_name, x.initiator.nickname, '@' + x.initiator.nickname].some((n) => n
+          && tipo.frase(n, x).some((f) => texto.startsWith(semEspacos(f)))))
+        .sort((a, b) => Date.parse(b.moved_at || b.created_at) - Date.parse(a.moved_at || a.created_at))[0];
+      const corpo = el.querySelector('.aviso__corpo');
+      if (!t || !corpo || !el.isConnected) return;
+      trocasUsadas.add(t.id);
+      const bloco = document.createElement('span');
+      bloco.className = 'clk-troca';
+      bloco.append(...tipo.lados(t).map(([rotulo, cartas]) => ladoDaTroca(rotulo, cartas || [])));
+      corpo.appendChild(bloco); // no fim, para não atrapalhar o React
+    } catch (e) { console.warn(e); } // sem resposta: fica o texto do jogo
+  };
   // O aviso do jogo some em 9 s. Se a resposta só chegar depois (ex. buscas em pausa), o resultado sai num aviso do script.
   const mostrarTarde = (oque, nome, foto, antes, valor, nota, { extras = '', ir = '' } = {}) => {
     porCss();
@@ -1122,6 +1161,8 @@
       if (avisosVistos.has(el)) continue;
       const titulo = el.querySelector('.aviso__titulo'), texto = el.querySelector('.aviso__texto');
       if (titulo && texto && AVISO_DE_TROCA[titulo.textContent.trim()]) { avisosVistos.add(el); mostrarTroca(el, titulo.textContent.trim(), texto.textContent); continue; }
+      const recebida = titulo && texto && AVISO_DE_RECEBIDA[titulo.textContent.trim()];
+      if (recebida) { avisosVistos.add(el); mostrarRecebida(el, recebida, semEspacos(texto.textContent)); continue; }
       const montar = titulo && texto && TEXTO_DO_AVISO[titulo.textContent.trim()];
       const achado = montar && leilaoDoAviso(el);
       if (!achado && cedo) continue; // tenta de novo no examinar
