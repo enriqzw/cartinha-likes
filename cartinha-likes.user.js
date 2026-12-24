@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.32
+// @version      3.33
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -587,15 +587,19 @@
   // O jogo faz as buscas dele fora do alcance do script. Então a lista de leilões abertos é pedida aqui,
   // na mesma fila e no mesmo ritmo das outras. Cada lista só é pedida de novo depois de ESPERA_LISTA.
   const ESPERA_LISTA = 45 * 1000;
-  const ESPERA_NOME = 5 * 60 * 1000; // procura pelo nome: se não achou, insistir logo não adianta
+  const ESPERA_NOME = 5 * 60 * 1000; // pelo nome, na grade: se não achou, insistir logo não adianta
+  const ESPERA_FALHA = 15 * 1000;    // a procura deu erro: tenta de novo logo
   const listas = new Map(); // caminho -> {em, rodando}
-  const listaEsfriando = (caminho) => {
+  const listaEsfriando = (caminho, espera = ESPERA_LISTA) => {
     const l = listas.get(caminho);
-    return !!l && (l.rodando || Date.now() - l.em < (caminho.includes('&q=') ? ESPERA_NOME : ESPERA_LISTA));
+    return !!l && (l.rodando || Date.now() - l.em < (l.falhou ? ESPERA_FALHA : espera));
   };
-  const buscarLista = (caminho, paginas, precisa, nota) => {
-    if (listaEsfriando(caminho)) return;
-    const estado = { em: Date.now(), rodando: true };
+  const buscarLista = (caminho, paginas, precisa, nota, espera) => {
+    const atual = listas.get(caminho);
+    // já está na fila por causa da grade, mas agora a pessoa abriu o leilão: passa na frente
+    if (atual && atual.rodando && nota() > atual.nota()) Object.assign(atual, { nota, precisa });
+    if (listaEsfriando(caminho, espera)) return;
+    const estado = { em: Date.now(), rodando: true, falhou: false, nota, precisa };
     listas.set(caminho, estado);
     naFila([], async () => {
       for (let pag = 1, total = 1; pag <= Math.min(total, paginas); pag++) {
@@ -604,15 +608,17 @@
         total = d.total_pages || 1;
       }
       if (leiloes.size > 1500) for (const id of [...leiloes.keys()].slice(0, 500)) leiloes.delete(id);
-    }, { precisa, nota }).then((r) => { if (r === 'pulado') listas.delete(caminho); }, (e) => console.warn(e))
+    }, { precisa: () => estado.precisa(), nota: () => estado.nota() })
+      .then((r) => { if (r === 'pulado') listas.delete(caminho); }, (e) => { estado.falhou = true; console.warn(e); })
       .finally(() => { estado.rodando = false; estado.em = Date.now(); agendar(); });
   };
   // A lista que está na tela (12 leilões) costuma resolver tudo de uma vez; o que sobrar vai pelo nome.
+  const caminhoDoNome = (nome) => `mode=coins&order=ending&q=${encodeURIComponent(nome)}`;
   const procurarLeilao = (nome, ordem, precisa, nota) => {
     const daVitrine = ordem && `order=${ordem}`;
     if (daVitrine && !listaEsfriando(daVitrine)) buscarLista(daVitrine, 1, precisa, () => 4);
     else if (daVitrine && listas.get(daVitrine).rodando) return;
-    else if (nome) buscarLista(`mode=coins&order=ending&q=${encodeURIComponent(nome)}`, 2, precisa, nota);
+    else if (nome) buscarLista(caminhoDoNome(nome), 2, precisa, nota, ordem ? ESPERA_NOME : ESPERA_LISTA);
   };
 
   const lerVendas = (cid) => {
@@ -833,7 +839,14 @@
         porMedia(lugar, 'clk-media--nivel1', htmlDoNivel1(agora));
       } else {
         const nome = lado.querySelector('.detalhe__nome');
-        procurarLeilao(nome && nome.textContent.trim(), null, precisa, () => 5);
+        const texto = nome && nome.textContent.trim();
+        procurarLeilao(texto, null, precisa, () => 5);
+        // o quadro aparece mesmo sem dados, para não parecer que sumiu
+        const busca = texto && listas.get(caminhoDoNome(texto));
+        const situacao = pausaAte() > Date.now() ? `o site pediu calma, volta em ${htmlDaPausa()}`
+          : !busca || busca.rodando ? 'procurando este leilão…'
+          : busca.falhou ? 'a busca falhou, já tento de novo' : 'não achei este leilão, tento de novo em instantes';
+        porMedia(lado, 'clk-media--janela', `<small>Vendas por selinhos: ${situacao}</small>`);
       }
     }
   };
