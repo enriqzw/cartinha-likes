@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.48
+// @version      3.49
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -1073,11 +1073,13 @@
     let p = null, esperando = [];
     return (el) => {
       esperando.push(el);
-      p = p || naFila([], () => {
+      // Só entra na fila depois de p estar guardado: com a fila vazia a busca começa na hora, o "p = null" vinha
+      // antes da atribuição, e a primeira resposta valia para sempre.
+      p = p || Promise.resolve().then(() => naFila([], () => {
         p = null; // quem chegar daqui em diante precisa de uma busca nova
         esperando = [];
         return api(caminho);
-      }, { precisa: () => esperando.some((x) => x.isConnected), nota: () => 10 })
+      }, { precisa: () => esperando.some((x) => x.isConnected), nota: () => 10 }))
         .then((d) => { if (d === 'pulado') { p = null; esperando = []; } return d; });
       return p;
     };
