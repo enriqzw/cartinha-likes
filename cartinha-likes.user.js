@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.45
+// @version      3.46
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -172,7 +172,7 @@
   // Telas (Catálogo, Coleção) onde a grade do jogo já mostra esses números; lá só as janelas (modais) ganham selo.
   const IGNORAR = [/^\/catalogo/, /^\/colecao/];
   // Partes de qualquer tela onde as cartas não ganham selo.
-  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-tardes, .clk-filtro';
+  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-tardes, .clk-filtro, .clk-abertas';
   const TTL = 2 * 3600 * 1000;   // depois de 2 h, mostra o guardado e atualiza por trás
   const INTERVALO = 1500;        // no mínimo 1,5 s entre uma busca e outra do script
   const DEVAGAR = 30 * 60 * 1000; // depois de uma pausa, fica este tempo com o dobro do intervalo
@@ -1615,6 +1615,19 @@
     .clk-filtro__grade img{display:block;width:100%;aspect-ratio:5/7;object-fit:cover;border-radius:6px;background:var(--painel-3)}
     .clk-filtro__grade b{display:flex;align-items:center;justify-content:center;gap:4px;font-size:13px;color:#ff6b9a}
     .clk-filtro__grade span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    /* Propostas em aberto das cartas escolhidas, ao lado da janela de troca */
+    .clk-abertas{position:fixed;box-sizing:border-box;display:grid;gap:10px;align-content:start;overflow-y:auto;padding:16px;
+      border:1px solid var(--linha-forte);border-radius:20px;background:var(--painel);color:var(--tinta);font-size:13px;cursor:default}
+    .clk-abertas[hidden]{display:none}
+    .clk-abertas h3{margin:0;font-size:15px;font-weight:700}
+    .clk-abertas h4{display:flex;justify-content:space-between;gap:10px;margin:6px 0 0;font-size:13px;font-weight:700}
+    .clk-abertas h4>span:first-child{min-width:0;overflow-wrap:anywhere}
+    .clk-abertas h4>span:last-child{flex:none;font-weight:500;color:var(--tinta-2)}
+    .clk-abertas__proposta{padding:10px 12px;border:1px solid var(--linha);border-radius:12px;background:var(--painel-2)}
+    .clk-abertas__proposta>p{display:flex;justify-content:space-between;gap:10px;margin:0;color:var(--tinta-2)}
+    .clk-abertas__proposta>p>span:first-child{min-width:0;overflow-wrap:anywhere}
+    .clk-abertas__proposta>p>span:last-child{flex:none}
+    .clk-abertas__proposta>p b{color:var(--tinta)}
   `;
   const porCss = () => {
     if (document.getElementById('clk-css')) return;
@@ -2123,6 +2136,112 @@
     }
   };
 
+  // ---------- propostas em aberto das cartas escolhidas ----------
+  // Painel à direita da janela de troca. 1 busca por janela aberta, na primeira carta escolhida.
+  const LARGURA_ABERTAS = 360, MINIMO_ABERTAS = 240, FOLGA_ABERTAS = 16;
+  const abertas = new WeakMap(); // .modal__caixa -> { trocas, buscando, falhouEm, el, desenho }
+
+  // O código da cópia é a "key" que o React do jogo dá ao botão. Se não der para ler, vale a foto.
+  const codigoDaCopia = (el) => {
+    const nome = Object.keys(el).find((n) => n.startsWith('__reactFiber$'));
+    const codigo = nome && el[nome] && el[nome].key;
+    return /^[0-9a-f-]{36}$/i.test(codigo || '') ? codigo : null;
+  };
+  const arquivoDe = (url) => { try { return new URL(url, location.href).pathname; } catch { return null; } };
+  const cartasEscolhidas = (caixa) => [...caixa.querySelectorAll('.resumo-troca__lado')].slice(0, 2).flatMap((lado, i) =>
+    [...lado.querySelectorAll('.resumo-troca__carta')].map((b) => {
+      const img = b.querySelector('img');
+      return { id: codigoDaCopia(b), foto: img && arquivoDe(img.src), minha: i === 0, nome: (b.title || '').replace(/^Tirar /, '') };
+    }));
+  const ehACarta = (e, c) => (e.id ? c.id === e.id
+    : !!e.foto && [c.image, c.image_thumb, c.special_image_2, c.special_image_2_thumb].some((u) => u && arquivoDe(u) === e.foto));
+  const haQuanto = (data) => {
+    const min = Math.max(0, Math.floor((Date.now() - Date.parse(data)) / 60000));
+    return !(min >= 1) ? 'agora' : min < 60 ? `há ${min} min` : min < 1440 ? `há ${Math.floor(min / 60)} h` : `há ${Math.floor(min / 1440)} d`;
+  };
+  const spans = (...textos) => textos.map((t) => { const s = document.createElement('span'); s.textContent = t; return s; });
+
+  const propostaAberta = (t, e) => {
+    const caixa = document.createElement('div'), topo = document.createElement('p'), lados = document.createElement('div');
+    caixa.className = 'clk-abertas__proposta';
+    const pessoa = (t.minha ? t.receiver : t.initiator) || {};
+    const [quem, quando] = spans('', haQuanto(t.moved_at || t.created_at));
+    const nome = document.createElement('b');
+    nome.textContent = pessoa.display_name || pessoa.nickname || 'alguém';
+    if (t.minha) quem.append('Você propôs a ', nome);
+    else quem.append(nome, t.counter_only ? ' pediu' : ' te propôs');
+    topo.append(quem, quando);
+    // a carta escolhida vem primeiro, para nunca cair no "+3"
+    const naFrente = (cs) => [...cs].sort((a, b) => ehACarta(e, b) - ehACarta(e, a));
+    lados.className = 'clk-troca';
+    lados.append(ladoDaTroca('Você dá', naFrente(t.dou)));
+    if (!t.counter_only) lados.append(ladoDaTroca('Você recebe', naFrente(t.recebo)));
+    caixa.append(topo, lados);
+    return caixa;
+  };
+
+  const posicionarAbertas = () => {
+    for (const el of document.querySelectorAll('.clk-abertas')) {
+      const caixa = el.parentElement.querySelector(':scope > .modal__caixa');
+      if (!caixa) continue;
+      const r = caixa.getBoundingClientRect();
+      const cabe = document.documentElement.clientWidth - r.right - FOLGA_ABERTAS * 2;
+      el.hidden = cabe < MINIMO_ABERTAS; // janela estreita: sem lugar ao lado
+      el.style.cssText = `left:${r.right + FOLGA_ABERTAS}px;top:${r.top}px;width:${Math.min(cabe, LARGURA_ABERTAS)}px;max-height:${r.height}px`;
+    }
+  };
+  addEventListener('resize', posicionarAbertas);
+  const tamanhoDaJanela = new ResizeObserver(posicionarAbertas);
+
+  const tirarAbertas = () => { for (const el of document.querySelectorAll('.clk-abertas')) el.remove(); };
+  const examinarAbertas = () => {
+    for (const caixa of document.querySelectorAll('.modal__caixa')) {
+      if (!caixa.querySelector('.resumo-troca')) continue;
+      const escolhidas = cartasEscolhidas(caixa);
+      let a = abertas.get(caixa);
+      if (!a) {
+        if (!escolhidas.length) continue;
+        abertas.set(caixa, a = { trocas: null, buscando: false, falhouEm: 0, el: null, desenho: '' });
+        tamanhoDaJanela.observe(caixa);
+      }
+      if (!a.trocas) {
+        if (!escolhidas.length || a.buscando || Date.now() - a.falhouEm < 10000) continue;
+        a.buscando = true;
+        pedirPendentes(caixa).then((d) => {
+          if (d === 'pulado' || !d) return;
+          a.trocas = [
+            ...(d.sent || []).map((t) => ({ ...t, minha: true, dou: t.offered_cards || [], recebo: t.wanted_cards || [] })),
+            ...(d.received || []).map((t) => ({ ...t, minha: false, dou: t.wanted_cards || [], recebo: t.offered_cards || [] })),
+          ].sort((x, y) => Date.parse(y.moved_at || y.created_at) - Date.parse(x.moved_at || x.created_at));
+        }).catch((e) => { console.warn(e); a.falhouEm = Date.now(); setTimeout(agendar, 10500); })
+          .finally(() => { a.buscando = false; if (a.trocas) agendar(); });
+        continue;
+      }
+      const grupos = escolhidas.map((e) => ({ e, trocas: a.trocas.filter((t) => (e.minha ? t.dou : t.recebo).some((c) => ehACarta(e, c))) }))
+        .filter((g) => g.trocas.length);
+      const desenho = grupos.map((g) => (g.e.id || g.e.foto) + ':' + g.trocas.map((t) => t.id)).join('|');
+      if (desenho === a.desenho && (!grupos.length || (a.el && a.el.isConnected))) continue;
+      a.desenho = desenho;
+      if (!grupos.length) { if (a.el) a.el.remove(); a.el = null; continue; }
+      if (!a.el || !a.el.isConnected) {
+        a.el = document.createElement('aside');
+        a.el.className = 'clk-abertas';
+        a.el.setAttribute('aria-label', 'Propostas em aberto');
+        // o fundo da janela fecha a troca ao ser clicado: o clique no painel não pode chegar nele
+        for (const tipo of ['pointerdown', 'mousedown', 'click']) a.el.addEventListener(tipo, (ev) => ev.stopPropagation());
+        caixa.parentElement.appendChild(a.el); // no fim, para não atrapalhar o React
+      }
+      const titulo = document.createElement('h3');
+      titulo.textContent = 'Propostas em aberto';
+      a.el.replaceChildren(titulo, ...grupos.flatMap((g) => {
+        const h = document.createElement('h4');
+        h.append(...spans(g.e.nome || 'Carta escolhida', plural(g.trocas.length, 'proposta', 'propostas')));
+        return [h, ...g.trocas.map((t) => propostaAberta(t, g.e))];
+      }));
+      posicionarAbertas();
+    }
+  };
+
   let vistos = new WeakMap(); // img -> chave já tratada
   const visivel = new IntersectionObserver((itens) => {
     for (const it of itens) if (it.isIntersecting) { visivel.unobserve(it.target); tratar(it.target); }
@@ -2169,7 +2288,7 @@
     if (telaAtual() !== ultimaTela) {
       ultimaTela = telaAtual();
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); }
     }
     if (desligadaAqui()) return;
     // No Catálogo/Coleção a grade já tem os números: lá só as janelas (ex. "Propor troca") ganham selo.
@@ -2181,6 +2300,7 @@
     examinarLeiloar();
     examinarMemoria();
     examinarFiltro();
+    examinarAbertas();
     for (const img of document.querySelectorAll(seletor)) {
       // Sem selo: Chaveiro do perfil, Hall da fama e "Obras e grupos novos"
       if (img.closest(SEM_SELO)) continue;
@@ -2231,6 +2351,8 @@
           else if (m.attributeName === 'class' && !alvo.classList.contains('clk-selo')) marcarCarta(alvo);
           continue;
         }
+        // carta tirada da troca: o painel de propostas em aberto precisa saber
+        if ([...m.removedNodes].some((n) => n.nodeType === 1 && n.matches('.resumo-troca__carta'))) novo = true;
         for (const n of m.addedNodes) {
           if (n.nodeType === 1 && !n.matches('.clk-selo, .clk-media')) { novo = true; marcarCarta(alvo); }
         }
