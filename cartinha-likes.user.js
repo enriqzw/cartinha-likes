@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.44
+// @version      3.45
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -1939,16 +1939,17 @@
   const PAGINAS_POR_BUSCA = 5;   // 60 cartas, o máximo que o site aceita por busca
   const INTERVALO_FILTRO = 3000; // tempo mínimo desde a última busca do script
   const filtros = new Map();     // .escolha__lado -> estado do filtro daquela lista
-  const pedidosDaLista = {};     // 'me' (Você dá) ou 'users' (Você pede) -> último pedido que o jogo fez
+  const pedidosDaLista = {};     // 'me' (Você dá) ou 'outra' (Você pede) -> último pedido que o jogo fez
 
   // O que define a lista: o pedido do jogo, sem a página nem o tamanho dela.
   const listaDoJogo = (url) => {
-    const u = new URL(url), m = u.pathname.match(/^\/v1\/(me|users)\b.*\/cards$/);
-    if (!m || !u.searchParams.has('untradeable_last')) return null; // sem isto é outra tela (Coleção, perfil)
+    // /me/cards, /users/<id>/cards ou, em "Pedir outra carta", /trades/<id>/counter-options
+    const u = new URL(url), caminho = u.pathname.replace(/^\/v1/, '');
+    if (!u.searchParams.has('untradeable_last')) return null; // sem isto é outra tela (Coleção, perfil)
     for (const nome of ['page', 'per_page', 'include_summary']) u.searchParams.delete(nome);
     const q = u.searchParams.get('q') || '';
     u.searchParams.delete('q');
-    return { lado: m[1], caminho: u.pathname.replace(/^\/v1/, ''), resto: u.searchParams.toString(), q };
+    return { lado: caminho.startsWith('/me/') ? 'me' : 'outra', caminho, resto: u.searchParams.toString(), q };
   };
   const mesmaLista = (a, b) => !!a && !!b && a.caminho === b.caminho && a.resto === b.resto && a.q === b.q;
   const zerarFiltro = (f, base) => {
@@ -1968,7 +1969,7 @@
   try {
     new PerformanceObserver((l) => {
       for (const { name } of l.getEntries()) {
-        if (!name.startsWith(API) || !name.includes('/cards?')) continue;
+        if (!name.startsWith(API)) continue;
         const d = listaDoJogo(name);
         if (d) pedidosDaLista[d.lado] = d;
       }
@@ -2113,7 +2114,8 @@
       if (!f) {
         if (!dono.querySelector('.opcao')) continue; // a lista ainda não chegou
         const aba = [...dono.closest('.modal__caixa').querySelectorAll('.abas__aba[aria-selected="true"]')].map((b) => b.textContent.trim());
-        const lado = aba.includes('Você dá') ? 'me' : aba.includes('Você pede') ? 'users' : null;
+        // com carta escolhida, a aba traz a quantidade junto ("Você pede2")
+        const lado = aba.some((t) => t.startsWith('Você dá')) ? 'me' : aba.some((t) => t.startsWith('Você pede')) ? 'outra' : null;
         if (!lado) continue;
         filtros.set(dono, f = criarFiltro(dono, lado));
       }
