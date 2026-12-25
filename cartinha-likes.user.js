@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.43
+// @version      3.44
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -172,7 +172,7 @@
   // Telas (Catálogo, Coleção) onde a grade do jogo já mostra esses números; lá só as janelas (modais) ganham selo.
   const IGNORAR = [/^\/catalogo/, /^\/colecao/];
   // Partes de qualquer tela onde as cartas não ganham selo.
-  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-tardes';
+  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-tardes, .clk-filtro';
   const TTL = 2 * 3600 * 1000;   // depois de 2 h, mostra o guardado e atualiza por trás
   const INTERVALO = 1500;        // no mínimo 1,5 s entre uma busca e outra do script
   const DEVAGAR = 30 * 60 * 1000; // depois de uma pausa, fica este tempo com o dobro do intervalo
@@ -555,6 +555,7 @@
   const buscarPersonagem = (cid, k) => {
     if (porPersonagem.has(cid)) return porPersonagem.get(cid);
     const p = naFila([k], async () => {
+      if (fresco(k)) return; // chegou por outra busca enquanto esperava a vez
       const d = await api(`/catalog?character_id=${encodeURIComponent(cid)}&page=1&per_page=60`);
       varrer(d.entries);
       // o código é certeiro: vale para esta carta mesmo que a imagem dela esteja em outra pasta
@@ -1597,6 +1598,23 @@
     .clk-legenda span::before{content:'';display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;background:var(--tinta-2)}
     .clk-legenda .clk-l-lance::before{background:var(--ok)}
     .leilao-detalhe__lado>:is(.dar-lance,.secao__titulo,.lances,.leilao__vazio,.leilao__nota,.leilao__cancelar){order:2}
+    /* Filtro de corações na janela de troca */
+    .clk-filtro{display:grid;gap:10px;min-width:0;font-size:13px;color:var(--tinta-2)}
+    .clk-filtro [hidden]{display:none!important}
+    .clk-filtro__linha,.clk-filtro__rodape{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+    .clk-filtro label{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+    .clk-filtro svg{flex:none;width:1.1em;height:1.1em;fill:#ff6b9a}
+    .clk-filtro input.entrada{width:64px;min-width:0;height:34px;min-height:0;padding:0 8px;box-sizing:border-box;text-align:center}
+    .clk-filtro__linha>button{margin-left:auto}
+    .clk-filtro__rodape>span:empty{display:none}
+    .clk-filtro__rodape>button{margin-left:auto}
+    .clk-filtro__grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:10px 8px;max-height:270px;overflow-y:auto;
+      padding:10px;border:1px solid var(--linha);border-radius:12px;background:var(--painel-2)}
+    .clk-filtro__grade>button{display:grid;gap:3px;align-content:start;min-width:0;padding:0;border:0;background:none;color:var(--tinta);font:inherit;
+      font-size:11.5px;text-align:center;cursor:pointer}
+    .clk-filtro__grade img{display:block;width:100%;aspect-ratio:5/7;object-fit:cover;border-radius:6px;background:var(--painel-3)}
+    .clk-filtro__grade b{display:flex;align-items:center;justify-content:center;gap:4px;font-size:13px;color:#ff6b9a}
+    .clk-filtro__grade span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   `;
   const porCss = () => {
     if (document.getElementById('clk-css')) return;
@@ -1889,6 +1907,7 @@
     if (desligadaAqui()) {
       for (const selo of document.querySelectorAll('.clk-selo')) selo.remove();
       tirarMedias();
+      tirarFiltros();
     } else {
       vistos = new WeakMap(); // reexamina as cartas que já estão na tela
       agendar();
@@ -1910,6 +1929,196 @@
       for (const selo of document.querySelectorAll('.modal__caixa .clk-selo')) if (janelaDeTroca(selo)) selo.remove();
     }
     agendar();
+  };
+
+  // ---------- filtro de corações na janela de troca ----------
+  // O jogo mostra a lista em páginas de 12 cartas. O filtro repete o mesmo pedido (mesma aba, ordem e filtros),
+  // só que de 60 em 60: 1 busca vale por 5 páginas. Cada carta já vem com o número de quem quer o personagem.
+  // Só busca quando a pessoa clica; fechar a janela ou mudar os filtros do jogo para tudo.
+  const PAGINAS_FILTRO = 10;     // o que já vem escrito no campo "Páginas"
+  const PAGINAS_POR_BUSCA = 5;   // 60 cartas, o máximo que o site aceita por busca
+  const INTERVALO_FILTRO = 3000; // tempo mínimo desde a última busca do script
+  const filtros = new Map();     // .escolha__lado -> estado do filtro daquela lista
+  const pedidosDaLista = {};     // 'me' (Você dá) ou 'users' (Você pede) -> último pedido que o jogo fez
+
+  // O que define a lista: o pedido do jogo, sem a página nem o tamanho dela.
+  const listaDoJogo = (url) => {
+    const u = new URL(url), m = u.pathname.match(/^\/v1\/(me|users)\b.*\/cards$/);
+    if (!m || !u.searchParams.has('untradeable_last')) return null; // sem isto é outra tela (Coleção, perfil)
+    for (const nome of ['page', 'per_page', 'include_summary']) u.searchParams.delete(nome);
+    const q = u.searchParams.get('q') || '';
+    u.searchParams.delete('q');
+    return { lado: m[1], caminho: u.pathname.replace(/^\/v1/, ''), resto: u.searchParams.toString(), q };
+  };
+  const mesmaLista = (a, b) => !!a && !!b && a.caminho === b.caminho && a.resto === b.resto && a.q === b.q;
+  const zerarFiltro = (f, base) => {
+    Object.assign(f, { base, vez: f.vez + 1, rodando: false, cartas: new Map(), lidas: 0, buscas: 0, total: 0, erro: '', clicada: null });
+  };
+  const listaMudou = (f) => {
+    const nova = pedidosDaLista[f.lado];
+    if (!nova || mesmaLista(nova, f.base)) return;
+    // foi o clique numa carta achada que escreveu o nome na busca do jogo: o resultado continua valendo
+    if (f.base && f.clicada && nova.q === f.clicada && mesmaLista({ ...nova, q: f.base.q }, f.base)) return;
+    const tinha = f.buscas || f.rodando;
+    zerarFiltro(f, nova);
+    if (tinha) f.erro = 'A lista mudou. Clique em Buscar de novo.';
+    mostrarFiltro(f);
+  };
+  // As buscas do jogo não passam pelo script; o endereço delas aparece no registro de desempenho do navegador.
+  try {
+    new PerformanceObserver((l) => {
+      for (const { name } of l.getEntries()) {
+        if (!name.startsWith(API) || !name.includes('/cards?')) continue;
+        const d = listaDoJogo(name);
+        if (d) pedidosDaLista[d.lado] = d;
+      }
+      for (const f of filtros.values()) listaMudou(f);
+    }).observe({ type: 'resource', buffered: true });
+  } catch (e) { console.warn('cartinha-likes: sem o registro de buscas, o filtro da troca não funciona', e); }
+
+  const inteiro = (campo) => /^\d+$/.test(campo.value.trim()) ? Number(campo.value) : null;
+  const plural = (n, um, varios) => `${num(n)} ${n === 1 ? um : varios}`;
+
+  function mostrarFiltro(f) {
+    const minimo = inteiro(f.coracoes);
+    const achadas = minimo === null ? [] : [...f.cartas.values()].filter((c) => c.quer >= minimo).sort((a, b) => b.quer - a.quer);
+    const totalPaginas = Math.ceil(f.total / 12);
+    const paginas = Math.min(f.buscas * PAGINAS_POR_BUSCA, totalPaginas);
+    const falta = f.buscas > 0 && f.lidas < f.total;
+    f.buscar.textContent = f.rodando ? 'Parar' : 'Buscar';
+    f.mais.hidden = f.rodando || !falta;
+    f.mais.textContent = `Buscar mais ${inteiro(f.paginas) || PAGINAS_FILTRO}`;
+    const partes = [];
+    if (f.erro) partes.push(f.erro);
+    if (f.buscas) {
+      partes.push(f.total ? `Li ${num(paginas)} de ${plural(totalPaginas, 'página', 'páginas')}` : 'Nenhuma carta nesta lista');
+      if (minimo !== null && f.total) partes.push(achadas.length ? `achei ${plural(achadas.length, 'carta', 'cartas')}` : 'nenhuma carta com esse número');
+    }
+    f.texto.textContent = partes.join(' · ');
+    f.espera.innerHTML = !f.rodando ? '' : pausaAte() > Date.now() ? `O site pediu calma, volto em ${htmlDaPausa()}` : 'buscando…';
+    f.rodape.hidden = !f.texto.textContent && !f.rodando;
+    // aproveita os botões que já existem, para as fotos não piscarem a cada busca
+    f.grade.replaceChildren(...achadas.map((c) => {
+      if (c.el) return c.el;
+      const b = c.el = document.createElement('button');
+      b.type = 'button';
+      b.title = `${c.nome}${c.obra ? ' · ' + c.obra : ''}\n${c.quer} querem este personagem\nClique para achar na lista do jogo`;
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.alt = '';
+      img.src = c.foto;
+      const quer = document.createElement('b');
+      quer.innerHTML = ICONE_QUER + num(c.quer);
+      const nome = document.createElement('span');
+      nome.textContent = c.nome;
+      b.append(img, quer, nome);
+      b.addEventListener('click', () => acharNoJogo(f, c.nome));
+      return b;
+    }));
+    f.grade.hidden = !achadas.length;
+  }
+
+  // Escreve o nome na busca do próprio jogo; quem escolhe a carta é a pessoa.
+  const acharNoJogo = (f, nome) => {
+    const campo = f.dono.querySelector('.escolha__busca input.entrada');
+    if (!campo) return;
+    f.clicada = nome;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(campo, nome); // assim o React percebe
+    campo.dispatchEvent(new Event('input', { bubbles: true }));
+    const grade = f.dono.querySelector('.escolha__grade');
+    if (grade) grade.scrollIntoView({ block: 'nearest' });
+  };
+
+  const rodarFiltro = async (f, continuar) => {
+    const aviso = (texto, campo) => { f.erro = texto; mostrarFiltro(f); if (campo) campo.focus(); };
+    if (inteiro(f.coracoes) === null) return aviso('Escreva o mínimo de corações.', f.coracoes);
+    const paginas = inteiro(f.paginas);
+    if (!paginas) return aviso('Escreva quantas páginas ler.', f.paginas);
+    if (!f.base) return aviso('A lista do jogo ainda não carregou. Tente de novo.');
+    if (!continuar) zerarFiltro(f, f.base);
+    const vez = ++f.vez;
+    const vale = () => f.vez === vez && f.el.isConnected;
+    f.erro = '';
+    f.rodando = true;
+    mostrarFiltro(f);
+    const ate = f.buscas + Math.ceil(paginas / PAGINAS_POR_BUSCA);
+    let erros = 0;
+    while (vale() && f.buscas < ate && (!f.buscas || f.lidas < f.total)) {
+      try {
+        const { caminho, resto, q } = f.base;
+        const d = await naFila([], async () => {
+          await sono(Math.max(0, ultimaBusca() + INTERVALO_FILTRO - Date.now()));
+          if (!vale()) return 'pulado';
+          return api(`${caminho}?${resto}${q ? '&q=' + encodeURIComponent(q) : ''}&page=${f.buscas + 1}&per_page=60`);
+        }, { precisa: vale, nota: () => 4 });
+        if (d === 'pulado' || !vale()) break;
+        const cartas = d.slots || [];
+        varrer(cartas); // os selos destas cartas não precisam mais de busca própria
+        for (const c of cartas) {
+          const k = [c.character_id, versaoDe(c)].join('|');
+          if (!f.cartas.has(k)) f.cartas.set(k, { quer: c.wanters_character || 0, nome: c.character_name || '', obra: c.work && c.work.name, foto: fotoDe(c) });
+        }
+        f.buscas++;
+        f.lidas = f.buscas >= (d.total_pages || 1) ? d.total || 0 : f.buscas * 60;
+        f.total = d.total || 0;
+        erros = 0;
+      } catch (e) {
+        console.warn(e);
+        if (!vale()) break;
+        if (++erros > 2) { f.erro = 'O site não respondeu. Tente de novo daqui a pouco.'; break; }
+      }
+      mostrarFiltro(f);
+    }
+    if (f.vez !== vez) return; // parada, ou outra busca já começou
+    f.rodando = false;
+    mostrarFiltro(f);
+  };
+
+  const criarFiltro = (dono, lado) => {
+    const el = document.createElement('div');
+    el.className = 'clk-filtro';
+    el.innerHTML = `<div class="clk-filtro__linha">
+        <label title="Mínimo de pessoas que querem o personagem">${ICONE_QUER}<span>a partir de</span><input class="entrada" inputmode="numeric" maxlength="5" aria-label="Mínimo de corações"></label>
+        <label title="Páginas do jogo, de 12 cartas. O script lê de 5 em 5"><span>Páginas</span><input class="entrada" inputmode="numeric" maxlength="4" value="${PAGINAS_FILTRO}" aria-label="Quantas páginas ler"></label>
+        <button type="button" class="ficha"></button>
+      </div>
+      <div class="clk-filtro__rodape" role="status"><span></span><span></span><button type="button" class="ficha"></button></div>
+      <div class="clk-filtro__grade"></div>`;
+    const [coracoes, paginas] = el.querySelectorAll('input');
+    const [buscar, mais] = el.querySelectorAll('button');
+    const rodape = el.children[1];
+    const f = { el, dono, lado, coracoes, paginas, buscar, mais, rodape, texto: rodape.children[0], espera: rodape.children[1], grade: el.children[2], vez: 0 };
+    zerarFiltro(f, pedidosDaLista[lado] || null);
+    buscar.addEventListener('click', () => {
+      if (!f.rodando) { rodarFiltro(f, false); return; }
+      f.vez++;
+      f.rodando = false;
+      mostrarFiltro(f);
+    });
+    mais.addEventListener('click', () => rodarFiltro(f, true));
+    for (const campo of [coracoes, paginas]) {
+      campo.addEventListener('input', () => { f.erro = ''; mostrarFiltro(f); }); // o que já foi lido é filtrado na hora
+      campo.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); if (!f.rodando) rodarFiltro(f, false); } });
+    }
+    mostrarFiltro(f);
+    return f;
+  };
+  const tirarFiltros = () => { for (const f of filtros.values()) { f.vez++; f.el.remove(); } filtros.clear(); };
+  const examinarFiltro = () => {
+    for (const [dono, f] of filtros) if (!dono.isConnected) { f.vez++; filtros.delete(dono); }
+    for (const dono of document.querySelectorAll('.modal__caixa .escolha__lado')) {
+      const barra = dono.querySelector(':scope > .escolha__busca');
+      if (!barra || !dono.offsetParent) continue; // a outra aba fica na página, escondida
+      let f = filtros.get(dono);
+      if (!f) {
+        if (!dono.querySelector('.opcao')) continue; // a lista ainda não chegou
+        const aba = [...dono.closest('.modal__caixa').querySelectorAll('.abas__aba[aria-selected="true"]')].map((b) => b.textContent.trim());
+        const lado = aba.includes('Você dá') ? 'me' : aba.includes('Você pede') ? 'users' : null;
+        if (!lado) continue;
+        filtros.set(dono, f = criarFiltro(dono, lado));
+      }
+      if (f.el.previousElementSibling !== barra) barra.after(f.el);
+    }
   };
 
   let vistos = new WeakMap(); // img -> chave já tratada
@@ -1958,7 +2167,7 @@
     if (telaAtual() !== ultimaTela) {
       ultimaTela = telaAtual();
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); }
     }
     if (desligadaAqui()) return;
     // No Catálogo/Coleção a grade já tem os números: lá só as janelas (ex. "Propor troca") ganham selo.
@@ -1969,6 +2178,7 @@
     examinarLeilao();
     examinarLeiloar();
     examinarMemoria();
+    examinarFiltro();
     for (const img of document.querySelectorAll(seletor)) {
       // Sem selo: Chaveiro do perfil, Hall da fama e "Obras e grupos novos"
       if (img.closest(SEM_SELO)) continue;
