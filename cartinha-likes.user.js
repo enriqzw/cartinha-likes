@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.47
+// @version      3.48
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -1619,10 +1619,8 @@
     .clk-abertas{position:fixed;box-sizing:border-box;display:grid;gap:10px;align-content:start;overflow-y:auto;padding:16px;
       border:1px solid var(--linha-forte);border-radius:20px;background:var(--painel);color:var(--tinta);font-size:13px;cursor:default}
     .clk-abertas[hidden]{display:none}
-    .clk-abertas h3{margin:0;font-size:15px;font-weight:700}
-    .clk-abertas h4{display:flex;justify-content:space-between;gap:10px;margin:6px 0 0;font-size:13px;font-weight:700}
-    .clk-abertas h4>span:first-child{min-width:0;overflow-wrap:anywhere}
-    .clk-abertas h4>span:last-child{flex:none;font-weight:500;color:var(--tinta-2)}
+    .clk-abertas h3{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0;font-size:15px;font-weight:700}
+    .clk-abertas h3>span:last-child{flex:none;font-size:13px;font-weight:500;color:var(--tinta-2)}
     .clk-abertas__proposta{padding:10px 12px;border:1px solid var(--linha);border-radius:12px;background:var(--painel-2)}
     .clk-abertas__proposta>p{display:flex;justify-content:space-between;gap:10px;margin:0;color:var(--tinta-2)}
     .clk-abertas__proposta>p>span:first-child{min-width:0;overflow-wrap:anywhere}
@@ -2149,7 +2147,7 @@
   // ---------- propostas em aberto das cartas escolhidas ----------
   // Painel à direita da janela de troca. 1 busca por janela aberta, na primeira carta escolhida.
   const LARGURA_ABERTAS = 360, MINIMO_ABERTAS = 240, FOLGA_ABERTAS = 16;
-  const abertas = new WeakMap(); // .modal__caixa -> { trocas, buscando, falhouEm, el, desenho }
+  const abertas = new WeakMap(); // .modal__caixa -> { trocas, buscando, falhouEm, el, desenho, caixas }
 
   // O código da cópia é a "key" que o React do jogo dá ao botão. Se não der para ler, vale a foto.
   const codigoDaCopia = (el) => {
@@ -2161,7 +2159,7 @@
   const cartasEscolhidas = (caixa) => [...caixa.querySelectorAll('.resumo-troca__lado')].slice(0, 2).flatMap((lado, i) =>
     [...lado.querySelectorAll('.resumo-troca__carta')].map((b) => {
       const img = b.querySelector('img');
-      return { id: codigoDaCopia(b), foto: img && arquivoDe(img.src), minha: i === 0, nome: (b.title || '').replace(/^Tirar /, '') };
+      return { id: codigoDaCopia(b), foto: img && arquivoDe(img.src), minha: i === 0 };
     }));
   const ehACarta = (e, c) => (e.id ? c.id === e.id
     : !!e.foto && [c.image, c.image_thumb, c.special_image_2, c.special_image_2_thumb].some((u) => u && arquivoDe(u) === e.foto));
@@ -2221,7 +2219,7 @@
     return lado;
   };
 
-  const propostaAberta = (t, e) => {
+  const propostaAberta = (t, escolhidas) => {
     const caixa = document.createElement('div'), topo = document.createElement('p'), lados = document.createElement('div');
     caixa.className = 'clk-abertas__proposta';
     const pessoa = (t.minha ? t.receiver : t.initiator) || {};
@@ -2231,11 +2229,12 @@
     if (t.minha) quem.append('Você propôs a ', nome);
     else quem.append(nome, t.counter_only ? ' pediu' : ' te propôs');
     topo.append(quem, quando);
-    // a carta escolhida vem primeiro, para nunca cair no "+3"
-    const naFrente = (cs) => [...cs].sort((a, b) => ehACarta(e, b) - ehACarta(e, a));
+    // as cartas escolhidas vêm primeiro, para não caírem no "+3"
+    const escolhida = (c, minha) => escolhidas.some((e) => e.minha === minha && ehACarta(e, c));
+    const naFrente = (cs, minha) => [...cs].sort((a, b) => escolhida(b, minha) - escolhida(a, minha));
     lados.className = 'clk-troca';
-    lados.append(ladoAberto(t, 'Você dá', naFrente(t.dou)));
-    if (!t.counter_only) lados.append(ladoAberto(t, 'Você recebe', naFrente(t.recebo)));
+    lados.append(ladoAberto(t, 'Você dá', naFrente(t.dou, true)));
+    if (!t.counter_only) lados.append(ladoAberto(t, 'Você recebe', naFrente(t.recebo, false)));
     caixa.append(topo, lados);
     return caixa;
   };
@@ -2261,7 +2260,7 @@
       let a = abertas.get(caixa);
       if (!a) {
         if (!escolhidas.length) continue;
-        abertas.set(caixa, a = { trocas: null, buscando: false, falhouEm: 0, el: null, desenho: '' });
+        abertas.set(caixa, a = { trocas: null, buscando: false, falhouEm: 0, el: null, desenho: '', caixas: new Map() });
         tamanhoDaJanela.observe(caixa);
       }
       if (!a.trocas) {
@@ -2277,12 +2276,12 @@
           .finally(() => { a.buscando = false; if (a.trocas) agendar(); });
         continue;
       }
-      const grupos = escolhidas.map((e) => ({ e, trocas: a.trocas.filter((t) => (e.minha ? t.dou : t.recebo).some((c) => ehACarta(e, c))) }))
-        .filter((g) => g.trocas.length);
-      const desenho = grupos.map((g) => (g.e.id || g.e.foto) + ':' + g.trocas.map((t) => t.id)).join('|');
-      if (desenho === a.desenho && (!grupos.length || (a.el && a.el.isConnected))) continue;
+      // Cada proposta aparece uma vez só, mesmo com várias das cartas dela escolhidas.
+      const trocas = a.trocas.filter((t) => escolhidas.some((e) => (e.minha ? t.dou : t.recebo).some((c) => ehACarta(e, c))));
+      const desenho = trocas.map((t) => t.id).join('|');
+      if (desenho === a.desenho && (!trocas.length || (a.el && a.el.isConnected))) continue; // as mesmas: não mexe no painel
       a.desenho = desenho;
-      if (!grupos.length) { if (a.el) a.el.remove(); a.el = null; continue; }
+      if (!trocas.length) { if (a.el) a.el.remove(); a.el = null; a.caixas.clear(); continue; }
       if (!a.el || !a.el.isConnected) {
         a.el = document.createElement('aside');
         a.el.className = 'clk-abertas';
@@ -2292,12 +2291,12 @@
         caixa.parentElement.appendChild(a.el); // no fim, para não atrapalhar o React
       }
       const titulo = document.createElement('h3');
-      titulo.textContent = 'Propostas em aberto';
-      a.el.replaceChildren(titulo, ...grupos.flatMap((g) => {
-        const h = document.createElement('h4');
-        h.append(...spans(g.e.nome || 'Carta escolhida', plural(g.trocas.length, 'proposta', 'propostas')));
-        return [h, ...g.trocas.map((t) => propostaAberta(t, g.e))];
-      }));
+      titulo.append(...spans('Propostas em aberto', plural(trocas.length, 'proposta', 'propostas')));
+      // quem já estava no painel fica como está; só entra ou sai o que mudou
+      const antes = a.caixas, rolagem = a.el.scrollTop;
+      a.caixas = new Map(trocas.map((t) => [t.id, antes.get(t.id) || propostaAberta(t, escolhidas)]));
+      a.el.replaceChildren(titulo, ...a.caixas.values());
+      a.el.scrollTop = rolagem;
       posicionarAbertas();
     }
   };
