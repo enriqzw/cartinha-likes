@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.42
+// @version      3.43
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -173,7 +173,7 @@
   const IGNORAR = [/^\/catalogo/, /^\/colecao/];
   // Partes de qualquer tela onde as cartas não ganham selo.
   const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-tardes';
-  const TTL = 24 * 3600 * 1000;  // depois de 24 h, mostra o guardado e atualiza por trás
+  const TTL = 2 * 3600 * 1000;   // depois de 2 h, mostra o guardado e atualiza por trás
   const INTERVALO = 1500;        // no mínimo 1,5 s entre uma busca e outra do script
   const DEVAGAR = 30 * 60 * 1000; // depois de uma pausa, fica este tempo com o dobro do intervalo
   const PAUSA = 60 * 1000;       // se o site reclamar de excesso (429) sem dizer o tempo, o script fica 1 min sem buscar
