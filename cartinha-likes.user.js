@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.46
+// @version      3.47
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -1090,12 +1090,12 @@
     && [t.receiver.display_name, t.receiver.nickname, '@' + t.receiver.nickname].some((n) => semEspacos(n) === nome)
     && Math.abs(Date.now() - Date.parse(t.completed_at)) < RECENTE)
     .sort((a, b) => Date.parse(b.completed_at) - Date.parse(a.completed_at))[0];
-  const ladoDaTroca = (rotulo, cartas) => {
+  const ladoDaTroca = (rotulo, cartas, maximo = MAX_CARTAS) => {
     const lado = document.createElement('span'), nome = document.createElement('small'), fila = document.createElement('span');
     lado.className = 'clk-troca__lado';
     nome.textContent = rotulo;
     fila.className = 'clk-troca__cartas';
-    const cabem = cartas.length > MAX_CARTAS ? MAX_CARTAS - 1 : MAX_CARTAS;
+    const cabem = cartas.length > maximo ? maximo - 1 : maximo;
     for (const c of cartas.slice(0, cabem)) {
       const img = document.createElement('img');
       img.alt = img.title = c.character_name || '';
@@ -1604,7 +1604,7 @@
     .clk-filtro__linha,.clk-filtro__rodape{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
     .clk-filtro label{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
     .clk-filtro svg{flex:none;width:1.1em;height:1.1em;fill:#ff6b9a}
-    .clk-filtro input.entrada{width:64px;min-width:0;height:34px;min-height:0;padding:0 8px;box-sizing:border-box;text-align:center}
+    .clk-filtro input.entrada{width:46px;min-width:0;height:26px;min-height:0;padding:0 4px;font-size:13px;border-radius:8px;box-sizing:border-box;text-align:center}
     .clk-filtro__linha>button{margin-left:auto}
     .clk-filtro__rodape>span:empty{display:none}
     .clk-filtro__rodape>button{margin-left:auto}
@@ -1628,6 +1628,16 @@
     .clk-abertas__proposta>p>span:first-child{min-width:0;overflow-wrap:anywhere}
     .clk-abertas__proposta>p>span:last-child{flex:none}
     .clk-abertas__proposta>p b{color:var(--tinta)}
+    .clk-abertas__carta{position:relative;display:block;width:46px;height:65px;border-radius:5px;overflow:hidden;box-shadow:0 0 0 1px var(--linha-forte)}
+    .clk-abertas__carta>img{display:block;width:100%;height:100%;object-fit:cover}
+    .clk-abertas .clk-inteiro{flex:1 0 100%}
+    .clk-abertas .clk-inteiro .clk-troca__cartas{flex-wrap:wrap}
+    .clk-abertas button{padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+    .clk-abertas__mais>b{display:grid;place-items:center;width:46px;height:65px;border-radius:5px;box-shadow:0 0 0 1px var(--linha-forte);
+      background:var(--painel-3);color:var(--tinta);font-size:14px}
+    .clk-abertas__mais:hover>b{box-shadow:0 0 0 1px var(--tinta-2)}
+    .clk-abertas .clk-abertas__menos{justify-self:start;padding:4px 0;font-size:12px;font-weight:600;color:var(--tinta-2)}
+    .clk-abertas__menos:hover{color:var(--tinta)!important}
   `;
   const porCss = () => {
     if (document.getElementById('clk-css')) return;
@@ -2161,6 +2171,56 @@
   };
   const spans = (...textos) => textos.map((t) => { const s = document.createElement('span'); s.textContent = t; return s; });
 
+  // Faixa de números igual à das cartas pequenas do resumo. Os números já vêm na lista de propostas: nenhuma busca a mais.
+  const porFaixa = (img, c) => {
+    if (typeof c.wanters_character !== 'number' || typeof c.wanters_work !== 'number') return;
+    const k = chave(img.src) || '';
+    const dados = { quer: c.wanters_character, obra: c.wanters_work, tem: c.owners || 0, nome: c.character_name };
+    const carta = document.createElement('span'), faixa = document.createElement('span');
+    const t = textoDoSelo(k, dados, true);
+    carta.className = 'clk-abertas__carta';
+    faixa.className = `clk-selo clk-resumo clk-${estilo}`;
+    faixa.style.bottom = '0px';
+    faixa.style.setProperty('--clk-f', Math.min(9.8, letraDoSelo(dados, t.semObra, 46, { resumo: true }) * 0.88).toFixed(1) + 'px');
+    faixa.innerHTML = t.html;
+    faixa.title = t.title;
+    img.replaceWith(carta);
+    carta.append(img, faixa);
+  };
+
+  // No painel, o "+8" abre todas as cartas daquele lado; "Mostrar menos" volta.
+  const ladosInteiros = new Set(); // 'id da troca|rótulo' que a pessoa abriu
+  const ladoAberto = (t, rotulo, cartas) => {
+    const qual = t.id + '|' + rotulo, inteiro = ladosInteiros.has(qual);
+    const lado = ladoDaTroca(rotulo, cartas, inteiro ? Infinity : MAX_CARTAS);
+    lado.querySelectorAll('.clk-troca__cartas>img').forEach((img, i) => porFaixa(img, cartas[i]));
+    lado.querySelector(':scope > strong')?.remove(); // sem o nome embaixo: ele aparece ao passar o mouse
+    if (cartas.length <= MAX_CARTAS) return lado;
+    const botao = document.createElement('button');
+    botao.type = 'button';
+    botao.setAttribute('aria-expanded', String(inteiro));
+    botao.addEventListener('click', () => {
+      if (inteiro) ladosInteiros.delete(qual); else ladosInteiros.add(qual);
+      const novo = ladoAberto(t, rotulo, cartas);
+      lado.replaceWith(novo);
+      novo.querySelector('button').focus({ preventScroll: true });
+    });
+    if (inteiro) {
+      lado.classList.add('clk-inteiro');
+      botao.className = 'clk-abertas__menos';
+      botao.textContent = 'Mostrar menos';
+      lado.appendChild(botao);
+    } else {
+      const resto = lado.querySelector('.clk-troca__cartas>b');
+      botao.className = 'clk-abertas__mais';
+      botao.title = 'Ver todas as cartas';
+      botao.setAttribute('aria-label', `Ver todas as ${cartas.length} cartas`);
+      resto.replaceWith(botao);
+      botao.appendChild(resto);
+    }
+    return lado;
+  };
+
   const propostaAberta = (t, e) => {
     const caixa = document.createElement('div'), topo = document.createElement('p'), lados = document.createElement('div');
     caixa.className = 'clk-abertas__proposta';
@@ -2174,8 +2234,8 @@
     // a carta escolhida vem primeiro, para nunca cair no "+3"
     const naFrente = (cs) => [...cs].sort((a, b) => ehACarta(e, b) - ehACarta(e, a));
     lados.className = 'clk-troca';
-    lados.append(ladoDaTroca('Você dá', naFrente(t.dou)));
-    if (!t.counter_only) lados.append(ladoDaTroca('Você recebe', naFrente(t.recebo)));
+    lados.append(ladoAberto(t, 'Você dá', naFrente(t.dou)));
+    if (!t.counter_only) lados.append(ladoAberto(t, 'Você recebe', naFrente(t.recebo)));
     caixa.append(topo, lados);
     return caixa;
   };
