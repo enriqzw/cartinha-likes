@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.41
+// @version      3.42
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -738,7 +738,7 @@
     return {
       n: p.length, media: Math.round(p.reduce((a, b) => a + b, 0) / p.length),
       mediana: Math.round(p.length % 2 ? p[m] : (p[m - 1] + p[m]) / 2),
-      menor: p[0], maior: p[p.length - 1], ultimas: lista.slice(0, 15).map((v) => v.preco),
+      menor: p[0], maior: p[p.length - 1], ultimas: lista.slice(0, 15),
     };
   };
   const num = (n) => Number(n).toLocaleString('pt-BR');
@@ -776,6 +776,17 @@
       + '</span>';
   };
 
+  // Quando o leilão terminou, no horário do computador: "hoje 20:44", "ontem 14:11", "21/12 17:04".
+  const quandoVendeu = (em) => {
+    const d = new Date(em), dia = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const dias = Math.round((dia(new Date()) - dia(d)) / 864e5);
+    const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    return (dias === 0 ? 'hoje' : dias === 1 ? 'ontem' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })) + ' ' + hora;
+  };
+  // Lista das últimas vendas, de cima para baixo em até duas colunas (o CSS usa uma só onde é estreito)
+  const htmlDasVendas = (ultimas) => `<span class="clk-ultimas" style="--clk-linhas:${Math.ceil(ultimas.length / 2)}" title="1 é a venda mais recente">`
+    + ultimas.map((v, i) => `<span class="clk-venda" title="Vendida em ${new Date(v.em).toLocaleString('pt-BR')}"><i>${i + 1}.</i>${selinhos(v.preco)}`
+      + (v.em ? `<small>${quandoVendeu(v.em)}</small>` : '') + '</span>').join('') + '</span>';
   // Média e mediana do personagem no nível 1, seja qual for a versão da carta aberta.
   const resumoDoNivel1 = (l) => {
     const r = resumoDe({ cid: l.cid, versao: NIVEL_1 });
@@ -788,7 +799,7 @@
   const htmlDoNivel1 = (l) => {
     const desta = resumoDe(l);
     return resumoDoNivel1(l) + (desta ? '<small class="clk-hist">Últimas vendas desta versão</small>'
-      + `<span class="clk-ultimas" style="grid-template-rows:repeat(${Math.min(desta.ultimas.length, 8)},auto)" title="1 é a venda mais recente">${desta.ultimas.map((v, i) => `<span class="clk-venda"><i>${i + 1}.</i>${selinhos(v)}</span>`).join('')}</span>` : '');
+      + htmlDasVendas(desta.ultimas) : '');
   };
 
   // Acha o leilão de um pedaço da tela: a imagem diz o personagem; quem vende ou o preço dizem qual leilão é
@@ -987,7 +998,7 @@
     return `<small>${r.n === 1 ? '1 venda' : `${r.n} vendas`} desta versão nos últimos ${DIAS_VENDAS} dias${vendasP.has(l.cid) ? ' (atualizando…)' : ''}</small>`
       + htmlDaJanela(l)
       + '<small class="clk-hist">Últimas vendas (1 é a mais recente)</small>'
-      + `<span class="clk-ultimas" style="grid-template-rows:repeat(${Math.ceil(r.ultimas.length / 3)},auto)">${r.ultimas.map((v, i) => `<span class="clk-venda"><i>${i + 1}.</i>${selinhos(v)}</span>`).join('')}</span>`
+      + htmlDasVendas(r.ultimas)
       + nivel1;
   };
   const examinarLeiloar = () => {
@@ -1556,7 +1567,7 @@
     .clk-media:is(.clk-media--janela,.clk-media--nivel1){background:var(--painel-2);border:1px solid var(--linha);border-radius:14px;padding:12px 14px;gap:10px}
     .clk-media:is(.clk-media--janela,.clk-media--nivel1) small{font-size:12px}
     .clk-media--leiloar{border-top:1px solid var(--linha);padding-top:10px;gap:8px;font-size:12px}
-    .clk-media--leiloar .clk-ultimas{grid-auto-columns:calc((100% - 12px)/3)}
+    .clk-venda small{font-size:11px;font-weight:500;color:var(--tinta-2);font-variant-numeric:tabular-nums}
     .clk-leiloar__nivel1{display:grid;gap:6px;border-top:1px solid var(--linha);padding-top:10px}
     .clk-nivel1{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
     .clk-nivel1>.clk-nivel1__n{margin-left:auto}
@@ -1571,11 +1582,14 @@
     .clk-nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:8px}
     .clk-nums>span{display:grid;gap:2px}.clk-nums b{font-size:16px}
     .clk-hist{border-top:1px solid var(--linha);padding-top:10px}
-    .clk-ultimas{display:grid;grid-auto-flow:column;grid-auto-columns:calc(50% - 3px);gap:5px 6px;font-size:12px}
+    .clk-ultimas{display:grid;grid-auto-flow:column;grid-auto-columns:calc(50% - 3px);grid-template-rows:repeat(var(--clk-linhas),auto);gap:5px 6px;font-size:12px}
     .clk-venda{display:flex;align-items:center;gap:4px;white-space:nowrap}
     .clk-venda>i{font-style:normal;min-width:18px;text-align:right;opacity:.65;font-variant-numeric:tabular-nums}
     .clk-ultimas .moedas{gap:3px;font-size:inherit;white-space:nowrap}
     .clk-ultimas .moeda{width:12px;height:12px;margin:0}
+    /* embaixo da carta do leilão é estreito: uma venda por linha, com a hora encostada à direita */
+    .leilao-detalhe__carta .clk-ultimas{grid-auto-flow:row;grid-auto-columns:auto;grid-template-rows:none}
+    .leilao-detalhe__carta .clk-media.clk-media--nivel1 .clk-venda small{margin-left:auto;font-size:11px}
     .clk-regua{position:relative;display:block;height:6px;border-radius:9px;background:var(--painel-3);margin:4px 0}
     .clk-regua i{position:absolute;top:-4px;width:4px;height:14px;margin-left:-2px;border-radius:2px;background:var(--tinta-2)}
     .clk-regua i.clk-r-lance{background:var(--ok)}
