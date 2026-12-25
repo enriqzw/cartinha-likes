@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.40
+// @version      3.41
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
@@ -596,6 +596,7 @@
   const MAX_PAGINAS = 12;               // teto por personagem, para um muito vendido não segurar a fila
   const BASTAM = 5;                     // na grade, com 5 vendas da versão para de ler páginas; aberto, lê tudo
   const TTL_VENDAS = 2 * 3600 * 1000;   // depois de 2 h, mostra o guardado e atualiza por trás
+  const TTL_LEILOAR = 5 * 60 * 1000;    // na janela "Leiloar" a pessoa está escolhendo o preço: relê se tiver mais que isso
   const leiloes = new Map();            // id -> leilão aberto que a extensão já buscou
   const vendas = new Map();             // character_id -> {em, paginas, completo, lista: [{id, preco, versao, em}]}
   const vendasP = new Map();            // character_id -> Promise da busca em andamento
@@ -684,7 +685,7 @@
   // Uma página traz 12 leilões do personagem, do mais novo para o mais antigo: lê até passar da janela.
   const faltaBuscar = (l) => {
     const v = vendas.get(l.cid);
-    return !v || Date.now() - v.em > TTL_VENDAS || lendo(l);
+    return !v || Date.now() - v.em > (l.validade || TTL_VENDAS) || lendo(l);
   };
   // Ainda há páginas de vendas que valem a leitura?
   const lendo = (l) => {
@@ -697,7 +698,7 @@
     if (vendasP.has(l.cid) || (erro && (erro.n > 3 || erro.ate > Date.now()))) return;
     const p = naFila([], async () => {
       const antes = vendas.get(l.cid);
-      const vale = antes && Date.now() - antes.em <= TTL_VENDAS;
+      const vale = antes && Date.now() - antes.em <= (l.validade || TTL_VENDAS);
       const pag = vale ? antes.paginas + 1 : 1;
       const d = await api(`/auctions?status=closed&mode=coins&q=${encodeURIComponent(l.nome)}`
         + (l.wid ? '&work_id=' + encodeURIComponent(l.wid) : '') + '&page=' + pag);
@@ -775,16 +776,18 @@
       + '</span>';
   };
 
-  // Embaixo da carta: média e mediana do personagem no nível 1, seja qual for a versão do leilão aberto,
-  // e depois as últimas vendas da versão aberta (as mesmas que entram no quadro principal).
-  const htmlDoNivel1 = (l) => {
+  // Média e mediana do personagem no nível 1, seja qual for a versão da carta aberta.
+  const resumoDoNivel1 = (l) => {
     const r = resumoDe({ cid: l.cid, versao: NIVEL_1 });
     const linha = (nome, v) => `<span class="clk-linha"><span>${nome}</span><b>${v}</b></span>`;
-    const nivel1 = l.versao === NIVEL_1 ? '<span class="clk-nivel1"><b>Esta carta já é nível 1</b></span>' // seria repetir o quadro principal
+    return l.versao === NIVEL_1 ? '<span class="clk-nivel1"><b>Esta carta já é nível 1</b></span>' // seria repetir o quadro principal
       : `<span class="clk-nivel1"><b>Nível 1</b><small>últimos ${DIAS_VENDAS} dias</small>${r ? `<small class="clk-nivel1__n" title="${r.n === 1 ? '1 venda' : `${r.n} vendas`}">(${r.n})</small>` : ''}</span>`
         + (r ? linha('Mediana', selinhos(r.mediana)) + linha('Média', selinhos(r.media)) : linha('Mediana', semMedia(l)));
+  };
+  // Embaixo da carta do leilão: o nível 1 e depois as últimas vendas da versão aberta (as mesmas do quadro principal).
+  const htmlDoNivel1 = (l) => {
     const desta = resumoDe(l);
-    return nivel1 + (desta ? '<small class="clk-hist">Últimas vendas desta versão</small>'
+    return resumoDoNivel1(l) + (desta ? '<small class="clk-hist">Últimas vendas desta versão</small>'
       + `<span class="clk-ultimas" style="grid-template-rows:repeat(${Math.min(desta.ultimas.length, 8)},auto)" title="1 é a venda mais recente">${desta.ultimas.map((v, i) => `<span class="clk-venda"><i>${i + 1}.</i>${selinhos(v)}</span>`).join('')}</span>` : '');
   };
 
@@ -966,6 +969,41 @@
   setInterval(() => {
     if (!document.hidden && !desligadaAqui() && (vagasNaTela.size || document.querySelector('.leilao-detalhe'))) examinarLeilao();
   }, 3000);
+
+  // ---------- janela "Leiloar": por quanto a carta tem saído, para escolher o primeiro lance ----------
+  // A carta aberta só existe inteira nos dados do React: sobe da janela até achar.
+  const cartaDaJanela = (el) => {
+    const nome = Object.keys(el).find((x) => x.startsWith('__reactFiber$'));
+    for (let f = nome && el[nome], n = 0; f && n < 25; f = f.return, n++) {
+      const c = typeof f.type === 'function' && f.memoizedProps && f.memoizedProps.carta;
+      if (c && c.characterId) return c;
+    }
+    return null;
+  };
+  const htmlDoLeiloar = (l) => {
+    const r = resumoDe(l);
+    const nivel1 = `<span class="clk-leiloar__nivel1">${resumoDoNivel1(l)}</span>`;
+    if (!r) return `<small>Vendas desta versão nos últimos ${DIAS_VENDAS} dias: ${semMedia(l)}</small>` + nivel1;
+    return `<small>${r.n === 1 ? '1 venda' : `${r.n} vendas`} desta versão nos últimos ${DIAS_VENDAS} dias${vendasP.has(l.cid) ? ' (atualizando…)' : ''}</small>`
+      + htmlDaJanela(l)
+      + '<small class="clk-hist">Últimas vendas (1 é a mais recente)</small>'
+      + `<span class="clk-ultimas" style="grid-template-rows:repeat(${Math.ceil(r.ultimas.length / 3)},auto)">${r.ultimas.map((v, i) => `<span class="clk-venda"><i>${i + 1}.</i>${selinhos(v)}</span>`).join('')}</span>`
+      + nivel1;
+  };
+  const examinarLeiloar = () => {
+    const modos = document.querySelector('.leiloar__modos');
+    const lance = modos && modos.parentElement.querySelector(':scope > .leiloar__lance'); // só existe em "Por selinhos"
+    if (!lance) return;
+    const carta = mediaNoLeilao() && cartaDaJanela(modos);
+    if (!carta) { const velho = lance.querySelector(':scope > .clk-media--leiloar'); if (velho) velho.remove(); return; }
+    // Nesta janela o jogo chama a carta comum de "standard" e dá nível 1 aos acabamentos especiais; no Leilão são "normal" e 0
+    const comum = !carta.variant || carta.variant === 'standard';
+    const l = {
+      cid: carta.characterId, nome: carta.nome, wid: carta.obraId, aberto: false, lance: 0, validade: TTL_LEILOAR,
+      versao: versaoDe({ finish: comum ? 'normal' : carta.variant, level: comum ? carta.level : 0, foil: carta.foil }),
+    };
+    mostrarMedia(lance, 'clk-media--leiloar', l, htmlDoLeiloar, () => mediaNoLeilao() && lance.isConnected, () => 9);
+  };
 
   // ---------- avisos do jogo: qual leilão foi ----------
   // O aviso só diz "Cobriram o seu lance". O endereço do botão "Ir" traz o código do leilão, mas ele só existe
@@ -1517,6 +1555,9 @@
     .clk-comp.clk-caro{background:var(--erro-fraco);color:var(--erro)}
     .clk-media:is(.clk-media--janela,.clk-media--nivel1){background:var(--painel-2);border:1px solid var(--linha);border-radius:14px;padding:12px 14px;gap:10px}
     .clk-media:is(.clk-media--janela,.clk-media--nivel1) small{font-size:12px}
+    .clk-media--leiloar{border-top:1px solid var(--linha);padding-top:10px;gap:8px;font-size:12px}
+    .clk-media--leiloar .clk-ultimas{grid-auto-columns:calc((100% - 12px)/3)}
+    .clk-leiloar__nivel1{display:grid;gap:6px;border-top:1px solid var(--linha);padding-top:10px}
     .clk-nivel1{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
     .clk-nivel1>.clk-nivel1__n{margin-left:auto}
     .clk-nivel1>b{padding:4px 11px;border-radius:99px;background:var(--gema,#cdb98a);color:var(--sobre-marca,#1d1505);font-size:13px;font-weight:800;line-height:1.3}
@@ -1912,6 +1953,7 @@
     aplicarAvisosNoTopo(); // relê a opção: ligada numa aba, vale nas outras
     examinarAvisos();
     examinarLeilao();
+    examinarLeiloar();
     examinarMemoria();
     for (const img of document.querySelectorAll(seletor)) {
       // Sem selo: Chaveiro do perfil, Hall da fama e "Obras e grupos novos"

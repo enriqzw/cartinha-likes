@@ -6,6 +6,8 @@ Script para o Tampermonkey, não oficial, para o [cartinha.net](https://cartinha
 - **No Leilão por selinhos:** a mediana das vendas da mesma versão da carta nos últimos 10 dias, comparada com o lance atual,
   nos leilões que acabam em até 8 horas.
   Ao abrir um desses leilões, também mostra média, menor, maior, as últimas 15 vendas e a mediana e a média do nível 1.
+- **Ao anunciar uma carta (janela "Leiloar", por selinhos):** mediana, média, menor, maior e as últimas 15 vendas da mesma versão, e a
+  mediana e a média do nível 1, para ajudar a escolher o primeiro lance.
 - **Na aba Meus lances do Leilão:** se você está ganhando ou se cobriram, e o valor do seu lance.
 - **Nos avisos de leilão do jogo:** a carta, o personagem, o valor (também quando outra pessoa levou), o seu último lance e a mediana.
 - **Nos avisos de proposta aceita ou recusada:** as cartas dos dois lados da troca.
