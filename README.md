@@ -5,6 +5,8 @@ Script para o Tampermonkey, não oficial, para o [cartinha.net](https://cartinha
 - **Nas cartas:** quantas pessoas querem o personagem (♥), quantas querem a obra (📚) e quantas têm (👥).
 - **Ao propor troca:** um filtro que mostra só as cartas com um mínimo de corações (♥). Você escolhe quantas páginas do jogo ler (já vem 10);
   o script lê 5 páginas por busca, com 3 segundos entre elas, e só quando você clica em **Buscar**. Clicar numa carta achada a procura na lista do jogo.
+- **Na Coleção:** um botão ao lado do coração do jogo põe as cartas em ordem de quantas pessoas querem o **personagem** (o do jogo conta também
+  quem quer a obra). Segue os filtros e o botão de inverter do jogo; as pastas ficam como estão.
 - **Ao escolher uma carta na troca:** se ela já está em outras propostas em aberto, um painel à direita da janela mostra com quem e as cartas dos dois lados.
 - **No Leilão por selinhos:** a mediana das vendas da mesma versão da carta nos últimos 10 dias, comparada com o lance atual,
   nos leilões que acabam em até 8 horas.
@@ -33,3 +35,9 @@ avisos do jogo no topo da tela (começa desligada), estilo do selo (novo ou anti
 **Ver recusas do site** mostra quando o site recusou buscas por excesso, em que tela e qual foi a busca. Essa lista fica só no seu navegador.
 
 O script consulta o cartinha com a conta de quem está usando, no ritmo de no máximo uma busca a cada 1,5 segundo (3 segundos por meia hora, se o site pedir calma), e não dá lances nem propõe trocas sozinho.
+
+## Ao publicar
+
+O `cartinha-likes.meta.js` é uma cópia do cabeçalho do script: mudou a versão num, mude no outro. É por ele que o aviso de versão nova e o Tampermonkey checam.
+
+A linha `@novidade` do cabeçalho é a frase mostrada no aviso de versão nova e uma vez depois de atualizar: troque a cada versão, ou apague para não mostrar nada.

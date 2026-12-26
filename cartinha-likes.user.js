@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.49
+// @version      3.50
+// @novidade     Novo na Coleção: o botão ao lado do coração põe na frente as cartas dos personagens que mais gente quer.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
-// @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
+// @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
 // @downloadURL  https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js
 // @run-at       document-start
 // @grant        GM_registerMenuCommand
@@ -58,6 +59,8 @@
   const ENDERECO = 'https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.user.js';
   const VERSAO = typeof GM_info !== 'undefined' && GM_info.script ? String(GM_info.script.version) : '';
   const CHECAGEM = 3600 * 1000;
+  // "@novidade" do cabeçalho: uma frase sobre o que mudou, mostrada no aviso de versão nova e uma vez depois de atualizar.
+  const novidadeDe = (cabecalho) => ((cabecalho || '').match(/^\/\/ @novidade[ \t]+(\S.*?)\s*$/m) || [])[1] || '';
   const maisNova = (a, b) => { // 3.10 é mais nova que 3.9
     const x = a.split('.').map(Number), y = b.split('.').map(Number);
     for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
@@ -69,7 +72,7 @@
     + '<circle cx="7" cy="16" r="4.4" fill="#fff"></circle><circle cx="17" cy="16" r="4.4" fill="#fff"></circle>'
     + '<circle cx="7" cy="16" r="2.5" fill="#1b1b1b"></circle><circle cx="17" cy="16" r="2.5" fill="#1b1b1b"></circle></svg>';
   const fecharAviso = () => { clearTimeout(sumirAviso); const el = document.querySelector('.clk-aviso'); if (el) el.remove(); };
-  const mostrarAviso = (texto, botoes = []) => {
+  const mostrarAviso = (texto, botoes = [], detalhe = '') => {
     fecharAviso();
     porCss();
     const el = document.createElement('div');
@@ -78,6 +81,11 @@
     el.innerHTML = ICONE_TM;
     const t = document.createElement('span');
     t.textContent = texto;
+    if (detalhe) {
+      const d = document.createElement('small');
+      d.textContent = detalhe;
+      t.appendChild(d);
+    }
     el.append(t, ...botoes.map(([nome, aoClicar, link]) => {
       const bt = document.createElement(link ? 'a' : 'button');
       if (link) { bt.href = link; bt.target = '_blank'; bt.rel = 'noopener'; bt.className = 'clk-aviso__sim'; } else bt.type = 'button';
@@ -88,23 +96,32 @@
     document.body.appendChild(el);
     if (!botoes.length) sumirAviso = setTimeout(fecharAviso, 5000);
   };
-  const avisarVersao = (nova) => mostrarAviso(`Nova versão da extensão ${nova}`, [
+  const avisarVersao = (nova, novidade) => mostrarAviso(`Nova versão da extensão ${nova}`, [
     // o "depois" deixa o navegador abrir o link antes de o aviso mudar
     ['Atualizar', () => setTimeout(() => mostrarAviso('Depois de confirmar no Tampermonkey, recarregue a página.', [
       ['Recarregar', () => location.reload()], ['Fechar', fecharAviso],
     ])), ENDERECO],
     ['Agora não', () => { gmGravar('versaoIgnorada', nova); fecharAviso(); }],
-  ]);
+  ], novidade);
+  // Primeira vez que esta versão roda: conta o que ela trouxe. Quem vem da 3.49 ou de antes só vê a frase aqui.
+  const contarNovidade = () => {
+    const novidade = typeof GM_info !== 'undefined' && novidadeDe(GM_info.scriptMetaStr);
+    if (!VERSAO || gmLer('versaoVista', '') === VERSAO) return;
+    gmGravar('versaoVista', VERSAO);
+    if (novidade) mostrarAviso(`Extensão atualizada para a versão ${VERSAO}`, [['Entendi', fecharAviso]], novidade);
+  };
   let checouEm = 0;
   const procurarVersao = async (pelaPessoa) => {
     if (!VERSAO) return;
     checouEm = Date.now();
     try {
-      const resp = await fetch(ENDERECO, { credentials: 'omit', referrerPolicy: 'no-referrer' });
-      const m = resp.ok && (await resp.text()).match(/^\/\/ @version\s+(\d+(?:\.\d+)*)\s*$/m);
+      const resp = await fetch(ENDERECO.replace('.user.js', '.meta.js'), { // só o cabeçalho, com o número da versão
+        credentials: 'omit', referrerPolicy: 'no-referrer' });
+      const cabecalho = resp.ok ? await resp.text() : '';
+      const m = cabecalho.match(/^\/\/ @version\s+(\d+(?:\.\d+)*)\s*$/m);
       if (!m) throw new Error('sem versão');
       if (maisNova(m[1], VERSAO)) {
-        if (pelaPessoa || gmLer('versaoIgnorada', '') !== m[1]) avisarVersao(m[1]);
+        if (pelaPessoa || gmLer('versaoIgnorada', '') !== m[1]) avisarVersao(m[1], novidadeDe(cabecalho));
       } else if (pelaPessoa) mostrarAviso(`Você já tem a versão mais recente (${VERSAO}).`);
     } catch {
       if (pelaPessoa) mostrarAviso('Não consegui consultar o GitHub agora. Tente de novo mais tarde.');
@@ -173,7 +190,7 @@
   const IGNORAR = [/^\/catalogo/, /^\/colecao/];
   // Partes de qualquer tela onde as cartas não ganham selo.
   const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-tardes, .clk-filtro, .clk-abertas';
-  const TTL = 2 * 3600 * 1000;   // depois de 2 h, mostra o guardado e atualiza por trás
+  const TTL = 12 * 3600 * 1000;  // depois de 12 h, mostra o guardado e atualiza por trás
   const INTERVALO = 1500;        // no mínimo 1,5 s entre uma busca e outra do script
   const DEVAGAR = 30 * 60 * 1000; // depois de uma pausa, fica este tempo com o dobro do intervalo
   const PAUSA = 60 * 1000;       // se o site reclamar de excesso (429) sem dizer o tempo, o script fica 1 min sem buscar
@@ -218,6 +235,23 @@
       }), 3000, 'IndexedDB')));
     }
     return lidos.get(k);
+  };
+
+  // Um registro qualquer do banco, ou null.
+  const doBanco = async (chaveDoRegistro) => {
+    const db = await banco;
+    return db && comPrazo(new Promise((ok) => {
+      const pedido = db.transaction('cartas').objectStore('cartas').get(chaveDoRegistro);
+      pedido.onsuccess = () => ok(pedido.result || null);
+      pedido.onerror = () => ok(null);
+    }), 3000, 'IndexedDB').catch(() => null);
+  };
+  // Na vez da carta: ela pode ter chegado por outra busca, ou por outra aba, enquanto esperava.
+  const jaChegou = async (k) => {
+    if (fresco(k)) return true;
+    const r = await doBanco(k);
+    if (r) guardarNaMemoria(r);
+    return !!fresco(k);
   };
 
   // Gravação em lotes: junta o que chegou e grava numa transação só, a cada 1 s.
@@ -288,7 +322,8 @@
     if (!ks.length) return;
     const wid = o.work && o.work.id;
     for (const k of ks) {
-      refs.set(k, { cid: o.character_id, wid, nome: o.character_name });
+      const antes = refs.get(k) || {}; // nem toda resposta traz a obra: não apaga a que já se sabia
+      refs.set(k, { cid: o.character_id, wid: wid || antes.wid, nome: o.character_name || antes.nome });
       // Só confia em objetos do catálogo (trazem os três números); outras rotas mandam campos parciais.
       if (typeof o.owners === 'number' && typeof o.wanters_work === 'number') {
         stats.set(k, {
@@ -314,24 +349,44 @@
     ? (f) => requestIdleCallback(f, { timeout: 1500 })
     : (f) => setTimeout(f, 50);
 
-  // Lê as respostas da API que o próprio jogo pede (não muda nada nelas).
+  // Lê as respostas da API que o próprio jogo pede (não muda nada nelas). O jogo guarda o fetch antes de o script
+  // rodar, então trocar o fetch não adianta: a leitura é no text()/json() da resposta, por onde todas passam.
   const fetchOriginal = pagina.fetch.bind(pagina);
-  pagina.fetch = function (input, init) {
-    const p = fetchOriginal(input, init);
-    try {
-      const url = typeof input === 'string' ? input : input && input.url;
-      if (url && url.startsWith(API)) {
-        p.then((r) => {
-          if (r.status === 429) pausar(r, 'jogo', url); // o próprio jogo levou bronca: o script também espera
-          return r.clone().json().then((j) => ocioso(() => { varrer(j); agendar(); }));
-        }).catch(() => {});
-      }
-    } catch {}
-    return p;
+  const daExtensao = new WeakSet(); // respostas das buscas do script: api() já cuida delas
+  let pendentesDoJogo = { em: 0, d: null }; // as propostas em aberto, da última vez que o jogo as baixou
+  const lerDoJogo = (url, j) => {
+    const caminho = new URL(url).pathname.replace(/^\/v1/, '');
+    if (caminho === '/works') { obrasP = Promise.resolve(mapaDasObras(j)); return; }
+    if (caminho === '/me/trades/pending') pendentesDoJogo = { em: Date.now(), d: j };
+    // Os leilões entram na hora, antes de a tela ser examinada: assim a lista não é pedida de novo.
+    if (caminho === '/auctions') (j.items || []).forEach((a) => { if (a && a.status === 'open') anotarLeilao(a); });
+    else if (/^\/auctions\/[0-9a-f-]{36}$/i.test(caminho)) anotarLeilao(j);
+    ocioso(() => { varrer(j); agendar(); });
   };
+  for (const [nome, ler] of [['text', JSON.parse], ['json', (v) => v]]) {
+    const original = pagina.Response.prototype[nome];
+    pagina.Response.prototype[nome] = function () {
+      const p = original.call(this);
+      try {
+        const { url, status, ok } = this;
+        if (url.startsWith(API) && !daExtensao.has(this)) {
+          if (status === 429) pausar(this, 'jogo', url); // o próprio jogo levou bronca: o script também espera
+          else if (ok) p.then((v) => lerDoJogo(url, ler(v))).catch(() => {});
+        } else if (ok && url === location.origin + '/backend/auth/cartinha-token') { // o jogo renovou: serve para o script
+          p.then((v) => { const j = ler(v); if (j && j.token) guardarToken(j); }).catch(() => {});
+        }
+      } catch {}
+      return p;
+    };
+  }
 
   // Token igual ao que o jogo usa.
   let token = null, tokenAte = 0, tokenP = null;
+  const guardarToken = (j) => {
+    token = j.token;
+    tokenAte = Date.parse(j.expires_at || '') || Date.now() + 300000;
+    return token;
+  };
   const pegarToken = async () => {
     if (token && Date.now() < tokenAte - 30000) return token;
     if (!tokenP) {
@@ -341,11 +396,7 @@
           if (!r.ok) throw new Error('cartinha-likes: ' + r.status + ' no token');
           return r.json();
         })
-        .then((j) => {
-          token = j.token;
-          tokenAte = Date.parse(j.expires_at || '') || Date.now() + 300000;
-          return token;
-        })
+        .then(guardarToken)
         .finally(() => { tokenP = null; });
     }
     return tokenP;
@@ -425,6 +476,7 @@
     if (desligadaAqui()) throw new Error('cartinha-likes: tela desligada, busca cancelada');
     const chaveApi = await comPrazo(pegarToken(), 15000, 'token');
     const r = await comPrazo(fetchOriginal(API + caminho, { headers: { Authorization: 'Bearer ' + chaveApi } }), 15000, caminho);
+    daExtensao.add(r);
     if (r.status === 429) pausar(r, 'extensão', caminho);
     if (r.status === 401) token = null; // venceu: pega outro na próxima
     if (!r.ok) throw new Error('cartinha-likes: ' + r.status + ' em ' + caminho);
@@ -510,6 +562,7 @@
 
   // Lista de obras (pasta -> work_id), baixada no máximo uma vez por dia e guardada no banco.
   let obrasP = null;
+  const mapaDasObras = (d) => Object.fromEntries((Array.isArray(d) ? d : d.works || d.items || []).map((o) => [o.slug, o.id]));
   const idDaObra = async (pasta) => {
     obrasP = obrasP || (async () => {
       const db = await banco;
@@ -519,8 +572,7 @@
       }), 3000, 'IndexedDB').catch(() => null);
       if (guardada && Date.now() - guardada.em < 24 * 3600 * 1000) return guardada.mapa;
       const d = await api('/works');
-      const mapa = {};
-      for (const o of Array.isArray(d) ? d : d.works || d.items || []) mapa[o.slug] = o.id;
+      const mapa = mapaDasObras(d);
       if (db) db.transaction('cartas', 'readwrite').objectStore('cartas').put({ k: '#obras', em: Date.now(), mapa });
       return mapa;
     })().catch((e) => { console.warn(e); return {}; }); // sem a lista, procura só pelo nome
@@ -534,7 +586,11 @@
     if (procurados.has(k)) return procurados.get(k);
     const nome = k.split('/').pop().replace(/-/g, ' ');
     const p = naFila([k], async () => {
+      if (await jaChegou(k)) return;
+      const { cid } = refs.get(k) || {}; // o jogo mandou o código enquanto esperava a vez: 1 busca certeira
+      if (cid) { await lerPersonagem(cid, k); return; }
       const wid = await idDaObra(k.split('/')[3]);
+      if (wid && await lerDaObra(wid, null, k)) return;
       const filtro = wid ? '&work_id=' + wid : '';
       let pag = 1, total = 1;
       do {
@@ -551,16 +607,44 @@
 
   // Uma carta só, pelo código do personagem (o jogo já manda esse código nas telas de pacote,
   // troca etc.): 1 busca, em vez de baixar a obra inteira.
+  // Uma busca pela obra traz até 60 cartas, em ordem alfabética, pelo preço de uma. Então a carta vem pela obra
+  // sempre que ela cabe na 1a página: a obra é pequena, ou o nome vem antes do último dessa página.
+  // Obra nunca lida: arrisca uma vez e guarda o tamanho dela no banco ("#obra:<id>").
+  const POR_PAGINA = 60;
+  const lerDaObra = async (wid, cid, k) => {
+    const info = await doBanco('#obra:' + wid);
+    const nome = (refs.get(k) || {}).nome || k.split('/').pop().replace(/-/g, ' ');
+    if (info && (Date.now() - info.em < TTL // acabou de ser lida e a carta não veio
+      || (info.total > POR_PAGINA && nome.localeCompare(info.ate, 'pt') > 0))) return false;
+    const d = await api(`/catalog?work_id=${encodeURIComponent(wid)}&page=1&per_page=${POR_PAGINA}`);
+    const cartas = d.entries || [], ultima = cartas[cartas.length - 1];
+    varrer(cartas);
+    const db = await banco;
+    if (db && ultima) {
+      db.transaction('cartas', 'readwrite').objectStore('cartas')
+        .put({ k: '#obra:' + wid, total: d.total || cartas.length, ate: ultima.character_name || '', em: Date.now() });
+    }
+    return !!fresco(k) || anotarNaChave(cartas, cid, k);
+  };
+  // O código é certeiro: vale para esta carta mesmo que a imagem dela esteja em outra pasta.
+  const anotarNaChave = (cartas, cid, k) => {
+    const e = cid && cartas.find((x) => x.character_id === cid);
+    if (e && !fresco(k)) anotar({ ...e, photos: [], photos_thumb: [], image_thumb: null, image: 'https://cdn.cartinha.net' + encodeURI(k) + '/x.png' });
+    return !!e;
+  };
+  const lerPersonagem = async (cid, k) => {
+    const { wid } = refs.get(k) || {};
+    if (wid && await lerDaObra(wid, cid, k)) return;
+    const d = await api(`/catalog?character_id=${encodeURIComponent(cid)}&page=1&per_page=60`);
+    varrer(d.entries);
+    anotarNaChave(d.entries || [], cid, k);
+  };
   const porPersonagem = new Map(); // character_id -> Promise
   const buscarPersonagem = (cid, k) => {
     if (porPersonagem.has(cid)) return porPersonagem.get(cid);
     const p = naFila([k], async () => {
-      if (fresco(k)) return; // chegou por outra busca enquanto esperava a vez
-      const d = await api(`/catalog?character_id=${encodeURIComponent(cid)}&page=1&per_page=60`);
-      varrer(d.entries);
-      // o código é certeiro: vale para esta carta mesmo que a imagem dela esteja em outra pasta
-      const e = (d.entries || []).find((x) => x.character_id === cid);
-      if (e && !fresco(k)) anotar({ ...e, photos: [], photos_thumb: [], image_thumb: null, image: 'https://cdn.cartinha.net' + encodeURI(k) + '/x.png' });
+      if (await jaChegou(k)) return;
+      await lerPersonagem(cid, k);
     }).catch(falhou([k])).finally(() => porPersonagem.delete(cid));
     porPersonagem.set(cid, p);
     return p;
@@ -627,12 +711,13 @@
   const leiloesGuardados = () => { try { return JSON.parse(localStorage.getItem(LEILOES) || '{}') || {}; } catch { return {}; } };
   const guardarLeiloes = () => {
     guardarTimer = null;
+    if (leiloes.size > 1500) for (const id of [...leiloes.keys()].slice(0, 500)) leiloes.delete(id);
     const todos = leiloesGuardados(); // junta com o que as outras abas guardaram
     for (const { ks, vendedor, ...l } of leiloes.values()) if (!todos[l.id] || todos[l.id].visto < l.visto) todos[l.id] = l;
     const ultimos = Object.values(todos).sort((a, b) => b.visto - a.visto).slice(0, 400);
     try { localStorage.setItem(LEILOES, JSON.stringify(Object.fromEntries(ultimos.map((l) => [l.id, l])))); } catch {}
   };
-  // O jogo faz as buscas dele fora do alcance do script. Então a lista de leilões abertos é pedida aqui,
+  // Os leilões costumam vir das listas que o próprio jogo baixa (lerDoJogo). O que faltar é pedido aqui,
   // na mesma fila e no mesmo ritmo das outras. Cada lista só é pedida de novo depois de ESPERA_LISTA.
   const ESPERA_LISTA = 45 * 1000;
   const ESPERA_NOME = 5 * 60 * 1000; // pelo nome, na grade: se não achou, insistir logo não adianta
@@ -655,7 +740,6 @@
         (d.items || []).forEach(anotarLeilao);
         total = d.total_pages || 1;
       }
-      if (leiloes.size > 1500) for (const id of [...leiloes.keys()].slice(0, 500)) leiloes.delete(id);
     }, { precisa: () => estado.precisa(), nota: () => estado.nota() })
       .then((r) => { if (r === 'pulado') listas.delete(caminho); }, (e) => { estado.falhou = true; console.warn(e); })
       .finally(() => { estado.rodando = false; estado.em = Date.now(); agendar(); });
@@ -698,6 +782,11 @@
     const erro = vendasErro.get(l.cid);
     if (vendasP.has(l.cid) || (erro && (erro.n > 3 || erro.ate > Date.now()))) return;
     const p = naFila([], async () => {
+      const gravada = await doBanco('#leilao:' + l.cid); // outra aba pode ter lido há pouco
+      if (gravada && gravada.dias === DIAS_VENDAS && gravada.em > ((vendas.get(l.cid) || {}).em || 0)) {
+        vendas.set(l.cid, gravada);
+        if (!faltaBuscar(l)) return;
+      }
       const antes = vendas.get(l.cid);
       const vale = antes && Date.now() - antes.em <= (l.validade || TTL_VENDAS);
       const pag = vale ? antes.paginas + 1 : 1;
@@ -1386,6 +1475,7 @@
     const d = new Date(Date.now() - 3 * 3600 * 1000), h = d.getUTCHours();
     return d.toISOString().slice(0, 10) + '/' + (h < 8 ? 0 : h < 14 ? 8 : h < 20 ? 14 : 20);
   };
+  let memoriaGravada = '';
   let lembradas = null; // posição -> endereço da imagem
   const examinarMemoria = () => {
     const cartas = [...document.querySelectorAll('.memoria__grade > .memoria__carta')];
@@ -1401,7 +1491,8 @@
     // as 6 jogadas sobrando e nada virado: rodada nova
     if (numeroDe(document.querySelector('.memoria__jogadas')) >= 6 && !frentes.some(Boolean)) lembradas = {};
     frentes.forEach((img, i) => { if (img && (img.currentSrc || img.src)) lembradas[i] = img.currentSrc || img.src; });
-    try { localStorage.setItem(MEMORIA, JSON.stringify({ rodada: rodadaDaMemoria(), total: cartas.length, cartas: lembradas })); } catch {}
+    const memoria = JSON.stringify({ rodada: rodadaDaMemoria(), total: cartas.length, cartas: lembradas });
+    if (memoria !== memoriaGravada) { memoriaGravada = memoria; try { localStorage.setItem(MEMORIA, memoria); } catch {} }
     const vezes = {};
     for (const src of Object.values(lembradas)) vezes[chave(src) || src] = (vezes[chave(src) || src] || 0) + 1;
     cartas.forEach((carta, i) => {
@@ -1494,14 +1585,17 @@
       padding:10px 12px 10px 14px;border-radius:14px;background:var(--gema,#cdb98a);color:var(--sobre-marca,#1d1505);
       border:1px solid #ffffff59;box-shadow:0 10px 30px -6px #000c;font:700 14.5px/1.35 var(--fonte,"Outfit",system-ui,sans-serif)}
     .clk-aviso>svg{flex:none;width:26px;height:26px}
-    .clk-aviso>span{margin-right:6px}
+    .clk-aviso>span{margin-right:6px;min-width:0}
+    .clk-aviso>span>small{display:block;max-width:min(400px,calc(100vw - 110px));margin-top:2px;font-size:12.5px;font-weight:500}
     .clk-aviso>:is(a,button){font:inherit;font-size:13.5px;cursor:pointer;text-decoration:none;border-radius:10px;padding:7px 12px;
       border:1px solid currentColor;background:transparent;color:inherit}
     .clk-aviso>.clk-aviso__sim{background:#111;color:#fff;border-color:#111}
     /* Opção do menu: avisos do jogo no topo da tela (o jogo põe embaixo); com o aviso de versão nova aberto, ficam abaixo dele */
     html[data-clk-avisos-topo] .avisos{top:calc(12px + env(safe-area-inset-top,0px));bottom:auto}
     html[data-clk-avisos-topo] body:has(>.clk-aviso) .avisos{top:calc(76px + env(safe-area-inset-top,0px))}
+    html[data-clk-avisos-topo] body:has(>.clk-aviso small) .avisos{top:calc(98px + env(safe-area-inset-top,0px))}
     @media (max-width:640px){html[data-clk-avisos-topo] body:has(>.clk-aviso) .avisos{top:calc(124px + env(safe-area-inset-top,0px))}}
+    @media (max-width:640px){html[data-clk-avisos-topo] body:has(>.clk-aviso small) .avisos{top:calc(172px + env(safe-area-inset-top,0px))}}
     @media (prefers-reduced-motion:no-preference){html[data-clk-avisos-topo] .avisos>.aviso{animation-name:clk-descer}}
     @keyframes clk-descer{from{opacity:0;transform:translateY(-10px)}}
     .aviso__icone:has(>.clk-carta-aviso){width:auto;height:auto;border-radius:6px;background:none}
@@ -1638,6 +1732,15 @@
     .clk-abertas__mais:hover>b{box-shadow:0 0 0 1px var(--tinta-2)}
     .clk-abertas .clk-abertas__menos{justify-self:start;padding:4px 0;font-size:12px;font-weight:600;color:var(--tinta-2)}
     .clk-abertas__menos:hover{color:var(--tinta)!important}
+    /* Coleção em ordem de corações do personagem: ligada, a ordem do jogo fica apagada na barra */
+    .lista-acoes__modo:has(>.clk-ordem[aria-pressed="true"])>button[aria-pressed="true"]:not(.clk-ordem,.lista-acoes__inverter){background:none;color:var(--tinta-3)}
+    .lista-acoes__modo>.clk-ordem.clk-ordem{color:var(--marca)}
+    /* cor do tema parecida demais com a barra: fundo claro no modo escuro, escuro no modo claro */
+    .lista-acoes__modo>.clk-ordem.clk-ordem.com-fundo{background:var(--tinta)}
+    .lista-acoes__modo>.clk-ordem.com-fundo[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--marca)}
+    .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
+    @keyframes clk-lendo{to{opacity:.3}}
+    .sentinela.clk-chamar{position:fixed;top:0;left:0;width:1px}
   `;
   const porCss = () => {
     if (document.getElementById('clk-css')) return;
@@ -2146,6 +2249,122 @@
     }
   };
 
+  // ---------- Coleção em ordem de corações do personagem ----------
+  // O coração do jogo conta também quem quer a obra. Este botão, ao lado dele, só muda a posição das cartas do próprio
+  // jogo (CSS "order"), pelo número de corações que cada uma já mostra. Para a ordem valer para a lista inteira, faz o
+  // jogo carregar o resto dela: leva para a tela, de tempos em tempos, a marca de fim de lista que o jogo observa.
+  // "Inverter a ordem", do jogo, vale aqui também. As pastas de coleções ficam como a pessoa arrumou.
+  const NA_COLECAO = /^\/colecao/;
+  const INTERVALO_ORDEM = 1500;  // entre um pedido de mais cartas e outro
+  const ROTULO_ORDEM = 'Todas juntas, os personagens que mais gente quer primeiro';
+  const ICONE_ORDEM = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
+    + '<path d="M9.5 11a3.6 3.6 0 1 0 0-7.2 3.6 3.6 0 0 0 0 7.2z"></path><path d="M2.5 20a7 7 0 0 1 8-6.4"></path>'
+    + '<path d="M17 21s-4.8-2.8-4.8-6.2a2.6 2.6 0 0 1 4.8-1.4 2.6 2.6 0 0 1 4.8 1.4C21.8 18.2 17 21 17 21z"></path></svg>';
+  const ordem = { ligada: false, relogio: null, quantas: -1, paradas: 0, vigia: null };
+
+  const barraDaOrdem = () => NA_COLECAO.test(location.pathname) && document.querySelector('.tela .filtros .lista-acoes__modo');
+  const gradeDaOrdem = () => document.querySelector('.tela > .grade-cartas');
+  const coracoesDaCarta = (vaga) => {
+    const selo = vaga.querySelector('.vaga__canto--querem:not(.vaga__canto--querem-obra)');
+    return selo ? Number((selo.title || selo.textContent).replace(/\D/g, '')) || 0 : 0; // sem selo, ninguém quer
+  };
+  const ordenarCartas = () => {
+    const barra = barraDaOrdem(), grade = gradeDaOrdem();
+    if (!ordem.ligada || !barra || !grade) return;
+    const inverter = barra.querySelector('.lista-acoes__inverter');
+    const sinal = inverter && inverter.getAttribute('aria-pressed') === 'true' ? 1 : -1;
+    for (const el of grade.children) {
+      const valor = String(el.matches('.vaga') ? sinal * coracoesDaCarta(el) : 9999999); // carta ainda carregando vai para o fim
+      if (el.style.order !== valor) el.style.order = valor;
+    }
+  };
+  const baterOrdem = () => {
+    if (!ordem.ligada) return;
+    if (!NA_COLECAO.test(location.pathname) || desligadaAqui()) { desligarOrdem(); return; }
+    if (document.hidden) return;
+    ordenarCartas();
+    const grade = gradeDaOrdem(), quantas = grade ? grade.children.length : 0;
+    if (quantas !== ordem.quantas) { ordem.quantas = quantas; ordem.paradas = 0; } else ordem.paradas++;
+    const fim = document.querySelector('.tela > .sentinela');
+    const lendo = ordem.paradas < 6; // 9 s com o fim da lista à vista e nenhuma carta nova: acabou
+    for (const b of document.querySelectorAll('.clk-ordem')) b.classList.toggle('is-lendo', lendo);
+    if (!fim) return;
+    fim.classList.toggle('clk-chamar', lendo);
+    // Entrou algo na lista (começou a carregar): tira a marca na hora, para o próximo pedido só sair na batida seguinte.
+    if (ordem.vigia) ordem.vigia.disconnect();
+    if (!lendo || !grade) return;
+    ordem.vigia = new MutationObserver(() => { fim.classList.remove('clk-chamar'); ordem.vigia.disconnect(); });
+    ordem.vigia.observe(grade, { childList: true });
+  };
+  // Contraste entre a cor do tema e o fundo da barra (conta da WCAG; abaixo de 3 um ícone fica difícil de ver).
+  let tela1px = null;
+  const luzDaCor = (cor) => {
+    tela1px = tela1px || Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+    tela1px.fillStyle = '#000';
+    tela1px.fillStyle = cor;
+    tela1px.fillRect(0, 0, 1, 1);
+    const [r, g, b] = [...tela1px.getImageData(0, 0, 1, 1).data].map((v) => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const corDoIcone = () => {
+    const b = document.querySelector('.clk-ordem');
+    if (!b) return;
+    const cs = getComputedStyle(b);
+    const [clara, escura] = ['--marca', '--painel'].map((n) => luzDaCor(cs.getPropertyValue(n).trim())).sort((x, y) => y - x);
+    b.classList.toggle('com-fundo', (clara + 0.05) / (escura + 0.05) < 3);
+  };
+  // trocar de tema ou de cor mexe no <html>
+  new MutationObserver(() => setTimeout(corDoIcone, 100)).observe(document.documentElement, {
+    attributes: true, attributeFilter: ['data-tema', 'data-natal', 'style'],
+  });
+  const ligarOrdem = (barra) => {
+    // separadas por obra não há uma lista só para ordenar: passa antes para a ordem do coração do jogo
+    if (!gradeDaOrdem() || barra.querySelector('button[aria-pressed="true"][title*="por obra"], .lista-acoes__duplo')) {
+      const coracao = [...barra.children].find((x) => /mais gente quer/.test(x.title));
+      if (coracao) coracao.click();
+    }
+    clearInterval(ordem.relogio);
+    Object.assign(ordem, { ligada: true, quantas: -1, paradas: 0, relogio: setInterval(baterOrdem, INTERVALO_ORDEM) });
+    baterOrdem();
+    examinarOrdem();
+  };
+  function desligarOrdem() {
+    clearInterval(ordem.relogio);
+    ordem.ligada = false;
+    if (ordem.vigia) ordem.vigia.disconnect();
+    for (const fim of document.querySelectorAll('.clk-chamar')) fim.classList.remove('clk-chamar');
+    const grade = gradeDaOrdem();
+    if (grade) for (const el of grade.children) el.style.order = '';
+    for (const b of document.querySelectorAll('.clk-ordem')) { b.setAttribute('aria-pressed', 'false'); b.classList.remove('is-lendo'); }
+  }
+  const tirarOrdem = () => { desligarOrdem(); for (const b of document.querySelectorAll('.clk-ordem')) b.remove(); };
+  const examinarOrdem = () => {
+    const barra = barraDaOrdem();
+    if (!barra) return;
+    let b = barra.querySelector('.clk-ordem');
+    if (!b) {
+      const coracao = [...barra.children].find((x) => /mais gente quer/.test(x.title));
+      if (!coracao) return;
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'clk-ordem';
+      b.title = ROTULO_ORDEM;
+      b.setAttribute('aria-label', ROTULO_ORDEM);
+      b.innerHTML = ICONE_ORDEM;
+      b.addEventListener('click', () => { if (ordem.ligada) desligarOrdem(); else ligarOrdem(barraDaOrdem()); });
+      coracao.after(b);
+    }
+    b.setAttribute('aria-pressed', String(ordem.ligada));
+    corDoIcone();
+    ordenarCartas();
+  };
+  // Escolher outra ordem do jogo desliga a nossa; inverter reordena na hora.
+  document.addEventListener('click', (ev) => {
+    const b = ordem.ligada && ev.target.closest && ev.target.closest('.lista-acoes__modo > button');
+    if (!b || b.matches('.clk-ordem')) return;
+    if (b.matches('.lista-acoes__inverter')) setTimeout(ordenarCartas, 50); else desligarOrdem();
+  }, true);
+
   // ---------- propostas em aberto das cartas escolhidas ----------
   // Painel à direita da janela de troca. 1 busca por janela aberta, na primeira carta escolhida.
   const LARGURA_ABERTAS = 360, MINIMO_ABERTAS = 240, FOLGA_ABERTAS = 16;
@@ -2268,7 +2487,8 @@
       if (!a.trocas) {
         if (!escolhidas.length || a.buscando || Date.now() - a.falhouEm < 10000) continue;
         a.buscando = true;
-        pedirPendentes(caixa).then((d) => {
+        const doJogo = Date.now() - pendentesDoJogo.em < 2 * 60 * 1000 && pendentesDoJogo.d;
+        (doJogo ? Promise.resolve(doJogo) : pedirPendentes(caixa)).then((d) => {
           if (d === 'pulado' || !d) return;
           a.trocas = [
             ...(d.sent || []).map((t) => ({ ...t, minha: true, dou: t.offered_cards || [], recebo: t.wanted_cards || [] })),
@@ -2349,7 +2569,7 @@
     if (telaAtual() !== ultimaTela) {
       ultimaTela = telaAtual();
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarOrdem(); }
     }
     if (desligadaAqui()) return;
     // No Catálogo/Coleção a grade já tem os números: lá só as janelas (ex. "Propor troca") ganham selo.
@@ -2362,11 +2582,12 @@
     examinarMemoria();
     examinarFiltro();
     examinarAbertas();
+    examinarOrdem();
     for (const img of document.querySelectorAll(seletor)) {
-      // Sem selo: Chaveiro do perfil, Hall da fama e "Obras e grupos novos"
-      if (img.closest(SEM_SELO)) continue;
       const k = chave(img.currentSrc || img.src);
-      if (!k || vistos.get(img) === k || semSeloNaTroca(img)) continue;
+      if (!k || vistos.get(img) === k) continue; // já tratada: a conferência mais barata vem primeiro
+      // Sem selo: Chaveiro do perfil, Hall da fama e "Obras e grupos novos"
+      if (img.closest(SEM_SELO) || semSeloNaTroca(img)) continue;
       vistos.set(img, k);
       visivel.observe(img);
     }
@@ -2424,6 +2645,7 @@
       childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'class'],
     });
     agendar();
+    contarNovidade();
     checarVersao();
     setInterval(checarVersao, 60 * 1000); // só consulta quando completar 1 h
     document.addEventListener('visibilitychange', checarVersao);
