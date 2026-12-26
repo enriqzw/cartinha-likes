@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.50
-// @novidade     Novo na Coleção: o botão ao lado do coração põe na frente as cartas dos personagens que mais gente quer.
+// @version      3.51
+// @novidade     Novo na Coleção: dentro de cada coleção, o botão ao lado do nome põe na frente os personagens que mais gente quer.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -1738,6 +1738,17 @@
     /* cor do tema parecida demais com a barra: fundo claro no modo escuro, escuro no modo claro */
     .lista-acoes__modo>.clk-ordem.clk-ordem.com-fundo{background:var(--tinta)}
     .lista-acoes__modo>.clk-ordem.com-fundo[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--marca)}
+    /* O mesmo botão, ao lado do nome de cada coleção aberta */
+    .obra__topo>.clk-ordens{display:flex;flex:none;gap:2px;margin-right:auto}
+    .obra__topo:has(>.clk-ordens)>.obra__nome{flex:0 1 auto}
+    .clk-ordens>span{display:grid;place-items:center;width:32px;height:30px;border-radius:8px;cursor:pointer;color:var(--marca)}
+    .clk-ordens>span:is(:hover,[aria-pressed="true"]){background:var(--marca-fraca)}
+    .clk-ordens>span.com-fundo{background:var(--tinta)}
+    .clk-ordens>span.com-fundo[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--marca)}
+    .clk-ordens>span[hidden]{display:none}
+    .clk-ordens .icone{width:18px;height:18px}
+    /* contida, a coleção prenderia nela a marca de fim de lista, que precisa ficar na tela */
+    .obra:has(.sentinela.clk-chamar){content-visibility:visible!important;contain:none!important}
     .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
     @keyframes clk-lendo{to{opacity:.3}}
     .sentinela.clk-chamar{position:fixed;top:0;left:0;width:1px}
@@ -2253,65 +2264,111 @@
   // O coração do jogo conta também quem quer a obra. Este botão, ao lado dele, só muda a posição das cartas do próprio
   // jogo (CSS "order"), pelo número de corações que cada uma já mostra. Para a ordem valer para a lista inteira, faz o
   // jogo carregar o resto dela: leva para a tela, de tempos em tempos, a marca de fim de lista que o jogo observa.
-  // "Inverter a ordem", do jogo, vale aqui também. As pastas de coleções ficam como a pessoa arrumou.
+  // "Inverter a ordem", do jogo, vale aqui também. Cada coleção aberta tem o seu botão, ao lado do nome, e o seu inverter.
   const NA_COLECAO = /^\/colecao/;
   const INTERVALO_ORDEM = 1500;  // entre um pedido de mais cartas e outro
   const ROTULO_ORDEM = 'Todas juntas, os personagens que mais gente quer primeiro';
   const ICONE_ORDEM = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
     + '<path d="M9.5 11a3.6 3.6 0 1 0 0-7.2 3.6 3.6 0 0 0 0 7.2z"></path><path d="M2.5 20a7 7 0 0 1 8-6.4"></path>'
     + '<path d="M17 21s-4.8-2.8-4.8-6.2a2.6 2.6 0 0 1 4.8-1.4 2.6 2.6 0 0 1 4.8 1.4C21.8 18.2 17 21 17 21z"></path></svg>';
-  const ordem = { ligada: false, relogio: null, quantas: -1, paradas: 0, vigia: null };
+  const ROTULO_PASTA = 'Os personagens que mais gente quer primeiro';
+  const ICONE_INVERTER = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
+    + '<path d="M7 20V4M3.5 7.5L7 4l3.5 3.5M17 4v16M13.5 16.5L17 20l3.5-3.5"></path></svg>';
+  // Listas em ordem de corações: 'tela' (a lista principal) ou a <section> de uma coleção -> { dono, inverso, quantas, paradas }
+  const ordens = new Map();
+  let relogioDaOrdem = null, vigiaDaOrdem = null;
 
   const barraDaOrdem = () => NA_COLECAO.test(location.pathname) && document.querySelector('.tela .filtros .lista-acoes__modo');
-  const gradeDaOrdem = () => document.querySelector('.tela > .grade-cartas');
+  const partesDaLista = (dono) => {
+    const corpo = dono === 'tela' ? document.querySelector('.tela') : dono.querySelector(':scope > .obra__corpo');
+    return { grade: corpo && corpo.querySelector(':scope > .grade-cartas'), fim: corpo && corpo.querySelector(':scope > .sentinela') };
+  };
+  const gradeDaOrdem = () => partesDaLista('tela').grade;
   const coracoesDaCarta = (vaga) => {
     const selo = vaga.querySelector('.vaga__canto--querem:not(.vaga__canto--querem-obra)');
     return selo ? Number((selo.title || selo.textContent).replace(/\D/g, '')) || 0 : 0; // sem selo, ninguém quer
   };
-  const ordenarCartas = () => {
-    const barra = barraDaOrdem(), grade = gradeDaOrdem();
-    if (!ordem.ligada || !barra || !grade) return;
-    const inverter = barra.querySelector('.lista-acoes__inverter');
-    const sinal = inverter && inverter.getAttribute('aria-pressed') === 'true' ? 1 : -1;
+  const ordenarLista = (o) => {
+    const { grade } = partesDaLista(o.dono);
+    if (!grade) return;
+    const inverter = o.dono === 'tela' && (barraDaOrdem() || grade).querySelector('.lista-acoes__inverter');
+    const sinal = (inverter ? inverter.getAttribute('aria-pressed') === 'true' : o.inverso) ? 1 : -1;
     for (const el of grade.children) {
       const valor = String(el.matches('.vaga') ? sinal * coracoesDaCarta(el) : 9999999); // carta ainda carregando vai para o fim
       if (el.style.order !== valor) el.style.order = valor;
     }
   };
-  const baterOrdem = () => {
-    if (!ordem.ligada) return;
-    if (!NA_COLECAO.test(location.pathname) || desligadaAqui()) { desligarOrdem(); return; }
-    if (document.hidden) return;
-    ordenarCartas();
-    const grade = gradeDaOrdem(), quantas = grade ? grade.children.length : 0;
-    if (quantas !== ordem.quantas) { ordem.quantas = quantas; ordem.paradas = 0; } else ordem.paradas++;
-    const fim = document.querySelector('.tela > .sentinela');
-    const lendo = ordem.paradas < 6; // 9 s com o fim da lista à vista e nenhuma carta nova: acabou
-    for (const b of document.querySelectorAll('.clk-ordem')) b.classList.toggle('is-lendo', lendo);
+  const ordenarCartas = () => ordens.forEach(ordenarLista);
+  const botaoDaOrdem = (dono) => (dono === 'tela' ? barraDaOrdem() || null : dono.querySelector(':scope > .obra__topo'))?.querySelector('.clk-ordem');
+  const chamarMais = (fim, grade) => {
+    if (vigiaDaOrdem) vigiaDaOrdem.disconnect();
+    for (const f of document.querySelectorAll('.clk-chamar')) if (f !== fim) f.classList.remove('clk-chamar');
     if (!fim) return;
-    fim.classList.toggle('clk-chamar', lendo);
+    fim.classList.add('clk-chamar');
     // Entrou algo na lista (começou a carregar): tira a marca na hora, para o próximo pedido só sair na batida seguinte.
-    if (ordem.vigia) ordem.vigia.disconnect();
-    if (!lendo || !grade) return;
-    ordem.vigia = new MutationObserver(() => { fim.classList.remove('clk-chamar'); ordem.vigia.disconnect(); });
-    ordem.vigia.observe(grade, { childList: true });
+    const vigia = vigiaDaOrdem = new MutationObserver(() => { fim.classList.remove('clk-chamar'); vigia.disconnect(); });
+    vigia.observe(grade, { childList: true });
   };
+  const baterOrdem = () => {
+    if (!NA_COLECAO.test(location.pathname) || desligadaAqui()) { desligarTudo(); return; }
+    if (document.hidden) return;
+    let vez = null; // uma lista carrega por vez
+    for (const o of [...ordens.values()]) {
+      if (o.dono !== 'tela' && !o.dono.isConnected) { ordens.delete(o.dono); continue; }
+      ordenarLista(o);
+      const { grade, fim } = partesDaLista(o.dono), quantas = grade ? grade.querySelectorAll(':scope > .vaga').length : 0;
+      const total = o.dono === 'tela' ? 0 : Number((o.dono.querySelector('.obra__conta') || {}).textContent?.replace(/\D/g, '')) || 0;
+      if (quantas !== o.quantas) { o.quantas = quantas; o.paradas = 0; } else if (o.chamada) o.paradas++;
+      // acabou: já estão todas, ou passou 9 s com o fim da lista à vista e nenhuma carta nova
+      const lendo = !!grade && !!fim && o.paradas < 6 && !(total && quantas >= total);
+      o.chamada = lendo && !vez;
+      if (o.chamada) vez = { fim, grade };
+      const b = botaoDaOrdem(o.dono);
+      if (b) b.classList.toggle('is-lendo', lendo);
+    }
+    chamarMais(vez && vez.fim, vez && vez.grade);
+    if (!ordens.size) { clearInterval(relogioDaOrdem); relogioDaOrdem = null; }
+  };
+  const ligarLista = (dono) => {
+    ordens.set(dono, { dono, inverso: false, quantas: -1, paradas: 0, chamada: false });
+    if (!relogioDaOrdem) relogioDaOrdem = setInterval(baterOrdem, INTERVALO_ORDEM);
+    baterOrdem();
+    examinarOrdem();
+  };
+  const desligarLista = (dono) => {
+    const { grade } = partesDaLista(dono), b = botaoDaOrdem(dono);
+    ordens.delete(dono);
+    if (grade) for (const el of grade.children) el.style.order = '';
+    if (b) b.classList.remove('is-lendo');
+    if (relogioDaOrdem) baterOrdem(); // passa a vez, ou para o relógio
+    examinarOrdem();
+  };
+  function desligarTudo() {
+    clearInterval(relogioDaOrdem);
+    relogioDaOrdem = null;
+    for (const dono of [...ordens.keys()]) desligarLista(dono);
+    chamarMais(null);
+  }
   // Contraste entre a cor do tema e o fundo da barra (conta da WCAG; abaixo de 3 um ícone fica difícil de ver).
   let tela1px = null;
-  const luzDaCor = (cor) => {
+  const luzDaCor = (cor, porCima) => { // porCima: a capa da coleção, que o jogo mistura a 20% com o fundo
     tela1px = tela1px || Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
-    tela1px.fillStyle = '#000';
-    tela1px.fillStyle = cor;
-    tela1px.fillRect(0, 0, 1, 1);
+    for (const [c, alfa] of [['#000', 1], [cor, 1], [porCima, 0.2]]) {
+      if (!c) continue;
+      tela1px.globalAlpha = alfa;
+      tela1px.fillStyle = c;
+      tela1px.fillRect(0, 0, 1, 1);
+    }
     const [r, g, b] = [...tela1px.getImageData(0, 0, 1, 1).data].map((v) => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
   const corDoIcone = () => {
-    const b = document.querySelector('.clk-ordem');
-    if (!b) return;
-    const cs = getComputedStyle(b);
-    const [clara, escura] = ['--marca', '--painel'].map((n) => luzDaCor(cs.getPropertyValue(n).trim())).sort((x, y) => y - x);
-    b.classList.toggle('com-fundo', (clara + 0.05) / (escura + 0.05) < 3);
+    for (const b of document.querySelectorAll('.lista-acoes__modo > .clk-ordem, .clk-ordens > span')) {
+      const cs = getComputedStyle(b), cor = (n) => cs.getPropertyValue(n).trim();
+      const capa = b.closest('.obra--capa') ? cor('--capa') : '';
+      const [clara, escura] = [luzDaCor(cor('--marca')), luzDaCor(cor('--painel'), capa)].sort((x, y) => y - x);
+      b.classList.toggle('com-fundo', (clara + 0.05) / (escura + 0.05) < 3);
+    }
   };
   // trocar de tema ou de cor mexe no <html>
   new MutationObserver(() => setTimeout(corDoIcone, 100)).observe(document.documentElement, {
@@ -2323,24 +2380,61 @@
       const coracao = [...barra.children].find((x) => /mais gente quer/.test(x.title));
       if (coracao) coracao.click();
     }
-    clearInterval(ordem.relogio);
-    Object.assign(ordem, { ligada: true, quantas: -1, paradas: 0, relogio: setInterval(baterOrdem, INTERVALO_ORDEM) });
-    baterOrdem();
-    examinarOrdem();
+    ligarLista('tela');
   };
-  function desligarOrdem() {
-    clearInterval(ordem.relogio);
-    ordem.ligada = false;
-    if (ordem.vigia) ordem.vigia.disconnect();
-    for (const fim of document.querySelectorAll('.clk-chamar')) fim.classList.remove('clk-chamar');
-    const grade = gradeDaOrdem();
-    if (grade) for (const el of grade.children) el.style.order = '';
-    for (const b of document.querySelectorAll('.clk-ordem')) { b.setAttribute('aria-pressed', 'false'); b.classList.remove('is-lendo'); }
-  }
-  const tirarOrdem = () => { desligarOrdem(); for (const b of document.querySelectorAll('.clk-ordem')) b.remove(); };
+  const tirarOrdem = () => { desligarTudo(); for (const b of document.querySelectorAll('.clk-ordem, .clk-ordens')) b.remove(); };
+  // O botão da coleção fica dentro do cabeçalho dela, que já é um botão: o clique não pode chegar nele, senão ela fecha.
+  const botaoDaPasta = (rotulo, icone, aoClicar) => {
+    const b = document.createElement('span');
+    b.setAttribute('role', 'button');
+    b.tabIndex = 0;
+    b.title = rotulo;
+    b.setAttribute('aria-label', rotulo);
+    b.innerHTML = icone;
+    b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); aoClicar(); });
+    for (const tipo of ['keydown', 'keyup']) b.addEventListener(tipo, (ev) => {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (tipo === 'keydown' && !ev.repeat) aoClicar();
+    });
+    return b;
+  };
+  const examinarPastas = () => {
+    if (!NA_COLECAO.test(location.pathname)) return;
+    for (const dono of document.querySelectorAll('.colecoes .obra')) {
+      const topo = dono.querySelector(':scope > .obra__topo'), nome = topo && topo.querySelector(':scope > .obra__nome');
+      if (!nome) continue;
+      let caixa = topo.querySelector(':scope > .clk-ordens');
+      if (!dono.classList.contains('is-aberta')) { // fechada: some o botão, e a ordem volta quando ela abrir
+        if (caixa) caixa.remove();
+        continue;
+      }
+      if (!caixa) {
+        caixa = document.createElement('span');
+        caixa.className = 'clk-ordens';
+        const b = botaoDaPasta(ROTULO_PASTA, ICONE_ORDEM, () => { if (ordens.has(dono)) desligarLista(dono); else ligarLista(dono); });
+        b.classList.add('clk-ordem');
+        caixa.append(b, botaoDaPasta('Inverter a ordem', ICONE_INVERTER, () => {
+          const o = ordens.get(dono);
+          if (!o) return;
+          o.inverso = !o.inverso;
+          ordenarLista(o);
+          examinarOrdem();
+        }));
+        nome.after(caixa);
+      }
+      const o = ordens.get(dono), [b, inverter] = caixa.children;
+      b.setAttribute('aria-pressed', String(!!o));
+      inverter.hidden = !o;
+      inverter.setAttribute('aria-pressed', String(!!o && o.inverso));
+    }
+  };
   const examinarOrdem = () => {
+    examinarPastas();
+    corDoIcone();
     const barra = barraDaOrdem();
-    if (!barra) return;
+    if (!barra) { ordenarCartas(); return; }
     let b = barra.querySelector('.clk-ordem');
     if (!b) {
       const coracao = [...barra.children].find((x) => /mais gente quer/.test(x.title));
@@ -2351,18 +2445,18 @@
       b.title = ROTULO_ORDEM;
       b.setAttribute('aria-label', ROTULO_ORDEM);
       b.innerHTML = ICONE_ORDEM;
-      b.addEventListener('click', () => { if (ordem.ligada) desligarOrdem(); else ligarOrdem(barraDaOrdem()); });
+      b.addEventListener('click', () => { if (ordens.has('tela')) desligarLista('tela'); else ligarOrdem(barraDaOrdem()); });
       coracao.after(b);
     }
-    b.setAttribute('aria-pressed', String(ordem.ligada));
+    b.setAttribute('aria-pressed', String(ordens.has('tela')));
     corDoIcone();
     ordenarCartas();
   };
   // Escolher outra ordem do jogo desliga a nossa; inverter reordena na hora.
   document.addEventListener('click', (ev) => {
-    const b = ordem.ligada && ev.target.closest && ev.target.closest('.lista-acoes__modo > button');
+    const b = ordens.has('tela') && ev.target.closest && ev.target.closest('.lista-acoes__modo > button');
     if (!b || b.matches('.clk-ordem')) return;
-    if (b.matches('.lista-acoes__inverter')) setTimeout(ordenarCartas, 50); else desligarOrdem();
+    if (b.matches('.lista-acoes__inverter')) setTimeout(ordenarCartas, 50); else desligarLista('tela');
   }, true);
 
   // ---------- propostas em aberto das cartas escolhidas ----------

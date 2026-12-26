@@ -6,7 +6,7 @@ Script para o Tampermonkey, não oficial, para o [cartinha.net](https://cartinha
 - **Ao propor troca:** um filtro que mostra só as cartas com um mínimo de corações (♥). Você escolhe quantas páginas do jogo ler (já vem 10);
   o script lê 5 páginas por busca, com 3 segundos entre elas, e só quando você clica em **Buscar**. Clicar numa carta achada a procura na lista do jogo.
 - **Na Coleção:** um botão ao lado do coração do jogo põe as cartas em ordem de quantas pessoas querem o **personagem** (o do jogo conta também
-  quem quer a obra). Segue os filtros e o botão de inverter do jogo; as pastas ficam como estão.
+  quem quer a obra). Segue os filtros e o botão de inverter do jogo; cada coleção aberta tem o próprio botão, ao lado do nome.
 - **Ao escolher uma carta na troca:** se ela já está em outras propostas em aberto, um painel à direita da janela mostra com quem e as cartas dos dois lados.
 - **No Leilão por selinhos:** a mediana das vendas da mesma versão da carta nos últimos 10 dias, comparada com o lance atual,
   nos leilões que acabam em até 8 horas.
