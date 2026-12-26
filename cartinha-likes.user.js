@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.51
-// @novidade     Novo na Coleção: dentro de cada coleção, o botão ao lado do nome põe na frente os personagens que mais gente quer.
+// @version      3.52
+// @novidade     O painel de propostas em aberto voltou a aparecer ao lado da janela de troca. Na Coleção, dá para ordenar cada coleção por quem quer o personagem.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -354,10 +354,20 @@
   const fetchOriginal = pagina.fetch.bind(pagina);
   const daExtensao = new WeakSet(); // respostas das buscas do script: api() já cuida delas
   let pendentesDoJogo = { em: 0, d: null }; // as propostas em aberto, da última vez que o jogo as baixou
+  // Depois da lista inteira, o jogo pede só o que mudou (?since=): sozinha, essa resposta não é a lista. Junta como ele faz.
+  const guardarPendentes = (j) => {
+    if (!j.delta) { pendentesDoJogo = { em: Date.now(), d: j }; return; }
+    const antes = pendentesDoJogo.d;
+    if (!antes) return; // sem a lista inteira não há em que juntar: o painel pede a dele
+    const novas = [...(j.sent || []), ...(j.received || [])];
+    const sairam = new Set([...(j.gone || []), ...novas.map((t) => t.id)]);
+    const juntar = (lado) => [...(j[lado] || []), ...(antes[lado] || []).filter((t) => !sairam.has(t.id))];
+    pendentesDoJogo = { em: Date.now(), d: { sent: juntar('sent'), received: juntar('received') } };
+  };
   const lerDoJogo = (url, j) => {
     const caminho = new URL(url).pathname.replace(/^\/v1/, '');
     if (caminho === '/works') { obrasP = Promise.resolve(mapaDasObras(j)); return; }
-    if (caminho === '/me/trades/pending') pendentesDoJogo = { em: Date.now(), d: j };
+    if (caminho === '/me/trades/pending') guardarPendentes(j);
     // Os leilões entram na hora, antes de a tela ser examinada: assim a lista não é pedida de novo.
     if (caminho === '/auctions') (j.items || []).forEach((a) => { if (a && a.status === 'open') anotarLeilao(a); });
     else if (/^\/auctions\/[0-9a-f-]{36}$/i.test(caminho)) anotarLeilao(j);
