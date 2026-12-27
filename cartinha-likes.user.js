@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.55
-// @novidade     Avisos em pilha: o mais novo na frente e os outros atrás, só com o título. Passe o mouse para abrir todos e segurar o tempo.
+// @version      3.56
+// @novidade     No Catálogo, botão que põe primeiro os personagens que mais gente quer, como o da Coleção. E opção nova no menu do Tampermonkey: avisos enxutos, em duas linhas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -29,6 +29,7 @@
   // 4) estilo do selo: novo (ícones e fonte do jogo) ou antigo (emojis)
   // 5) avisos do jogo no topo da tela; começa desligada (ficam embaixo, como o jogo põe)
   // 6) em "Quem tem", clicar na pessoa já abre a tela de troca; desligada, o clique só abre a linha, como no jogo
+  // 7) avisos enxutos: a pilha com cada aviso em duas linhas; começa desligada
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
@@ -51,7 +52,11 @@
 
   // A marca no <html> liga o CSS que leva os avisos do jogo para o topo.
   const avisosNoTopo = () => gmLer('avisosNoTopo', false) === true;
-  const aplicarAvisosNoTopo = () => document.documentElement.toggleAttribute('data-clk-avisos-topo', avisosNoTopo());
+  const avisosEnxutos = () => gmLer('avisosEnxutos', false) === true;
+  const aplicarAvisosNoTopo = () => {
+    document.documentElement.toggleAttribute('data-clk-avisos-topo', avisosNoTopo());
+    document.documentElement.toggleAttribute('data-clk-enxuta', avisosEnxutos());
+  };
 
   // ---------- aviso de versão nova ----------
   // Lê o número da versão no GitHub ao abrir o site e depois de hora em hora. Só avisa: quem instala é a
@@ -134,6 +139,14 @@
     if (typeof GM_unregisterMenuCommand === 'function') for (const id of menuIds) GM_unregisterMenuCommand(id);
     menuIds = [];
     // Da mais nova para a mais antiga: opção nova entra sempre no topo.
+    menuIds.push(GM_registerMenuCommand(avisosEnxutos()
+      ? 'Avisos enxutos, em duas linhas ✓  (voltar aos completos)'
+      : 'Avisos enxutos, em duas linhas — desligado  (ligar)', () => {
+      gmGravar('avisosEnxutos', !avisosEnxutos());
+      montarMenu();
+      aplicarAvisosNoTopo();
+      pilha.refazer();
+    }));
     menuIds.push(GM_registerMenuCommand(atalhoTroca()
       ? 'Quem tem: clicar na pessoa abre a troca ✓  (desligar)'
       : 'Quem tem: clicar na pessoa abre a troca — desligado  (ligar)', () => {
@@ -1120,7 +1133,7 @@
   // Mouse em cima (ou toque) abre a lista e segura o tempo; aba escondida também segura.
   // Adaptado do "Toast stack" do Bencho (MIT, bencho.dev/licence).
   const pilha = (() => {
-    const MAXIMO = 5, ATRAS = 3, VAO = 8, TIRA = 32, ENCAIXE = 18, SAIDA = 220;
+    const MAXIMO = 5, VAO = 8, TIRA = 32, ENCAIXE = 18, SAIDA = 220;
     let raiz = null, aberta = false, serie = 0, itens = [];
     const emOrdem = () => [...itens].sort((a, b) => b.peso - a.peso || b.id - a.id);
     const relogio = (t) => {
@@ -1137,6 +1150,7 @@
     };
     const arrumar = () => {
       if (!raiz) return;
+      const enxuta = avisosEnxutos(), ATRAS = enxuta ? 2 : 3;
       const sentido = avisosNoTopo() ? 1 : -1; // embaixo da tela a pilha cresce para cima
       const lista = emOrdem(), alturas = lista.map((t) => t.corpo.offsetHeight);
       let quadro = 0;
@@ -1146,11 +1160,12 @@
         else if (k === 0) quadro = altura;
         else {
           const d = Math.min(k, ATRAS);
-          y = alturas[0] + (d - 1) * TIRA - ENCAIXE;
           altura = TIRA + ENCAIXE;
-          escala = 1 - d * 0.03;
+          escala = 1 - d * (enxuta ? 0.05 : 0.03);
+          // enxuta: dos de trás só aparece uma beirada de 7px, sem título
+          y = enxuta ? alturas[0] + d * 7 - altura * escala : alturas[0] + (d - 1) * TIRA - ENCAIXE;
           estado = k <= ATRAS ? 'atras' : 'oculto';
-          quadro = alturas[0] + d * TIRA;
+          quadro = alturas[0] + d * (enxuta ? 7 : TIRA);
         }
         t.y = y * sentido;
         t.escala = escala;
@@ -1233,8 +1248,68 @@
       arrumar();
       return t;
     };
-    return { mostrar, fechar, arrumar, tirar: (qual) => { for (const t of itens.filter(qual)) fechar(t); } };
+    return { mostrar, fechar, arrumar, refazer: () => { for (const t of itens) if (t.refazer) t.refazer(); arrumar(); }, tirar: (qual) => { for (const t of itens.filter(qual)) fechar(t); } };
   })();
+  // Versão enxuta de um aviso (do jogo ou atrasado): carta pequena, "o que houve · personagem" e os números numa linha.
+  const enxugar = (aviso) => {
+    const el = aviso.cloneNode(false), um = (s) => aviso.querySelector(s);
+    el.classList.add('clk-enxuto');
+    const novo = (tag, classe, ...filhos) => { const x = document.createElement(tag); x.className = classe; x.append(...filhos); return x; };
+    const tarde = aviso.classList.contains('clk-tarde');
+    const titulo = tarde ? um('span>small') : um('.aviso__titulo');
+    const botoes = [...aviso.querySelectorAll(':scope > button, :scope > a')].map((b) => b.cloneNode(true));
+    if (!titulo) { // aviso simples: só uma frase, inteira
+      const icone = um(':scope > .icone'), frase = um(':scope > span');
+      el.append(...(icone ? [icone.cloneNode(true)] : []), novo('span', 'clk-enxuto__texto', frase ? frase.textContent : ''), ...botoes);
+      return el;
+    }
+    const dados = tarde ? um(':scope > span') : um('.clk-aviso-dados');
+    const nome = dados && dados.querySelector(':scope > strong');
+    const partes = []; // pedaços da segunda linha
+    if (dados) {
+      const valor = dados.querySelector(':scope > span'), extras = dados.querySelector(tarde ? ':scope > div' : ':scope > small');
+      if (valor && valor.textContent.trim()) partes.push(valor);
+      if (extras) partes.push(...(extras.children.length ? extras.children : extras.textContent.trim() ? [extras] : []));
+      const nota = tarde && dados.querySelector(':scope > em');
+      if (nota && nota.textContent) partes.push(nota);
+    }
+    const linha = novo('span', 'clk-enxuto__b');
+    for (const parte of partes) {
+      const p = novo('span', '', ...[...parte.childNodes].map((n) => n.cloneNode(true)));
+      const inicio = p.firstChild;
+      if (inicio && inicio.nodeType === 3) inicio.data = inicio.data.replace(/^Novo lance:\s*/, '').replace(/^Seu lance:/, 'você').replace(/^Mediana:/, 'mediana');
+      for (const c of p.querySelectorAll('.clk-comp')) c.remove(); // a comparação não cabe; o número da mediana fica
+      if (/^mediana 0 vendas$/.test(p.textContent.trim())) p.textContent = 'sem vendas';
+      if (linha.childNodes.length) linha.append(' · ');
+      linha.append(p);
+    }
+    const lados = [...aviso.querySelectorAll('.clk-troca__lado')];
+    for (const lado of lados) {
+      const nomes = [...lado.querySelectorAll('img')].map((i) => i.alt), resto = lado.querySelector('b');
+      const total = nomes.length + (resto ? Number(resto.textContent.slice(1)) || 0 : 0);
+      if (linha.childNodes.length) linha.append(' · ');
+      linha.append(lado.querySelector('small').textContent + ' ', novo('b', '', nomes[0] || 'nada'), total > 1 ? ' +' + (total - 1) : '');
+    }
+    if (!linha.childNodes.length) { // sem números: a frase do jogo, em até duas linhas
+      const texto = um('.aviso__texto');
+      linha.append(texto ? texto.textContent : '');
+      linha.classList.add('clk-enxuto__frase');
+    }
+    linha.title = lados.length ? lados.map((l) => l.querySelector('small').textContent + ': '
+      + [...l.querySelectorAll('img')].map((i) => i.alt).concat((l.querySelector('b') || {}).title || []).join(', ')).join('\n') : linha.textContent;
+    const oque = novo('span', '', titulo.textContent.trim().replace(/^Cobriram o seu/, 'Cobriram seu'));
+    const tom = (dados && dados.dataset.tom) || aviso.dataset.clkTroca || (/^Cobriram/.test(titulo.textContent) ? 'ruim' : '');
+    if (tom) oque.dataset.tom = tom;
+    const topo = novo('span', 'clk-enxuto__a', oque, nome && nome.textContent ? ' · ' + nome.textContent : '');
+    topo.title = topo.textContent;
+    // a carta: a do leilão ou, na troca, a primeira do último lado (o que você recebe)
+    const carta = (tarde ? um(':scope > img') : um('.clk-carta-aviso')) || (lados.length ? lados[lados.length - 1].querySelector('img') : null);
+    const icone = um('.aviso__icone');
+    if (carta) { const img = novo('img', 'clk-enxuto__carta'); img.alt = ''; img.onerror = () => img.remove(); img.src = carta.src; el.append(img); }
+    else if (icone) el.append(icone.cloneNode(true));
+    el.append(novo('span', 'clk-enxuto__texto', topo, linha), ...botoes);
+    return el;
+  };
   // O jogo apaga o aviso dele no tempo dele, com o mouse em cima ou não. Por isso o original fica invisível no lugar
   // (os números continuam sendo postos nele) e a pilha mostra uma cópia, refeita a cada mudança.
   const espelhados = new WeakSet();
@@ -1253,13 +1328,14 @@
       let t = null, copia = null;
       const atualizar = () => {
         if (el.hasAttribute('data-clk-espera')) return; // segurado até ter os números
-        const nova = el.cloneNode(true);
+        const nova = avisosEnxutos() ? enxugar(el) : el.cloneNode(true);
         if (copia && nova.isEqualNode(copia)) return;
         const nome = ler('.clk-aviso-dados>strong');
         const naTira = titulo ? titulo + (nome ? ' · ' + nome : '') : el.textContent.trim();
         if (!t) {
           t = pilha.mostrar(nova, { titulo: naTira, tempo: botaoIr ? 9000 : 5000, peso: erro || /^Cobriram/.test(titulo) ? 1 : 0 });
           t.origem = el;
+          t.refazer = atualizar;
           t.erro = erro;
           t.corpo.addEventListener('click', (e) => {
             const b = e.target.closest('button');
@@ -1453,12 +1529,14 @@
     dados.children[4].textContent = nota;
     const fechar = document.createElement('button');
     fechar.type = 'button'; fechar.textContent = '✕'; fechar.setAttribute('aria-label', 'Fechar');
-    fechar.onclick = () => pilha.fechar(t, true);
     el.append(dados);
     if (/^\/(?!\/)/.test(ir)) { const a = document.createElement('a'); a.href = ir; a.textContent = 'Ir'; el.appendChild(a); }
     el.append(fechar);
     if (de) pilha.tirar((x) => x.origem === de); // o mesmo aviso, ainda sem o resultado
-    const t = pilha.mostrar(el, { titulo: oque + (nome ? ' · ' + nome : ''), tempo: 15000, peso: /^Cobriram/.test(oque) ? 1 : 0 });
+    const desenho = () => avisosEnxutos() ? enxugar(el) : el;
+    const t = pilha.mostrar(desenho(), { titulo: oque + (nome ? ' · ' + nome : ''), tempo: 15000, peso: /^Cobriram/.test(oque) ? 1 : 0 });
+    t.refazer = () => t.corpo.replaceChildren(desenho());
+    t.corpo.addEventListener('click', (e) => { if (e.target.closest('button')) pilha.fechar(t, true); });
   };
   const ESPERA_AVISO = 10 * 60 * 1000; // depois disso, o resultado já não interessa
   const avisosVistos = new WeakSet();
@@ -1769,6 +1847,26 @@
     .clk-pilha__item[data-estado="atras"] .clk-pilha__tira{opacity:1}
     .clk-pilha .aviso{background:none;border-color:transparent;box-shadow:none;animation:none}
     @media (prefers-reduced-motion:reduce){.clk-pilha__item,.clk-pilha__item[data-saindo]{transition:opacity 200ms ease}}
+    /* Avisos enxutos (opção do menu) */
+    html[data-clk-enxuta] .clk-pilha{--clk-larg:min(360px,calc(100vw - 24px))}
+    html[data-clk-enxuta] .clk-pilha__item{border-radius:12px}
+    html[data-clk-enxuta] .clk-pilha__item .clk-pilha__tira{opacity:0}
+    .clk-pilha .clk-enxuto{display:flex;align-items:center;gap:8px;min-height:54px;box-sizing:border-box;padding:6px 8px;border:0}
+    .clk-enxuto .clk-enxuto__carta{flex:none;width:29px;height:40px;border-radius:5px;object-fit:cover}
+    .clk-enxuto>.aviso__icone{flex:none;width:28px;height:28px}
+    .clk-enxuto>.clk-enxuto__texto{flex:1;display:grid;gap:1px;min-width:0;font-size:13.5px;font-weight:600;line-height:18px;overflow-wrap:anywhere}
+    .clk-enxuto__a,.clk-enxuto__b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .clk-enxuto__a{font-weight:700}
+    .clk-enxuto__a>[data-tom="ruim"]{color:var(--erro)}
+    .clk-enxuto__a>[data-tom="bom"]{color:var(--ok)}
+    .clk-enxuto__a>[data-tom="fim"]{color:var(--alerta)}
+    .clk-enxuto__b{font-size:12.5px;font-weight:500;line-height:17px;color:var(--tinta-2)}
+    .clk-enxuto__b.clk-enxuto__frase{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal}
+    .clk-enxuto__b :is(b,.moedas){font-size:12.5px;font-weight:700;color:var(--tinta)}
+    .clk-enxuto__b .moedas{gap:3px;vertical-align:baseline}
+    .clk-enxuto__b .moeda{width:1em;height:1em}
+    .clk-pilha .clk-enxuto>:is(.aviso__ir,a){flex:none;padding:5px 10px;font-size:12.5px}
+    .clk-pilha .clk-enxuto>button:not(.aviso__ir){padding:2px}
     .clk-aviso{box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px;font-size:14.5px;font-weight:700;line-height:1.35}
     .clk-aviso>svg{flex:none;width:26px;height:26px}
     .clk-aviso>span{flex:1 1 calc(100% - 40px);min-width:0}
@@ -1926,6 +2024,8 @@
     .clk-ordens .icone{width:18px;height:18px}
     /* contida, a coleção prenderia nela a marca de fim de lista, que precisa ficar na tela */
     .obra:has(.sentinela.clk-chamar){content-visibility:visible!important;contain:none!important}
+    .catalogo-filtros>.clk-ordem{color:var(--marca)}
+    .catalogo-filtros>.clk-ordem[hidden]{display:none}
     .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
     @keyframes clk-lendo{to{opacity:.3}}
     .sentinela.clk-chamar{position:fixed;top:0;left:0;width:1px}
@@ -2437,12 +2537,14 @@
     }
   };
 
-  // ---------- Coleção em ordem de corações do personagem ----------
+  // ---------- Coleção e Catálogo em ordem de corações do personagem ----------
   // O coração do jogo conta também quem quer a obra. Este botão, ao lado dele, só muda a posição das cartas do próprio
   // jogo (CSS "order"), pelo número de corações que cada uma já mostra. Para a ordem valer para a lista inteira, faz o
   // jogo carregar o resto dela: leva para a tela, de tempos em tempos, a marca de fim de lista que o jogo observa.
   // "Inverter a ordem", do jogo, vale aqui também. Cada coleção aberta tem o seu botão, ao lado do nome, e o seu inverter.
-  const NA_COLECAO = /^\/colecao/;
+  // No Catálogo o botão fica junto dos filtros do jogo, e para nas primeiras MAXIMO_CATALOGO cartas: um formato inteiro tem milhares.
+  const NA_COLECAO = /^\/colecao/, NO_CATALOGO = /^\/catalogo/;
+  const MAXIMO_CATALOGO = 1000;
   const INTERVALO_ORDEM = 1500;  // entre um pedido de mais cartas e outro
   const ROTULO_ORDEM = 'Todas juntas, os personagens que mais gente quer primeiro';
   const ICONE_ORDEM = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
@@ -2455,7 +2557,8 @@
   const ordens = new Map();
   let relogioDaOrdem = null, vigiaDaOrdem = null;
 
-  const barraDaOrdem = () => NA_COLECAO.test(location.pathname) && document.querySelector('.tela .filtros .lista-acoes__modo');
+  const barraDaOrdem = () => NA_COLECAO.test(location.pathname) ? document.querySelector('.tela .filtros .lista-acoes__modo')
+    : NO_CATALOGO.test(location.pathname) && document.querySelector('.tela > .filtros .catalogo-filtros');
   const partesDaLista = (dono) => {
     const corpo = dono === 'tela' ? document.querySelector('.tela') : dono.querySelector(':scope > .obra__corpo');
     return { grade: corpo && corpo.querySelector(':scope > .grade-cartas'), fim: corpo && corpo.querySelector(':scope > .sentinela') };
@@ -2487,7 +2590,7 @@
     vigia.observe(grade, { childList: true });
   };
   const baterOrdem = () => {
-    if (!NA_COLECAO.test(location.pathname) || desligadaAqui()) { desligarTudo(); return; }
+    if (desligadaAqui() || [...ordens.values()].some((o) => o.tela !== telaAtual())) { desligarTudo(); return; }
     if (document.hidden) return;
     let vez = null; // uma lista carrega por vez
     for (const o of [...ordens.values()]) {
@@ -2497,7 +2600,8 @@
       const total = o.dono === 'tela' ? 0 : Number((o.dono.querySelector('.obra__conta') || {}).textContent?.replace(/\D/g, '')) || 0;
       if (quantas !== o.quantas) { o.quantas = quantas; o.paradas = 0; } else if (o.chamada) o.paradas++;
       // acabou: já estão todas, ou passou 9 s com o fim da lista à vista e nenhuma carta nova
-      const lendo = !!grade && !!fim && o.paradas < 6 && !(total && quantas >= total);
+      const lendo = !!grade && !!fim && o.paradas < 6 && !(total && quantas >= total)
+        && !(o.tela === '/catalogo' && quantas >= MAXIMO_CATALOGO);
       o.chamada = lendo && !vez;
       if (o.chamada) vez = { fim, grade };
       const b = botaoDaOrdem(o.dono);
@@ -2507,7 +2611,7 @@
     if (!ordens.size) { clearInterval(relogioDaOrdem); relogioDaOrdem = null; }
   };
   const ligarLista = (dono) => {
-    ordens.set(dono, { dono, inverso: false, quantas: -1, paradas: 0, chamada: false });
+    ordens.set(dono, { dono, tela: telaAtual(), inverso: false, quantas: -1, paradas: 0, chamada: false });
     if (!relogioDaOrdem) relogioDaOrdem = setInterval(baterOrdem, INTERVALO_ORDEM);
     baterOrdem();
     examinarOrdem();
@@ -2552,6 +2656,7 @@
     attributes: true, attributeFilter: ['data-tema', 'data-natal', 'style'],
   });
   const ligarOrdem = (barra) => {
+    if (NO_CATALOGO.test(location.pathname)) { ligarLista('tela'); return; }
     // separadas por obra não há uma lista só para ordenar: passa antes para a ordem do coração do jogo
     if (!gradeDaOrdem() || barra.querySelector('button[aria-pressed="true"][title*="por obra"], .lista-acoes__duplo')) {
       const coracao = [...barra.children].find((x) => /mais gente quer/.test(x.title));
@@ -2612,8 +2717,21 @@
     corDoIcone();
     const barra = barraDaOrdem();
     if (!barra) { ordenarCartas(); return; }
+    const noCatalogo = NO_CATALOGO.test(location.pathname);
     let b = barra.querySelector('.clk-ordem');
-    if (!b) {
+    if (!b && noCatalogo) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ficha ficha--icone clk-ordem';
+      b.title = `${ROTULO_PASTA} (vale para as primeiras ${num(MAXIMO_CATALOGO)} cartas da lista)`;
+      b.setAttribute('aria-label', ROTULO_PASTA);
+      b.innerHTML = ICONE_ORDEM; // só o ícone, como na Coleção: com texto, empurra o "Limpar" para outra linha
+      b.addEventListener('click', () => { if (ordens.has('tela')) desligarLista('tela'); else ligarOrdem(); });
+    }
+    if (noCatalogo) {
+      if (b !== barra.lastElementChild) barra.append(b); // os do jogo aparecem e somem; o nosso fica no fim
+      b.hidden = !gradeDaOrdem() && !ordens.has('tela'); // sem busca nem obra escolhida não há o que ordenar
+    } else if (!b) {
       const coracao = [...barra.children].find((x) => /mais gente quer/.test(x.title));
       if (!coracao) return;
       b = document.createElement('button');
