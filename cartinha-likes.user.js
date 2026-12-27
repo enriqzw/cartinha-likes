@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.53
-// @novidade     A ajuda no jogo da memória, que mostrava as cartas já viradas, saiu da extensão.
+// @version      3.54
+// @novidade     A ajuda no jogo da memória voltou: as cartas que você já virou aparecem apagadas no verso.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -1475,6 +1475,54 @@
     }
   };
 
+  // ---------- jogo da memória: cartas que a pessoa já virou ----------
+  // A frente só existe na página depois que a carta vira. O script guarda a imagem e a posição, e desenha a
+  // carta apagada no verso (que gira junto, então some sozinha quando a carta está virada para cima).
+  // Não vira cartas nem pergunta nada ao site.
+  const MEMORIA = 'clk-memoria';
+  // Rodadas às 0h, 8h, 14h e 20h de Brasília (UTC-3): o que foi visto numa não vale na outra.
+  const rodadaDaMemoria = () => {
+    const d = new Date(Date.now() - 3 * 3600 * 1000), h = d.getUTCHours();
+    return d.toISOString().slice(0, 10) + '/' + (h < 8 ? 0 : h < 14 ? 8 : h < 20 ? 14 : 20);
+  };
+  let memoriaGravada = '';
+  let lembradas = null; // posição -> endereço da imagem
+  const examinarMemoria = () => {
+    const cartas = [...document.querySelectorAll('.memoria__grade > .memoria__carta')];
+    if (!cartas.length) { lembradas = null; return; }
+    if (!lembradas) {
+      lembradas = {};
+      try {
+        const g = JSON.parse(localStorage.getItem(MEMORIA) || 'null');
+        if (g && g.rodada === rodadaDaMemoria() && g.total === cartas.length) lembradas = g.cartas;
+      } catch {}
+    }
+    const frentes = cartas.map((c) => c.querySelector('.memoria__face--frente img'));
+    // as 6 jogadas sobrando e nada virado: rodada nova
+    if (numeroDe(document.querySelector('.memoria__jogadas')) >= 6 && !frentes.some(Boolean)) lembradas = {};
+    frentes.forEach((img, i) => { if (img && (img.currentSrc || img.src)) lembradas[i] = img.currentSrc || img.src; });
+    const memoria = JSON.stringify({ rodada: rodadaDaMemoria(), total: cartas.length, cartas: lembradas });
+    if (memoria !== memoriaGravada) { memoriaGravada = memoria; try { localStorage.setItem(MEMORIA, memoria); } catch {} }
+    const vezes = {};
+    for (const src of Object.values(lembradas)) vezes[chave(src) || src] = (vezes[chave(src) || src] || 0) + 1;
+    cartas.forEach((carta, i) => {
+      const verso = carta.querySelector('.memoria__face--verso');
+      if (!verso) return;
+      let el = verso.querySelector(':scope > .clk-lembrada');
+      const src = lembradas[i];
+      if (!src) { if (el) el.remove(); return; }
+      if (!el) {
+        el = document.createElement('span');
+        el.className = 'clk-lembrada';
+        el.setAttribute('aria-hidden', 'true');
+        el.appendChild(document.createElement('img')).alt = '';
+        verso.appendChild(el);
+      }
+      if (el.firstChild.src !== src) el.firstChild.src = src;
+      el.toggleAttribute('data-par', vezes[chave(src) || src] > 1);
+    });
+  };
+
   // ---------- tela ----------
   // --clk-z desfaz a escala da carta (algumas telas desenham a carta grande e reduzem com transform),
   // para o selo ter sempre o mesmo tamanho na tela.
@@ -1588,6 +1636,10 @@
     .clk-troca__cartas>:is(img,b){width:46px;height:65px;border-radius:5px;box-shadow:0 0 0 1px var(--linha-forte)}
     .clk-troca__cartas>img{display:block;object-fit:cover}
     .clk-troca__cartas>b{display:grid;place-items:center;background:var(--painel-3);color:var(--tinta);font-size:14px}
+    .clk-lembrada{position:absolute;inset:0;border-radius:inherit;overflow:hidden;background:var(--painel,#111);pointer-events:none}
+    .clk-lembrada>img{display:block;width:100%;height:100%;object-fit:cover;opacity:.5}
+    .clk-lembrada[data-par]>img{opacity:.85}
+    .clk-lembrada[data-par]::after{content:'';position:absolute;inset:0;border:4px solid var(--ok,#6fcf5f);border-radius:inherit}
     .avisos>[data-clk-espera]{display:none!important}
     .clk-tardes{position:fixed;z-index:88;top:calc(70px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);display:grid;gap:8px;width:min(400px,calc(100vw - 24px))}
     .clk-tardes>div{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--painel,#1b1b1b);border:1px solid var(--marca,#6fcf5f);color:var(--tinta,#fff);box-shadow:0 8px 30px rgba(0,0,0,.5)}
@@ -2631,6 +2683,7 @@
     examinarAvisos();
     examinarLeilao();
     examinarLeiloar();
+    examinarMemoria();
     examinarFiltro();
     examinarAbertas();
     examinarOrdem();

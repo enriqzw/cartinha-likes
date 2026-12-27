@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.53
-// @novidade     A ajuda no jogo da memória, que mostrava as cartas já viradas, saiu da extensão.
+// @version      3.54
+// @novidade     A ajuda no jogo da memória voltou: as cartas que você já virou aparecem apagadas no verso.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
