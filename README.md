@@ -1,1 +1,1 @@
-# cartinha: likes nas cartas da troca
+# cartinha: likes 
