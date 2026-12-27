@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.58
-// @novidade     Avisos: arraste para o lado, com o mouse ou o dedo, para tirar da tela.
+// @version      3.59
+// @novidade     Avisos: arrastar para o lado não seleciona mais o texto da página.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -1219,7 +1219,9 @@
       raiz.addEventListener('pointerdown', (e) => {
         engolir = false;
         if (arrasto || e.button !== 0) return;
-        const t = itens.find((x) => x.el.contains(e.target));
+        // no vão entre dois avisos, ou com eles ainda abrindo, vale o mais perto do ponteiro
+        const longe = (x) => { const c = x.el.getBoundingClientRect(); return Math.max(c.top - e.clientY, e.clientY - c.bottom, 0); };
+        const t = itens.find((x) => x.el.contains(e.target)) || itens.filter((x) => !x.el.inert).sort((a, b) => longe(a) - longe(b))[0];
         if (t) arrasto = { t, id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, ativo: false, pontos: [] };
         arrumar(); // segura o tempo
       });
@@ -1911,7 +1913,7 @@
       background:var(--painel-3,#212121);box-shadow:inset 0 0 0 1px var(--linha-forte),0 10px 30px -6px #000c;
       transition:transform 420ms var(--clk-mola),height 420ms var(--clk-mola),opacity 220ms ease}
     html[data-clk-avisos-topo] .clk-pilha__item{top:0;bottom:auto;transform-origin:50% 0}
-    .clk-pilha__item{touch-action:pan-y;user-select:none;-webkit-user-select:none}
+    .clk-pilha,.clk-pilha__item{touch-action:pan-y;user-select:none;-webkit-user-select:none}
     .clk-pilha__item[data-arrasto]{cursor:grabbing;transition:height 420ms var(--clk-mola)}
     .clk-pilha__item[data-saindo]{transition:transform 200ms ease-out,opacity 200ms ease}
     .clk-pilha__item[data-tipo="versao"]{background:var(--gema,#cdb98a);color:var(--sobre-marca,#1d1505)}
