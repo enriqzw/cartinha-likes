@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.57
-// @novidade     Avisos enxutos: passe o mouse em cima (ou toque) e o aviso abre inteiro, com as cartas e todos os números.
+// @version      3.58
+// @novidade     Avisos: arraste para o lado, com o mouse ou o dedo, para tirar da tela.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -1131,14 +1131,17 @@
   // ---------- pilha de avisos ----------
   // Todos os avisos (do jogo e do script) numa pilha só: o da frente inteiro, os de trás numa tira com o título.
   // Mouse em cima (ou toque) abre a lista e segura o tempo; aba escondida também segura.
+  // Arrastar um aviso para qualquer um dos lados tira ele da tela.
   // Adaptado do "Toast stack" do Bencho (MIT, bencho.dev/licence).
   const pilha = (() => {
     const MAXIMO = 5, VAO = 8, TIRA = 32, ENCAIXE = 18, SAIDA = 220;
-    let raiz = null, aberta = false, serie = 0, itens = [];
+    let arrasto = null; // { t, id, x, y, dx, ativo, pontos } enquanto o botão ou o dedo está num aviso
+    const PASSAGEM = 250; // ao abrir, os botões da versão enxuta ainda valem por este tempo: os da completa estão chegando ao lugar
+    let raiz = null, aberta = false, abriuEm = 0, serie = 0, itens = [];
     const emOrdem = () => [...itens].sort((a, b) => b.peso - a.peso || b.id - a.id);
     const relogio = (t) => {
       if (t.resta === null) return;
-      const corre = !aberta && !document.hidden;
+      const corre = !aberta && !document.hidden && !arrasto;
       if (corre && !t.desde) {
         t.desde = Date.now();
         t.timer = setTimeout(() => fechar(t), t.resta);
@@ -1170,9 +1173,12 @@
         }
         t.y = y * sentido;
         t.escala = escala;
-        t.el.style.transform = `translateY(${t.y}px) scale(${escala})`;
         t.el.style.height = altura + 'px';
-        t.el.style.opacity = estado === 'oculto' ? '0' : '1';
+        if (arrasto && arrasto.ativo && arrasto.t === t) seguir();
+        else {
+          t.el.style.transform = `translateY(${t.y}px) scale(${escala})`;
+          t.el.style.opacity = estado === 'oculto' ? '0' : '1';
+        }
         t.el.style.zIndex = String(50 - k);
         t.el.dataset.estado = estado;
         t.el.inert = estado === 'atras' || estado === 'oculto';
@@ -1180,14 +1186,15 @@
           const pequena = enxuta && !aberta, b = pequena ? null : t.mini.contains(document.activeElement) && document.activeElement;
           t.corpo.inert = pequena;
           if (b) { const par = t.corpo.querySelector(b.matches('.aviso__ir') ? '.aviso__ir' : b.matches('a') ? 'a' : 'button:not(.aviso__ir)'); if (par) par.focus(); }
-          t.mini.inert = !pequena;
+          t.mini.inert = !pequena && Date.now() - abriuEm >= PASSAGEM;
         }
         relogio(t);
       });
       raiz.style.height = (aberta && quadro ? quadro - VAO : quadro) + 'px';
     };
-    const abrir = (sim) => { if (aberta !== sim) { aberta = sim; arrumar(); } };
-    const fechar = (t, aMao) => {
+    const abrir = (sim) => { if (aberta !== sim) { aberta = sim; if (sim) { abriuEm = Date.now(); setTimeout(arrumar, PASSAGEM + 10); } arrumar(); } };
+    // lado: quanto anda na horizontal ao sair (negativo = esquerda)
+    const fechar = (t, aMao, lado = aMao ? 60 : 0) => {
       const i = itens.indexOf(t);
       if (i < 0) return;
       clearTimeout(t.timer);
@@ -1196,11 +1203,62 @@
       if (t.mini) medidor.unobserve(t.mini);
       t.el.inert = true;
       t.el.dataset.saindo = '';
-      t.el.style.transform = `translate(${aMao ? 60 : 0}px, ${t.y}px) scale(${t.escala})`;
+      t.el.style.transform = `translate(${lado}px, ${t.y}px) scale(${t.escala})`;
       t.el.style.opacity = '0';
       setTimeout(() => t.el.remove(), SAIDA);
       if (!itens.length) aberta = false;
       arrumar();
+    };
+    const seguir = () => {
+      const { t, dx } = arrasto;
+      t.el.style.transform = `translate(${dx}px, ${t.y}px) scale(${t.escala})`;
+      t.el.style.opacity = String(Math.max(0.2, 1 - Math.abs(dx) / t.el.offsetWidth));
+    };
+    const ouvirArrasto = () => {
+      let engolir = false; // o clique que o navegador manda ao soltar não pode apertar "Ir" nem abrir a pilha
+      raiz.addEventListener('pointerdown', (e) => {
+        engolir = false;
+        if (arrasto || e.button !== 0) return;
+        const t = itens.find((x) => x.el.contains(e.target));
+        if (t) arrasto = { t, id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, ativo: false, pontos: [] };
+        arrumar(); // segura o tempo
+      });
+      const soltar = (e, cancelado) => {
+        if (!arrasto || e.pointerId !== arrasto.id) return;
+        const { t, dx, ativo, pontos } = arrasto;
+        arrasto = null;
+        setTimeout(() => { engolir = false; }, 50); // solto fora do aviso não vem clique, e o próximo (teclado) tem de valer
+        delete t.el.dataset.arrasto;
+        // sai se passou de 1/4 da largura, ou com um empurrão rápido nos últimos 100 ms
+        const p = pontos.find((x) => e.timeStamp - x[0] < 100), ritmo = p ? (e.clientX - p[1]) / Math.max(1, e.timeStamp - p[0]) : 0;
+        const largura = t.el.offsetWidth;
+        const vai = ativo && !cancelado && (Math.abs(dx) > largura / 4 || (Math.abs(ritmo) > 0.4 && Math.abs(dx) > 16 && ritmo * dx > 0));
+        if (vai && itens.includes(t)) {
+          if (t.aoDispensar) t.aoDispensar();
+          fechar(t, true, Math.sign(dx) * largura);
+        } else arrumar(); // volta para o lugar
+      };
+      // na janela: com o mouse, o ponteiro pode sair do aviso antes de o arrasto valer
+      window.addEventListener('pointermove', (e) => {
+        if (!arrasto || e.pointerId !== arrasto.id) return;
+        if (e.pointerType === 'mouse' && !(e.buttons & 1)) { soltar(e, true); return; }
+        const dx = e.clientX - arrasto.x, dy = e.clientY - arrasto.y;
+        if (!arrasto.ativo) {
+          if (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(dy)) return;
+          arrasto.ativo = engolir = true;
+          arrasto.x += Math.sign(dx) * 6; // começa do lugar, sem pulo
+          arrasto.t.el.dataset.arrasto = '';
+          try { arrasto.t.el.setPointerCapture(e.pointerId); } catch {}
+        }
+        arrasto.dx = e.clientX - arrasto.x;
+        arrasto.pontos.push([e.timeStamp, e.clientX]);
+        if (arrasto.pontos.length > 30) arrasto.pontos.shift();
+        seguir();
+      });
+      window.addEventListener('pointerup', (e) => soltar(e, false));
+      window.addEventListener('pointercancel', (e) => soltar(e, true));
+      raiz.addEventListener('click', (e) => { if (engolir) { engolir = false; e.preventDefault(); e.stopPropagation(); } }, true);
+      raiz.addEventListener('dragstart', (e) => e.preventDefault()); // fotos e links têm arrasto próprio do navegador
     };
     // a altura muda quando o nome, o valor ou a carta chegam depois
     const medidor = new ResizeObserver(() => arrumar());
@@ -1226,6 +1284,7 @@
       raiz.addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible')) abrir(true); });
       raiz.addEventListener('focusout', (e) => { if (!dentro(e.relatedTarget) && !raiz.matches(':hover')) abrir(false); });
       document.addEventListener('visibilitychange', arrumar);
+      ouvirArrasto();
     };
     // tempo: em ms, ou null para só sair quando fecharem. peso: o maior fica na frente; empate, o mais novo.
     // mini: a versão enxuta do conteúdo, se houver; as duas ficam no aviso e o CSS mostra uma delas.
@@ -1353,6 +1412,7 @@
           t = pilha.mostrar(nova, { mini: enxugar(el), titulo: naTira, tempo: botaoIr ? 9000 : 5000, peso: erro || /^Cobriram/.test(titulo) ? 1 : 0 });
           t.origem = el;
           t.erro = erro;
+          t.aoDispensar = fecharOriginal;
           t.el.addEventListener('click', (e) => {
             const b = e.target.closest('button');
             if (!b) return;
@@ -1851,6 +1911,8 @@
       background:var(--painel-3,#212121);box-shadow:inset 0 0 0 1px var(--linha-forte),0 10px 30px -6px #000c;
       transition:transform 420ms var(--clk-mola),height 420ms var(--clk-mola),opacity 220ms ease}
     html[data-clk-avisos-topo] .clk-pilha__item{top:0;bottom:auto;transform-origin:50% 0}
+    .clk-pilha__item{touch-action:pan-y;user-select:none;-webkit-user-select:none}
+    .clk-pilha__item[data-arrasto]{cursor:grabbing;transition:height 420ms var(--clk-mola)}
     .clk-pilha__item[data-saindo]{transition:transform 200ms ease-out,opacity 200ms ease}
     .clk-pilha__item[data-tipo="versao"]{background:var(--gema,#cdb98a);color:var(--sobre-marca,#1d1505)}
     .clk-pilha__corpo{position:absolute;left:0;right:0;bottom:0;transition:opacity 160ms ease}
@@ -1867,7 +1929,7 @@
     html[data-clk-enxuta] .clk-pilha{--clk-cheia:min(440px,calc(100vw - 32px));--clk-mini:min(360px,calc(100vw - 32px));transition:width 420ms var(--clk-mola),margin-left 420ms var(--clk-mola)}
     html[data-clk-enxuta] .clk-pilha:not([data-aberta]){--clk-larg:var(--clk-mini)}
     html[data-clk-enxuta] .clk-pilha__item{border-radius:12px}
-    html[data-clk-enxuta] .clk-pilha__mini{display:block;position:absolute;left:0;bottom:0;width:var(--clk-mini);transition:opacity 160ms ease}
+    html[data-clk-enxuta] .clk-pilha__mini{display:block;position:absolute;left:calc(50% - var(--clk-mini)/2);bottom:0;width:var(--clk-mini);transition:opacity 160ms ease}
     html[data-clk-enxuta][data-clk-avisos-topo] .clk-pilha__mini{top:0;bottom:auto}
     html[data-clk-enxuta] .tem-mini>.clk-pilha__corpo{right:auto;width:var(--clk-cheia)}
     html[data-clk-enxuta] .clk-pilha:not([data-aberta]) .tem-mini>.clk-pilha__corpo,

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.57
-// @novidade     Avisos enxutos: passe o mouse em cima (ou toque) e o aviso abre inteiro, com as cartas e todos os números.
+// @version      3.58
+// @novidade     Avisos: arraste para o lado, com o mouse ou o dedo, para tirar da tela.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
