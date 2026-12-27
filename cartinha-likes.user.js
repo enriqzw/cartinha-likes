@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.54
-// @novidade     A ajuda no jogo da memória voltou: as cartas que você já virou aparecem apagadas no verso.
+// @version      3.55
+// @novidade     Avisos em pilha: o mais novo na frente e os outros atrás, só com o título. Passe o mouse para abrir todos e segurar o tempo.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -66,18 +66,16 @@
     for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
     return false;
   };
-  let sumirAviso = null;
+  let avisoDaVersao = null;
   // Ícone do Tampermonkey: é nele que a pessoa vai confirmar a atualização
   const ICONE_TM = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="5" fill="#1b1b1b"></rect>'
     + '<circle cx="7" cy="16" r="4.4" fill="#fff"></circle><circle cx="17" cy="16" r="4.4" fill="#fff"></circle>'
     + '<circle cx="7" cy="16" r="2.5" fill="#1b1b1b"></circle><circle cx="17" cy="16" r="2.5" fill="#1b1b1b"></circle></svg>';
-  const fecharAviso = () => { clearTimeout(sumirAviso); const el = document.querySelector('.clk-aviso'); if (el) el.remove(); };
+  const fecharAviso = () => { if (avisoDaVersao) pilha.fechar(avisoDaVersao); avisoDaVersao = null; };
   const mostrarAviso = (texto, botoes = [], detalhe = '') => {
     fecharAviso();
-    porCss();
     const el = document.createElement('div');
     el.className = 'clk-aviso';
-    el.setAttribute('role', 'status');
     el.innerHTML = ICONE_TM;
     const t = document.createElement('span');
     t.textContent = texto;
@@ -93,8 +91,8 @@
       bt.addEventListener('click', aoClicar);
       return bt;
     }));
-    document.body.appendChild(el);
-    if (!botoes.length) sumirAviso = setTimeout(fecharAviso, 5000);
+    // com botões, fica até a pessoa responder, mas atrás do que chegar: não tapa um lance coberto
+    avisoDaVersao = pilha.mostrar(el, { titulo: texto, tempo: botoes.length ? null : 5000, peso: botoes.length ? -1 : 0, tipo: 'versao' });
   };
   const avisarVersao = (nova, novidade) => mostrarAviso(`Nova versão da extensão ${nova}`, [
     // o "depois" deixa o navegador abrir o link antes de o aviso mudar
@@ -148,6 +146,7 @@
       gmGravar('avisosNoTopo', !avisosNoTopo());
       montarMenu();
       aplicarAvisosNoTopo();
+      pilha.arrumar();
     }));
     menuIds.push(GM_registerMenuCommand(estilo === 'antigo'
       ? 'Estilo do selo: antigo ✓  (mudar para o novo)'
@@ -189,7 +188,7 @@
   // Telas (Catálogo, Coleção) onde a grade do jogo já mostra esses números; lá só as janelas (modais) ganham selo.
   const IGNORAR = [/^\/catalogo/, /^\/colecao/];
   // Partes de qualquer tela onde as cartas não ganham selo.
-  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-tardes, .clk-filtro, .clk-abertas';
+  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-pilha, .clk-filtro, .clk-abertas';
   const TTL = 12 * 3600 * 1000;  // depois de 12 h, mostra o guardado e atualiza por trás
   const INTERVALO = 1500;        // no mínimo 1,5 s entre uma busca e outra do script
   const DEVAGAR = 30 * 60 * 1000; // depois de uma pausa, fica este tempo com o dobro do intervalo
@@ -1116,6 +1115,171 @@
     mostrarMedia(lance, 'clk-media--leiloar', l, htmlDoLeiloar, () => mediaNoLeilao() && lance.isConnected, () => 9);
   };
 
+  // ---------- pilha de avisos ----------
+  // Todos os avisos (do jogo e do script) numa pilha só: o da frente inteiro, os de trás numa tira com o título.
+  // Mouse em cima (ou toque) abre a lista e segura o tempo; aba escondida também segura.
+  // Adaptado do "Toast stack" do Bencho (MIT, bencho.dev/licence).
+  const pilha = (() => {
+    const MAXIMO = 5, ATRAS = 3, VAO = 8, TIRA = 32, ENCAIXE = 18, SAIDA = 220;
+    let raiz = null, aberta = false, serie = 0, itens = [];
+    const emOrdem = () => [...itens].sort((a, b) => b.peso - a.peso || b.id - a.id);
+    const relogio = (t) => {
+      if (t.resta === null) return;
+      const corre = !aberta && !document.hidden;
+      if (corre && !t.desde) {
+        t.desde = Date.now();
+        t.timer = setTimeout(() => fechar(t), t.resta);
+      } else if (!corre && t.desde) {
+        clearTimeout(t.timer);
+        t.resta = Math.max(1000, t.resta - (Date.now() - t.desde));
+        t.desde = 0;
+      }
+    };
+    const arrumar = () => {
+      if (!raiz) return;
+      const sentido = avisosNoTopo() ? 1 : -1; // embaixo da tela a pilha cresce para cima
+      const lista = emOrdem(), alturas = lista.map((t) => t.corpo.offsetHeight);
+      let quadro = 0;
+      lista.forEach((t, k) => {
+        let y = 0, altura = alturas[k], escala = 1, estado = 'frente';
+        if (aberta) { y = quadro; quadro += altura + VAO; estado = 'lista'; }
+        else if (k === 0) quadro = altura;
+        else {
+          const d = Math.min(k, ATRAS);
+          y = alturas[0] + (d - 1) * TIRA - ENCAIXE;
+          altura = TIRA + ENCAIXE;
+          escala = 1 - d * 0.03;
+          estado = k <= ATRAS ? 'atras' : 'oculto';
+          quadro = alturas[0] + d * TIRA;
+        }
+        t.y = y * sentido;
+        t.escala = escala;
+        t.el.style.transform = `translateY(${t.y}px) scale(${escala})`;
+        t.el.style.height = altura + 'px';
+        t.el.style.opacity = estado === 'oculto' ? '0' : '1';
+        t.el.style.zIndex = String(50 - k);
+        t.el.dataset.estado = estado;
+        t.el.inert = estado === 'atras' || estado === 'oculto';
+        relogio(t);
+      });
+      raiz.style.height = (aberta && quadro ? quadro - VAO : quadro) + 'px';
+    };
+    const abrir = (sim) => { if (aberta !== sim) { aberta = sim; arrumar(); } };
+    const fechar = (t, aMao) => {
+      const i = itens.indexOf(t);
+      if (i < 0) return;
+      clearTimeout(t.timer);
+      itens.splice(i, 1);
+      medidor.unobserve(t.corpo);
+      t.el.inert = true;
+      t.el.dataset.saindo = '';
+      t.el.style.transform = `translate(${aMao ? 60 : 0}px, ${t.y}px) scale(${t.escala})`;
+      t.el.style.opacity = '0';
+      setTimeout(() => t.el.remove(), SAIDA);
+      if (!itens.length) aberta = false;
+      arrumar();
+    };
+    // a altura muda quando o nome, o valor ou a carta chegam depois
+    const medidor = new ResizeObserver(() => arrumar());
+    const montar = () => {
+      porCss();
+      aplicarAvisosNoTopo();
+      if (raiz && raiz.isConnected) return;
+      const nova = !raiz;
+      raiz = raiz || document.createElement('div');
+      document.body.appendChild(raiz);
+      if (!nova) return;
+      raiz.className = 'clk-pilha';
+      raiz.setAttribute('role', 'status');
+      const dentro = (n) => n instanceof Node && raiz.contains(n);
+      raiz.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') abrir(true); });
+      raiz.addEventListener('pointerout', (e) => { if (e.pointerType === 'mouse' && !dentro(e.relatedTarget)) abrir(false); });
+      let toque = false; // no toque não há mouse em cima: tocar na pilha abre e fecha, tocar fora fecha
+      document.addEventListener('pointerdown', (e) => {
+        toque = e.pointerType !== 'mouse';
+        if (toque && !dentro(e.target)) abrir(false);
+      }, true);
+      raiz.addEventListener('click', (e) => { if (toque && !e.target.closest('button, a')) abrir(!aberta); });
+      raiz.addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible')) abrir(true); });
+      raiz.addEventListener('focusout', (e) => { if (!dentro(e.relatedTarget) && !raiz.matches(':hover')) abrir(false); });
+      document.addEventListener('visibilitychange', arrumar);
+    };
+    // tempo: em ms, ou null para só sair quando fecharem. peso: o maior fica na frente; empate, o mais novo.
+    const mostrar = (conteudo, { titulo, tempo, peso = 0, tipo = 'jogo' }) => {
+      montar();
+      const t = { id: serie++, peso, tipo, y: 0, escala: 1, timer: null, desde: 0, resta: tempo };
+      t.el = document.createElement('div');
+      t.el.className = 'clk-pilha__item';
+      t.el.dataset.tipo = tipo;
+      t.corpo = document.createElement('div');
+      t.corpo.className = 'clk-pilha__corpo';
+      t.corpo.appendChild(conteudo);
+      t.tira = document.createElement('div');
+      t.tira.className = 'clk-pilha__tira';
+      t.tira.setAttribute('aria-hidden', 'true');
+      t.tira.textContent = titulo;
+      t.el.append(t.corpo, t.tira);
+      itens.push(t);
+      while (itens.length > MAXIMO) {
+        const sobra = itens.filter((x) => x.resta !== null && x !== t).sort((a, b) => a.peso - b.peso || a.id - b.id)[0];
+        if (!sobra) break;
+        fechar(sobra);
+      }
+      t.el.style.transform = `translateY(${avisosNoTopo() ? -24 : 24}px)`;
+      t.el.style.opacity = '0';
+      raiz.appendChild(t.el);
+      void t.el.offsetHeight; // desenha no ponto de partida, senão não há movimento
+      medidor.observe(t.corpo);
+      arrumar();
+      return t;
+    };
+    return { mostrar, fechar, arrumar, tirar: (qual) => { for (const t of itens.filter(qual)) fechar(t); } };
+  })();
+  // O jogo apaga o aviso dele no tempo dele, com o mouse em cima ou não. Por isso o original fica invisível no lugar
+  // (os números continuam sendo postos nele) e a pilha mostra uma cópia, refeita a cada mudança.
+  const espelhados = new WeakSet();
+  const espelharAvisos = () => {
+    for (const el of document.querySelectorAll('.avisos > .aviso')) {
+      if (espelhados.has(el)) continue;
+      espelhados.add(el);
+      const erro = el.classList.contains('aviso--erro');
+      const ler = (s) => { const x = el.querySelector(s); return x ? x.textContent.trim() : ''; };
+      const titulo = ler('.aviso__titulo');
+      // a função do "Ir" do jogo continua valendo depois que o aviso original some
+      const botaoIr = el.querySelector('.aviso__ir');
+      const props = botaoIr && botaoIr[Object.keys(botaoIr).find((x) => x.startsWith('__reactProps$'))];
+      const ir = props && props.onClick;
+      const fecharOriginal = () => { const b = el.isConnected && el.querySelector(':scope > button:not(.aviso__ir)'); if (b) b.click(); };
+      let t = null, copia = null;
+      const atualizar = () => {
+        if (el.hasAttribute('data-clk-espera')) return; // segurado até ter os números
+        const nova = el.cloneNode(true);
+        if (copia && nova.isEqualNode(copia)) return;
+        const nome = ler('.clk-aviso-dados>strong');
+        const naTira = titulo ? titulo + (nome ? ' · ' + nome : '') : el.textContent.trim();
+        if (!t) {
+          t = pilha.mostrar(nova, { titulo: naTira, tempo: botaoIr ? 9000 : 5000, peso: erro || /^Cobriram/.test(titulo) ? 1 : 0 });
+          t.origem = el;
+          t.erro = erro;
+          t.corpo.addEventListener('click', (e) => {
+            const b = e.target.closest('button');
+            if (!b) return;
+            if (b.matches('.aviso__ir')) {
+              if (botaoIr.isConnected) botaoIr.click(); else if (ir) ir();
+            } else fecharOriginal();
+            pilha.fechar(t, true);
+          });
+        } else {
+          copia.replaceWith(nova);
+          t.tira.textContent = naTira;
+        }
+        copia = nova;
+      };
+      atualizar();
+      new MutationObserver(atualizar).observe(el, { childList: true, subtree: true, attributes: true, characterData: true });
+    }
+  };
+
   // ---------- avisos do jogo: qual leilão foi ----------
   // O aviso só diz "Cobriram o seu lance". O endereço do botão "Ir" traz o código do leilão, mas ele só existe
   // nos dados do React: sobe do aviso até a lista de avisos e pega o de mesmo código (key).
@@ -1276,16 +1440,9 @@
     } catch (e) { console.warn(e); } // sem resposta: fica o texto do jogo
   };
   // O aviso do jogo some em 9 s. Se a resposta só chegar depois (ex. buscas em pausa), o resultado sai num aviso do script.
-  const mostrarTarde = (oque, nome, foto, antes, valor, nota, { extras = '', ir = '' } = {}) => {
-    porCss();
-    let lista = document.querySelector('.clk-tardes');
-    if (!lista) {
-      lista = document.createElement('div');
-      lista.className = 'clk-tardes';
-      lista.setAttribute('role', 'status');
-      document.body.appendChild(lista);
-    }
+  const mostrarTarde = (oque, nome, foto, antes, valor, nota, { extras = '', ir = '', de = null } = {}) => {
     const el = document.createElement('div');
+    el.className = 'clk-tarde';
     if (foto) { const img = document.createElement('img'); img.alt = ''; img.onerror = () => img.remove(); img.src = foto; el.appendChild(img); }
     const dados = document.createElement('span');
     dados.append(...['small', 'strong', 'span', 'div', 'em'].map((x) => document.createElement(x)));
@@ -1296,13 +1453,12 @@
     dados.children[4].textContent = nota;
     const fechar = document.createElement('button');
     fechar.type = 'button'; fechar.textContent = '✕'; fechar.setAttribute('aria-label', 'Fechar');
-    fechar.onclick = () => el.remove();
+    fechar.onclick = () => pilha.fechar(t, true);
     el.append(dados);
     if (/^\/(?!\/)/.test(ir)) { const a = document.createElement('a'); a.href = ir; a.textContent = 'Ir'; el.appendChild(a); }
     el.append(fechar);
-    lista.appendChild(el);
-    while (lista.children.length > 3) lista.firstChild.remove();
-    setTimeout(() => el.remove(), 15000);
+    if (de) pilha.tirar((x) => x.origem === de); // o mesmo aviso, ainda sem o resultado
+    const t = pilha.mostrar(el, { titulo: oque + (nome ? ' · ' + nome : ''), tempo: 15000, peso: /^Cobriram/.test(oque) ? 1 : 0 });
   };
   const ESPERA_AVISO = 10 * 60 * 1000; // depois disso, o resultado já não interessa
   const avisosVistos = new WeakSet();
@@ -1399,11 +1555,11 @@
         return seg < 9 ? '' : `Aviso antigo, de ${seg < 60 ? `${seg} s` : `${Math.round(seg / 60)} min`} atrás: `
           + (tevePausa ? 'o site pausou as buscas e elas só voltaram agora.' : 'a resposta do site demorou.');
       };
-      // Mostra o aviso segurado: o do jogo, se ainda dá tempo de ler; senão, um do script com os mesmos dados.
+      // Mostra o aviso segurado: o do jogo, se ainda existe (a pilha dá o tempo inteiro de leitura); senão, um do script com os mesmos dados.
       const soltar = (porUltimo) => {
         if (solto) return;
         solto = true;
-        if (el.isConnected && Date.now() - chegou < 5000) el.removeAttribute('data-clk-espera');
+        if (el.isConnected) el.removeAttribute('data-clk-espera');
         else porUltimo();
       };
       const pedir = () => naFila([], () => api('/auctions/' + id), { precisa: interessa, nota: () => 10 });
@@ -1421,7 +1577,7 @@
           // resposta rápida com o aviso já fechado: foi a pessoa que fechou, não volta
           if (Date.now() - chegou > 8000) {
             const [antes, frase] = montar(valor, vendido);
-            mostrarTarde(oque, a.card.character_name, fotoDe(a.card), antes || frase, /(:|[Pp]or)$/.test(antes) ? valor : 0, notaDoAtraso(), { ir });
+            mostrarTarde(oque, a.card.character_name, fotoDe(a.card), antes || frase, /(:|[Pp]or)$/.test(antes) ? valor : 0, notaDoAtraso(), { ir, de: el });
           }
           return;
         }
@@ -1441,12 +1597,12 @@
         return Promise.race([Promise.all([mediana, meu]), sono(20000)]).then(() => soltar(() => {
           if (voltei) return;
           const nota = [notaDoAtraso(), a.status === 'open' ? '' : 'Este leilão já acabou.'].filter(Boolean).join(' ');
-          mostrarTarde(oque, a.card.character_name, fotoDe(a.card), montar(valor)[0], valor, nota, { extras: htmlExtras(), ir });
+          mostrarTarde(oque, a.card.character_name, fotoDe(a.card), montar(valor)[0], valor, nota, { extras: htmlExtras(), ir, de: el });
         }));
       }).catch((e) => { // sem resposta: fica o texto do jogo
         if (simples) return;
         console.warn(e);
-        if (segurar) soltar(() => mostrarTarde(oque, leilao ? leilao.nome : '', leilao ? leilao.foto : '', 'Não deu para buscar os números deste leilão.', 0, '', { ir }));
+        if (segurar) soltar(() => mostrarTarde(oque, leilao ? leilao.nome : '', leilao ? leilao.foto : '', 'Não deu para buscar os números deste leilão.', 0, '', { ir, de: el }));
       });
       // Leilão já visto (nesta visita ou antes): carta, nome e mediana guardada na hora, mesmo com as buscas em pausa. O valor
       // guardado pode ser velho, então espera a busca.
@@ -1463,7 +1619,7 @@
         const antes = montar(0)[0], nota = 'Aviso simples: o site pausou as buscas, então não deu para trazer o valor e a mediana.';
         const dados = el.isConnected && pegarDados();
         if (dados) { dados.children[1].textContent = antes; dados.children[2].textContent = nota; }
-        soltar(() => mostrarTarde(oque, l ? l.nome : '', l ? l.foto : '', antes, 0, nota, { ir }));
+        soltar(() => mostrarTarde(oque, l ? l.nome : '', l ? l.foto : '', antes, 0, nota, { ir, de: el }));
       };
       // a pausa pode já estar valendo ou começar enquanto o aviso espera
       const vigiarPausa = () => {
@@ -1590,24 +1746,36 @@
     /* Selos do jogo na carta (✓, coração...): em fila, no canto esquerdo, logo acima da faixa de números. A altura vem do
        script; onde não há faixa, ficam no lugar do jogo */
     .mini-selos__fila[style*="--clk-acima"]{left:var(--clk-esq)!important;bottom:var(--clk-acima)!important}
-    .clk-aviso{position:fixed;z-index:89;top:calc(12px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);box-sizing:border-box;
-      width:max-content;max-width:min(760px,calc(100vw - 24px));display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;
-      padding:10px 12px 10px 14px;border-radius:14px;background:var(--gema,#cdb98a);color:var(--sobre-marca,#1d1505);
-      border:1px solid #ffffff59;box-shadow:0 10px 30px -6px #000c;font:700 14.5px/1.35 var(--fonte,"Outfit",system-ui,sans-serif)}
+    /* Pilha de avisos */
+    html[data-clk-pilha] .avisos{visibility:hidden;pointer-events:none}
+    html[data-clk-pilha] .avisos *{pointer-events:none}
+    .clk-pilha{--clk-mola:linear(0,.0361,.1218,.2317,.3488,.4624,.5664,.6577,.7353,.7994,.8513,.8924,.9242,.9483,.9662,.9793,.9885,.9947,.9989,1.0014,1.0029,1.0035,1.0037,1.0036,1.0032,1.0028,1.0024,1.002,1);
+      --clk-larg:min(440px,calc(100vw - 32px));position:fixed;z-index:90;left:50%;bottom:calc(24px + var(--seguro-baixo,0px));width:var(--clk-larg);
+      margin-left:calc(var(--clk-larg)/-2);font-family:var(--fonte,"Outfit",system-ui,sans-serif);color:var(--tinta,#fff)}
+    @media (max-width:720px){.clk-pilha{bottom:calc(var(--barra,0px) + 22px + var(--seguro-baixo,0px))}}
+    html[data-clk-avisos-topo] .clk-pilha{top:calc(12px + env(safe-area-inset-top,0px));bottom:auto}
+    .clk-pilha__item{position:absolute;left:0;bottom:0;width:100%;box-sizing:border-box;overflow:hidden;border-radius:16px;transform-origin:50% 100%;
+      background:var(--painel-3,#212121);box-shadow:inset 0 0 0 1px var(--linha-forte),0 10px 30px -6px #000c;
+      transition:transform 420ms var(--clk-mola),height 420ms var(--clk-mola),opacity 220ms ease}
+    html[data-clk-avisos-topo] .clk-pilha__item{top:0;bottom:auto;transform-origin:50% 0}
+    .clk-pilha__item[data-saindo]{transition:transform 200ms ease-out,opacity 200ms ease}
+    .clk-pilha__item[data-tipo="versao"]{background:var(--gema,#cdb98a);color:var(--sobre-marca,#1d1505)}
+    .clk-pilha__corpo{position:absolute;left:0;right:0;bottom:0;transition:opacity 160ms ease}
+    html[data-clk-avisos-topo] .clk-pilha__corpo{top:0;bottom:auto}
+    .clk-pilha__item[data-estado="atras"] .clk-pilha__corpo{opacity:0}
+    .clk-pilha__tira{position:absolute;left:0;right:0;top:0;height:32px;padding:0 16px;box-sizing:border-box;font-size:13px;font-weight:700;line-height:32px;
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;pointer-events:none;transition:opacity 160ms ease}
+    html[data-clk-avisos-topo] .clk-pilha__tira{top:auto;bottom:0}
+    .clk-pilha__item[data-estado="atras"] .clk-pilha__tira{opacity:1}
+    .clk-pilha .aviso{background:none;border-color:transparent;box-shadow:none;animation:none}
+    @media (prefers-reduced-motion:reduce){.clk-pilha__item,.clk-pilha__item[data-saindo]{transition:opacity 200ms ease}}
+    .clk-aviso{box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px;font-size:14.5px;font-weight:700;line-height:1.35}
     .clk-aviso>svg{flex:none;width:26px;height:26px}
-    .clk-aviso>span{margin-right:6px;min-width:0}
-    .clk-aviso>span>small{display:block;max-width:min(400px,calc(100vw - 110px));margin-top:2px;font-size:12.5px;font-weight:500}
+    .clk-aviso>span{flex:1 1 calc(100% - 40px);min-width:0}
+    .clk-aviso>span>small{display:block;margin-top:2px;font-size:12.5px;font-weight:500}
     .clk-aviso>:is(a,button){font:inherit;font-size:13.5px;cursor:pointer;text-decoration:none;border-radius:10px;padding:7px 12px;
       border:1px solid currentColor;background:transparent;color:inherit}
     .clk-aviso>.clk-aviso__sim{background:#111;color:#fff;border-color:#111}
-    /* Opção do menu: avisos do jogo no topo da tela (o jogo põe embaixo); com o aviso de versão nova aberto, ficam abaixo dele */
-    html[data-clk-avisos-topo] .avisos{top:calc(12px + env(safe-area-inset-top,0px));bottom:auto}
-    html[data-clk-avisos-topo] body:has(>.clk-aviso) .avisos{top:calc(76px + env(safe-area-inset-top,0px))}
-    html[data-clk-avisos-topo] body:has(>.clk-aviso small) .avisos{top:calc(98px + env(safe-area-inset-top,0px))}
-    @media (max-width:640px){html[data-clk-avisos-topo] body:has(>.clk-aviso) .avisos{top:calc(124px + env(safe-area-inset-top,0px))}}
-    @media (max-width:640px){html[data-clk-avisos-topo] body:has(>.clk-aviso small) .avisos{top:calc(172px + env(safe-area-inset-top,0px))}}
-    @media (prefers-reduced-motion:no-preference){html[data-clk-avisos-topo] .avisos>.aviso{animation-name:clk-descer}}
-    @keyframes clk-descer{from{opacity:0;transform:translateY(-10px)}}
     .aviso__icone:has(>.clk-carta-aviso){width:auto;height:auto;border-radius:6px;background:none}
     .aviso__icone:has(>.clk-carta-aviso)>:not(.clk-carta-aviso,.clk-selo){display:none}
     /* faixa de curtidas embaixo da carta, e não por cima, porque a miniatura é pequena */
@@ -1641,18 +1809,17 @@
     .clk-lembrada[data-par]>img{opacity:.85}
     .clk-lembrada[data-par]::after{content:'';position:absolute;inset:0;border:4px solid var(--ok,#6fcf5f);border-radius:inherit}
     .avisos>[data-clk-espera]{display:none!important}
-    .clk-tardes{position:fixed;z-index:88;top:calc(70px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);display:grid;gap:8px;width:min(400px,calc(100vw - 24px))}
-    .clk-tardes>div{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--painel,#1b1b1b);border:1px solid var(--marca,#6fcf5f);color:var(--tinta,#fff);box-shadow:0 8px 30px rgba(0,0,0,.5)}
-    .clk-tardes img{flex:none;width:52px;border-radius:6px}
-    .clk-tardes>div>span{flex:1;display:grid;gap:2px;min-width:0;font-size:13.5px;font-weight:600}
-    .clk-tardes strong{font-size:17px;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
-    .clk-tardes small{font-size:12.5px;font-weight:700;color:var(--tinta-2,#bbb)}
-    .clk-tardes em{margin-top:3px;font-style:normal;font-size:12px;font-weight:500;line-height:1.35;color:var(--tinta-2,#bbb)}
-    .clk-tardes :empty:not(img){display:none}
-    .clk-tardes>div>span>div{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12.5px;color:var(--tinta-2,#bbb)}
-    .clk-tardes>div>span>div>span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
-    .clk-tardes a{flex:none;padding:7px 14px;border-radius:99px;background:var(--marca,#6fcf5f);color:var(--sobre-marca,#111);font-size:13.5px;font-weight:800;text-decoration:none}
-    .clk-tardes button{flex:none;background:none;border:0;color:var(--tinta-2,#bbb);font-size:15px;padding:8px;cursor:pointer}
+    .clk-tarde{display:flex;align-items:center;gap:12px;padding:12px 14px}
+    .clk-tarde img{flex:none;width:52px;border-radius:6px}
+    .clk-tarde>span{flex:1;display:grid;gap:2px;min-width:0;font-size:13.5px;font-weight:600}
+    .clk-tarde strong{font-size:17px;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
+    .clk-tarde small{font-size:12.5px;font-weight:700;color:var(--tinta-2,#bbb)}
+    .clk-tarde em{margin-top:3px;font-style:normal;font-size:12px;font-weight:500;line-height:1.35;color:var(--tinta-2,#bbb)}
+    .clk-tarde :empty:not(img){display:none}
+    .clk-tarde>span>div{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12.5px;color:var(--tinta-2,#bbb)}
+    .clk-tarde>span>div>span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+    .clk-tarde a{flex:none;padding:7px 14px;border-radius:99px;background:var(--marca,#6fcf5f);color:var(--sobre-marca,#111);font-size:13.5px;font-weight:800;text-decoration:none}
+    .clk-tarde button{flex:none;background:none;border:0;color:var(--tinta-2,#bbb);font-size:15px;padding:8px;cursor:pointer}
     .clk-media{order:1;display:grid;gap:6px;min-width:0;color:var(--tinta-2);font-weight:600}
     /* Lance atual maior, só nas cartas em que a média aparece */
     .leilao-vaga:has(>.clk-media--grade) .disputa{gap:5px}
@@ -2672,6 +2839,9 @@
     // O site troca de tela sem recarregar: ao mudar, refaz o menu (o "Desligar nesta tela" muda de tela).
     if (telaAtual() !== ultimaTela) {
       ultimaTela = telaAtual();
+      document.documentElement.toggleAttribute('data-clk-pilha', !desligadaAqui()); // desligado, os avisos ficam como o jogo põe
+      // nos minijogos o jogo só mostra erros
+      if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
       if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarOrdem(); }
     }
@@ -2681,6 +2851,7 @@
     porCss();
     aplicarAvisosNoTopo(); // relê a opção: ligada numa aba, vale nas outras
     examinarAvisos();
+    espelharAvisos();
     examinarLeilao();
     examinarLeiloar();
     examinarMemoria();
@@ -2725,13 +2896,15 @@
       });
     };
     const ehAviso = (n) => n.nodeType === 1 && (n.matches('.aviso--notificacao') || n.querySelector('.aviso--notificacao'));
+    const ehDoJogo = (n) => n.nodeType === 1 && (n.matches('.avisos, .avisos > .aviso'));
     const relevante = (ms) => {
       // já aqui, antes de a tela ser desenhada: um aviso segurado não chega a piscar
       if (!desligadaAqui() && ms.some((m) => [...m.addedNodes].some(ehAviso))) { porCss(); examinarAvisos(true); }
+      if (!desligadaAqui() && ms.some((m) => [...m.addedNodes].some(ehDoJogo))) espelharAvisos();
       let novo = false;
       for (const m of ms) {
         const alvo = m.target;
-        if (alvo.nodeType !== 1 || alvo.closest('.clk-selo, .clk-media')) continue;
+        if (alvo.nodeType !== 1 || alvo.closest('.clk-selo, .clk-media, .clk-pilha')) continue;
         if (m.type === 'attributes') {
           if (m.attributeName === 'src' && alvo.tagName === 'IMG') novo = true;
           else if (m.attributeName === 'class' && !alvo.classList.contains('clk-selo')) marcarCarta(alvo);
