@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.56
-// @novidade     No Catálogo, botão que põe primeiro os personagens que mais gente quer, como o da Coleção. E opção nova no menu do Tampermonkey: avisos enxutos, em duas linhas.
+// @version      3.57
+// @novidade     Avisos enxutos: passe o mouse em cima (ou toque) e o aviso abre inteiro, com as cartas e todos os números.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -29,7 +29,7 @@
   // 4) estilo do selo: novo (ícones e fonte do jogo) ou antigo (emojis)
   // 5) avisos do jogo no topo da tela; começa desligada (ficam embaixo, como o jogo põe)
   // 6) em "Quem tem", clicar na pessoa já abre a tela de troca; desligada, o clique só abre a linha, como no jogo
-  // 7) avisos enxutos: a pilha com cada aviso em duas linhas; começa desligada
+  // 7) avisos enxutos: a pilha com cada aviso em duas linhas, que abre no completo com o mouse em cima; começa desligada
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
@@ -145,7 +145,7 @@
       gmGravar('avisosEnxutos', !avisosEnxutos());
       montarMenu();
       aplicarAvisosNoTopo();
-      pilha.refazer();
+      pilha.arrumar();
     }));
     menuIds.push(GM_registerMenuCommand(atalhoTroca()
       ? 'Quem tem: clicar na pessoa abre a troca ✓  (desligar)'
@@ -1152,7 +1152,8 @@
       if (!raiz) return;
       const enxuta = avisosEnxutos(), ATRAS = enxuta ? 2 : 3;
       const sentido = avisosNoTopo() ? 1 : -1; // embaixo da tela a pilha cresce para cima
-      const lista = emOrdem(), alturas = lista.map((t) => t.corpo.offsetHeight);
+      const lista = emOrdem(), alturas = lista.map((t) => (enxuta && !aberta && t.mini || t.corpo).offsetHeight);
+      raiz.toggleAttribute('data-aberta', aberta);
       let quadro = 0;
       lista.forEach((t, k) => {
         let y = 0, altura = alturas[k], escala = 1, estado = 'frente';
@@ -1175,6 +1176,12 @@
         t.el.style.zIndex = String(50 - k);
         t.el.dataset.estado = estado;
         t.el.inert = estado === 'atras' || estado === 'oculto';
+        if (t.mini) { // só a versão à vista recebe clique e foco
+          const pequena = enxuta && !aberta, b = pequena ? null : t.mini.contains(document.activeElement) && document.activeElement;
+          t.corpo.inert = pequena;
+          if (b) { const par = t.corpo.querySelector(b.matches('.aviso__ir') ? '.aviso__ir' : b.matches('a') ? 'a' : 'button:not(.aviso__ir)'); if (par) par.focus(); }
+          t.mini.inert = !pequena;
+        }
         relogio(t);
       });
       raiz.style.height = (aberta && quadro ? quadro - VAO : quadro) + 'px';
@@ -1186,6 +1193,7 @@
       clearTimeout(t.timer);
       itens.splice(i, 1);
       medidor.unobserve(t.corpo);
+      if (t.mini) medidor.unobserve(t.mini);
       t.el.inert = true;
       t.el.dataset.saindo = '';
       t.el.style.transform = `translate(${aMao ? 60 : 0}px, ${t.y}px) scale(${t.escala})`;
@@ -1220,7 +1228,8 @@
       document.addEventListener('visibilitychange', arrumar);
     };
     // tempo: em ms, ou null para só sair quando fecharem. peso: o maior fica na frente; empate, o mais novo.
-    const mostrar = (conteudo, { titulo, tempo, peso = 0, tipo = 'jogo' }) => {
+    // mini: a versão enxuta do conteúdo, se houver; as duas ficam no aviso e o CSS mostra uma delas.
+    const mostrar = (conteudo, { mini = null, titulo, tempo, peso = 0, tipo = 'jogo' }) => {
       montar();
       const t = { id: serie++, peso, tipo, y: 0, escala: 1, timer: null, desde: 0, resta: tempo };
       t.el = document.createElement('div');
@@ -1234,6 +1243,13 @@
       t.tira.setAttribute('aria-hidden', 'true');
       t.tira.textContent = titulo;
       t.el.append(t.corpo, t.tira);
+      if (mini) {
+        t.mini = document.createElement('div');
+        t.mini.className = 'clk-pilha__mini';
+        t.mini.appendChild(mini);
+        t.el.classList.add('tem-mini');
+        t.el.appendChild(t.mini);
+      }
       itens.push(t);
       while (itens.length > MAXIMO) {
         const sobra = itens.filter((x) => x.resta !== null && x !== t).sort((a, b) => a.peso - b.peso || a.id - b.id)[0];
@@ -1245,10 +1261,11 @@
       raiz.appendChild(t.el);
       void t.el.offsetHeight; // desenha no ponto de partida, senão não há movimento
       medidor.observe(t.corpo);
+      if (t.mini) medidor.observe(t.mini);
       arrumar();
       return t;
     };
-    return { mostrar, fechar, arrumar, refazer: () => { for (const t of itens) if (t.refazer) t.refazer(); arrumar(); }, tirar: (qual) => { for (const t of itens.filter(qual)) fechar(t); } };
+    return { mostrar, fechar, arrumar, tirar: (qual) => { for (const t of itens.filter(qual)) fechar(t); } };
   })();
   // Versão enxuta de um aviso (do jogo ou atrasado): carta pequena, "o que houve · personagem" e os números numa linha.
   const enxugar = (aviso) => {
@@ -1328,16 +1345,15 @@
       let t = null, copia = null;
       const atualizar = () => {
         if (el.hasAttribute('data-clk-espera')) return; // segurado até ter os números
-        const nova = avisosEnxutos() ? enxugar(el) : el.cloneNode(true);
+        const nova = el.cloneNode(true);
         if (copia && nova.isEqualNode(copia)) return;
         const nome = ler('.clk-aviso-dados>strong');
         const naTira = titulo ? titulo + (nome ? ' · ' + nome : '') : el.textContent.trim();
         if (!t) {
-          t = pilha.mostrar(nova, { titulo: naTira, tempo: botaoIr ? 9000 : 5000, peso: erro || /^Cobriram/.test(titulo) ? 1 : 0 });
+          t = pilha.mostrar(nova, { mini: enxugar(el), titulo: naTira, tempo: botaoIr ? 9000 : 5000, peso: erro || /^Cobriram/.test(titulo) ? 1 : 0 });
           t.origem = el;
-          t.refazer = atualizar;
           t.erro = erro;
-          t.corpo.addEventListener('click', (e) => {
+          t.el.addEventListener('click', (e) => {
             const b = e.target.closest('button');
             if (!b) return;
             if (b.matches('.aviso__ir')) {
@@ -1347,6 +1363,7 @@
           });
         } else {
           copia.replaceWith(nova);
+          t.mini.replaceChildren(enxugar(el));
           t.tira.textContent = naTira;
         }
         copia = nova;
@@ -1533,10 +1550,8 @@
     if (/^\/(?!\/)/.test(ir)) { const a = document.createElement('a'); a.href = ir; a.textContent = 'Ir'; el.appendChild(a); }
     el.append(fechar);
     if (de) pilha.tirar((x) => x.origem === de); // o mesmo aviso, ainda sem o resultado
-    const desenho = () => avisosEnxutos() ? enxugar(el) : el;
-    const t = pilha.mostrar(desenho(), { titulo: oque + (nome ? ' · ' + nome : ''), tempo: 15000, peso: /^Cobriram/.test(oque) ? 1 : 0 });
-    t.refazer = () => t.corpo.replaceChildren(desenho());
-    t.corpo.addEventListener('click', (e) => { if (e.target.closest('button')) pilha.fechar(t, true); });
+    const t = pilha.mostrar(el, { mini: enxugar(el), titulo: oque + (nome ? ' · ' + nome : ''), tempo: 15000, peso: /^Cobriram/.test(oque) ? 1 : 0 });
+    t.el.addEventListener('click', (e) => { if (e.target.closest('button')) pilha.fechar(t, true); });
   };
   const ESPERA_AVISO = 10 * 60 * 1000; // depois disso, o resultado já não interessa
   const avisosVistos = new WeakSet();
@@ -1846,10 +1861,22 @@
     html[data-clk-avisos-topo] .clk-pilha__tira{top:auto;bottom:0}
     .clk-pilha__item[data-estado="atras"] .clk-pilha__tira{opacity:1}
     .clk-pilha .aviso{background:none;border-color:transparent;box-shadow:none;animation:none}
-    @media (prefers-reduced-motion:reduce){.clk-pilha__item,.clk-pilha__item[data-saindo]{transition:opacity 200ms ease}}
+    @media (prefers-reduced-motion:reduce){html .clk-pilha.clk-pilha{transition:none}.clk-pilha__item,.clk-pilha__item[data-saindo]{transition:opacity 200ms ease}}
     /* Avisos enxutos (opção do menu) */
-    html[data-clk-enxuta] .clk-pilha{--clk-larg:min(360px,calc(100vw - 24px))}
+    .clk-pilha__mini{display:none}
+    html[data-clk-enxuta] .clk-pilha{--clk-cheia:min(440px,calc(100vw - 32px));--clk-mini:min(360px,calc(100vw - 32px));transition:width 420ms var(--clk-mola),margin-left 420ms var(--clk-mola)}
+    html[data-clk-enxuta] .clk-pilha:not([data-aberta]){--clk-larg:var(--clk-mini)}
     html[data-clk-enxuta] .clk-pilha__item{border-radius:12px}
+    html[data-clk-enxuta] .clk-pilha__mini{display:block;position:absolute;left:0;bottom:0;width:var(--clk-mini);transition:opacity 160ms ease}
+    html[data-clk-enxuta][data-clk-avisos-topo] .clk-pilha__mini{top:0;bottom:auto}
+    html[data-clk-enxuta] .tem-mini>.clk-pilha__corpo{right:auto;width:var(--clk-cheia)}
+    html[data-clk-enxuta] .clk-pilha:not([data-aberta]) .tem-mini>.clk-pilha__corpo,
+    html[data-clk-enxuta] .clk-pilha[data-aberta] .clk-pilha__mini,
+    html[data-clk-enxuta] .clk-pilha__item[data-estado="atras"]>.clk-pilha__mini{opacity:0}
+    /* ao abrir, "Ir" e fechar ficam debaixo do mouse: na altura em que estavam, e o fechar com área até a borda */
+    html[data-clk-enxuta] .tem-mini>.clk-pilha__corpo>*>:is(button,a){align-self:flex-end;box-sizing:border-box;height:32px}
+    html[data-clk-enxuta][data-clk-avisos-topo] .tem-mini>.clk-pilha__corpo>*>:is(button,a){align-self:flex-start}
+    html[data-clk-enxuta] .tem-mini>.clk-pilha__corpo>*>button:not(.aviso__ir){flex:none;display:grid;place-items:center;width:60px;margin:0 -10px 0 -10px}
     html[data-clk-enxuta] .clk-pilha__item .clk-pilha__tira{opacity:0}
     .clk-pilha .clk-enxuto{display:flex;align-items:center;gap:8px;min-height:54px;box-sizing:border-box;padding:6px 8px;border:0}
     .clk-enxuto .clk-enxuto__carta{flex:none;width:29px;height:40px;border-radius:5px;object-fit:cover}
