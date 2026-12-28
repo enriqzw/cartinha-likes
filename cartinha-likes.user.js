@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.70
-// @novidade     O preview do lado esquerdo mostra a foto certa de cada estilo e avisa se a foto da carta de Natal muda ou é a mesma da normal.
+// @version      3.71
+// @novidade     As miniaturas dos estilos ficam bem maiores até você clicar numa. As fotos ficam guardadas no navegador: o script pede ao site só na primeira vez de cada personagem.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -383,20 +383,32 @@
   };
 
   // As fotos de cada personagem. Só o catálogo traz todas: a carta de alguém traz apenas a foto daquela cópia.
-  const fotosPorPersonagem = new Map(); // character_id -> { em, fotos: [{url, mini}], natal, holo, corrompida, pixelada, album }
-  const TTL_FOTOS = 30 * 60 * 1000; // o endereço das fotos vem assinado e vence
+  const fotosPorPersonagem = new Map(); // character_id -> { cid, em, fotos: [{url, mini}], natal, holo, corrompida, pixelada, album }
+  // Ficam no banco ("#fotos:<id>"): as fotos quase não mudam. O prazo longo é para o caso de o jogo pôr uma nova; se um
+  // endereço vencer (ele vem assinado), a foto não abre e as do personagem são pedidas de novo (ver fotosVencidas).
+  const TTL_FOTOS = 30 * 24 * 3600 * 1000;
   const guardarFotos = (d) => {
     const par = (url, mini) => (url ? { url, mini: mini || url } : null);
+    const novas = [];
     for (const e of (d && d.entries) || []) {
       if (!e || !e.character_id) continue;
       const varias = (e.photos || []).some(Boolean);
       const fotos = (varias ? e.photos.map((u, i) => par(u, (e.photos_thumb || [])[i])) : [par(e.image, e.image_thumb)]).filter(Boolean);
       if (!fotos.length) continue;
-      fotosPorPersonagem.set(e.character_id, {
-        em: Date.now(), fotos, album: !!e.work && e.work.slug === 'albuns',
+      const registro = {
+        cid: e.character_id, em: Date.now(), fotos, album: !!e.work && e.work.slug === 'albuns',
         natal: par(e.special_image_2, e.special_image_2_thumb), holo: par(e.special_image_3, e.special_image_3_thumb),
         corrompida: par(e.special_image_4, e.special_image_4_thumb), pixelada: par(e.special_image_5, e.special_image_5_thumb),
-      });
+      };
+      fotosPorPersonagem.set(e.character_id, registro);
+      novas.push(registro);
+    }
+    if (novas.length) {
+      banco.then((db) => {
+        if (!db) return;
+        const loja = db.transaction('cartas', 'readwrite').objectStore('cartas');
+        for (const p of novas) loja.put({ k: '#fotos:' + p.cid, ...p });
+      }).catch((e) => console.warn(e));
     }
   };
 
@@ -2238,6 +2250,11 @@
     .detalhe>.clk-lado .clk-estilos{grid-template-columns:repeat(4,56px)}
     .detalhe>.clk-lado .clk-estilos>button{width:56px;height:88px}
     .detalhe>.clk-lado .clk-estilos>button>*{transform:scale(.2245)}
+    /* nada escolhido e níveis fechados: não há carta grande em cima, então as raras crescem e o painel alarga, 4 por linha */
+    .detalhe>.clk-lado[data-destaque=""]:has(.clk-niveis[aria-expanded="false"]){width:508px}
+    .detalhe>.clk-lado[data-destaque=""] .clk-niveis[aria-expanded="false"]~.clk-estilos{grid-template-columns:repeat(4,121px)}
+    .detalhe>.clk-lado[data-destaque=""] .clk-niveis[aria-expanded="false"]~.clk-estilos>button{width:121px;height:189px}
+    .detalhe>.clk-lado[data-destaque=""] .clk-niveis[aria-expanded="false"]~.clk-estilos>button>*{transform:scale(.484)}
     .clk-paleta:has([aria-pressed="true"]) [aria-pressed="false"]{opacity:.45}
     .clk-paleta{display:grid;gap:8px}
     .clk-paleta>[hidden]{display:none}
@@ -3205,11 +3222,11 @@
       const r = caixa.getBoundingClientRect();
       const cabe = r.left - FOLGA_ABERTAS * 2;
       el.hidden = false; // escondida mede 0
-      const altura = el.offsetHeight, alto = innerHeight - FOLGA_ABERTAS * 2; // duas cartas têm de caber na altura da tela
-      const escala = Math.min(1, cabe / LARGURA_LADO, alto / (altura || 1));
+      const largura = el.offsetWidth || LARGURA_LADO, altura = el.offsetHeight, alto = innerHeight - FOLGA_ABERTAS * 2; // duas cartas têm de caber na altura da tela
+      const escala = Math.min(1, cabe / largura, alto / (altura || 1));
       const topo = Math.max(FOLGA_ABERTAS, Math.min(r.top, innerHeight - FOLGA_ABERTAS - altura * escala));
       el.hidden = cabe < MINIMO_LADO;
-      el.style.cssText = `left:${r.left - FOLGA_ABERTAS - LARGURA_LADO * escala}px;top:${topo}px;transform:scale(${escala.toFixed(3)})`;
+      el.style.cssText = `left:${r.left - FOLGA_ABERTAS - largura * escala}px;top:${topo}px;transform:scale(${escala.toFixed(3)})`;
     }
   };
   addEventListener('resize', posicionarAbertas);
@@ -3411,23 +3428,37 @@
     if (estiloDela === 'Prismática') return [ultima, ...(n > 1 ? [p.natal || fotos[0], ...fotos.slice(1)] : [])];
     return [fotos[0]];
   };
-  // Pede as fotos do personagem uma vez; quando chegam, a tela é examinada de novo. Devolve as fotos, 'buscando' ou 'falhou'.
+  // As fotos do personagem: da memória, do banco ou, na primeira vez, do site. Quando chegam, a tela é examinada de novo.
+  // Devolve as fotos, 'buscando' ou 'falhou'.
   const pedidosDeFotos = new Map(); // character_id -> { falhouEm }
+  const fotosSemBanco = new Set(); // endereço vencido: o que está no banco não serve
+  const fotosEmDia = (p) => !!p && Date.now() - p.em < TTL_FOTOS;
   const fotosDoPersonagem = (cid, precisa) => {
     if (!cid) return 'falhou';
     const p = fotosPorPersonagem.get(cid);
-    if (p && Date.now() - p.em < TTL_FOTOS) return p;
+    if (fotosEmDia(p)) return p;
     const pedido = pedidosDeFotos.get(cid);
-    if (pedido && (!pedido.falhouEm || Date.now() - pedido.falhouEm < 30000)) return p || (pedido.falhouEm ? 'falhou' : 'buscando');
+    if (pedido && (!pedido.falhouEm || Date.now() - pedido.falhouEm < 30000)) return pedido.falhouEm ? 'falhou' : 'buscando';
     pedidosDeFotos.set(cid, {});
-    naFila([], () => api(`/catalog?character_id=${encodeURIComponent(cid)}&page=1&per_page=60`), { precisa, nota: () => 9 }).then((d) => {
-      if (d === 'pulado') { pedidosDeFotos.delete(cid); return; }
-      if (d.entries) varrer(d.entries);
-      const chegou = fotosPorPersonagem.get(cid);
-      if (chegou && Date.now() - chegou.em < TTL_FOTOS) pedidosDeFotos.delete(cid);
+    (async () => {
+      const gravada = fotosSemBanco.has(cid) ? null : await doBanco('#fotos:' + cid);
+      if (fotosEmDia(gravada) && !fotosEmDia(fotosPorPersonagem.get(cid))) fotosPorPersonagem.set(cid, gravada);
+      if (!fotosEmDia(fotosPorPersonagem.get(cid))) {
+        const d = await naFila([], () => api(`/catalog?character_id=${encodeURIComponent(cid)}&page=1&per_page=60`), { precisa, nota: () => 9 });
+        if (d === 'pulado') { pedidosDeFotos.delete(cid); return; }
+        varrer(d.entries);
+      }
+      if (fotosEmDia(fotosPorPersonagem.get(cid))) { pedidosDeFotos.delete(cid); fotosSemBanco.delete(cid); }
       else pedidosDeFotos.set(cid, { falhouEm: Date.now() });
-    }).catch((e) => { console.warn(e); pedidosDeFotos.set(cid, { falhouEm: Date.now() }); }).finally(() => agendar());
-    return p || 'buscando';
+    })().catch((e) => { console.warn(e); pedidosDeFotos.set(cid, { falhouEm: Date.now() }); }).finally(() => agendar());
+    return 'buscando';
+  };
+  // A foto guardada não abriu: pede de novo ao site. Se acabou de vir de lá, o problema é outro e não adianta insistir.
+  const fotosVencidas = (p) => {
+    if (fotosPorPersonagem.get(p.cid) !== p || Date.now() - p.em < 3600 * 1000) return;
+    fotosPorPersonagem.delete(p.cid);
+    fotosSemBanco.add(p.cid);
+    agendar();
   };
   // A linha embaixo das miniaturas: a foto muda naquele estilo ou é a mesma da carta normal? Sem estilo raro escolhido, fala da de Natal.
   const avisoDaFoto = (p, nome) => {
@@ -3457,7 +3488,11 @@
     // a foto que já está na tela fica com o endereço dela, para não baixar de novo; a miniatura usa a pequena
     const usadas = (fotosDoEstilo(personagem, estiloDela) || []).map((f) => ({ arquivo: arquivoDe(f.url), src: viva ? f.url : f.mini }));
     const trocou = usadas.length > 0 && usadas[0].arquivo !== arquivoDe(img.src);
-    if (trocou) { img.removeAttribute('srcset'); img.src = usadas[0].src; }
+    if (trocou) {
+      img.addEventListener('error', () => fotosVencidas(personagem), { once: true });
+      img.removeAttribute('srcset');
+      img.src = usadas[0].src;
+    }
     const fx = [];
     for (let i = 2; i <= (rara ? 5 : nivel); i++) fx.push('tcg-fx-' + i);
     if (rara) fx.push('tcg-fx-' + rara[1]);
