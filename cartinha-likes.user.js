@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.85
-// @novidade     Quem quer com 2 perfis por linha: abrir um perfil não afasta mais os da outra coluna. Os previews da carta aberta ficam escondidos: o botão em cima da carta mostra. Ícone amarelo nas cartas que estão numa troca em aberto (as Trocas rápidas não contam). Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
+// @version      3.86
+// @novidade     O ícone amarelo de troca mostra em quantas propostas a carta está. Quem quer com 2 perfis por linha: abrir um perfil não afasta mais os da outra coluna. Os previews da carta aberta ficam escondidos: o botão em cima da carta mostra. Ícone amarelo nas cartas que estão numa troca em aberto (as Trocas rápidas não contam). Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2334,8 +2334,8 @@
     .clk-media--historico{gap:10px;font-size:12px}
     .clk-etiqueta .moeda{flex:none;width:13px;height:13px;margin:0}
     /* carta numa proposta em aberto: embaixo à esquerda; onde o jogo põe o coração ali, em cima */
-    .vaga>.clk-em-troca{position:absolute;z-index:4;bottom:-6px;left:-6px;display:grid;place-items:center;box-sizing:border-box;width:28px;height:28px;
-      border:1.5px solid #e8930c;border-radius:50%;background:rgba(0,0,0,.85);color:#e8930c;cursor:pointer}
+    .vaga>.clk-em-troca{position:absolute;z-index:4;bottom:-6px;left:-6px;display:flex;align-items:center;gap:3px;box-sizing:border-box;height:28px;padding:0 8px 0 6px;
+      border:1.5px solid #e8930c;border-radius:99px;font-size:12px;line-height:1;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.85);color:#e8930c;cursor:pointer}
     .vaga:has(.vaga__canto--coracao)>.clk-em-troca{bottom:auto;top:-6px}
     .clk-em-troca .icone{width:15px;height:15px}
     .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
@@ -3560,7 +3560,7 @@
   // Sai da lista que o próprio jogo baixa e atualiza: nenhuma busca.
   const ICONE_TROCA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"></path></svg>';
   const AS_MINHAS = /^\/(colecao|troca-3|desmontar)/;
-  let emTroca = { d: null, dou: new Map(), recebo: new Map(), minhas: new Map() }; // personagem (ou personagem|versão) -> quantas propostas
+  let emTroca = { d: null, dou: new Map(), recebo: new Map(), minhas: new Map(), todas: new Map() }; // personagem (ou personagem|versão) -> quantas propostas
   const versaoSolta = (acabamento, nivel, foil) => {
     const comum = !acabamento || acabamento === 'standard' || acabamento === 'normal';
     return [comum ? 'normal' : acabamento, comum ? nivel || 1 : 0, foil ? 'foil' : ''].join('|');
@@ -3568,11 +3568,12 @@
   const lerEmTroca = () => {
     const d = pendentesDoJogo.d;
     if (emTroca.d === d) return;
-    emTroca = { d, dou: new Map(), recebo: new Map(), minhas: new Map() };
+    emTroca = { d, dou: new Map(), recebo: new Map(), minhas: new Map(), todas: new Map() };
     const somar = (mapa, chaves) => { for (const k of new Set(chaves)) mapa.set(k, (mapa.get(k) || 0) + 1); };
     const contar = (dou, recebo) => {
       somar(emTroca.dou, dou.map((c) => c.character_id));
       somar(emTroca.recebo, recebo.map((c) => c.character_id));
+      somar(emTroca.todas, [...dou, ...recebo].map((c) => c.character_id)); // o mesmo personagem dos dois lados é uma proposta só
       somar(emTroca.minhas, dou.map((c) => c.character_id + '|' + versaoSolta(c.finish, c.level, c.foil)));
     };
     for (const t of d.sent || []) if (!t.counter_only) contar(t.offered_cards || [], t.wanted_cards || []);
@@ -3593,10 +3594,12 @@
       if (!el) {
         el = document.createElement('span');
         el.className = 'clk-em-troca';
-        el.innerHTML = ICONE_TROCA;
+        el.innerHTML = ICONE_TROCA + '<b></b>';
         el.addEventListener('click', () => vaga.querySelector('.vaga__abrir')?.click()); // é como clicar na carta
         vaga.append(el);
       }
+      const quantas = num(minhas ? dou : emTroca.todas.get(cid)), numero = el.querySelector('b');
+      if (numero.textContent !== quantas) numero.textContent = quantas;
       const titulo = 'Em troca: ' + frase;
       if (el.title !== titulo) el.title = titulo;
     }
