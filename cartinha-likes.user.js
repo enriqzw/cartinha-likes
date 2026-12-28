@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.69
-// @novidade     A carta grande do lado esquerdo ganhou as partículas e os efeitos do jogo e inclina com o mouse. Ao abrir uma carta, o painel mostra só as propostas em que você dá ela.
+// @version      3.70
+// @novidade     O preview do lado esquerdo mostra a foto certa de cada estilo e avisa se a foto da carta de Natal muda ou é a mesma da normal.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -382,6 +382,24 @@
     for (const v of Object.values(x)) if (v && typeof v === 'object') varrer(v, n + 1);
   };
 
+  // As fotos de cada personagem. Só o catálogo traz todas: a carta de alguém traz apenas a foto daquela cópia.
+  const fotosPorPersonagem = new Map(); // character_id -> { em, fotos: [{url, mini}], natal, holo, corrompida, pixelada, album }
+  const TTL_FOTOS = 30 * 60 * 1000; // o endereço das fotos vem assinado e vence
+  const guardarFotos = (d) => {
+    const par = (url, mini) => (url ? { url, mini: mini || url } : null);
+    for (const e of (d && d.entries) || []) {
+      if (!e || !e.character_id) continue;
+      const varias = (e.photos || []).some(Boolean);
+      const fotos = (varias ? e.photos.map((u, i) => par(u, (e.photos_thumb || [])[i])) : [par(e.image, e.image_thumb)]).filter(Boolean);
+      if (!fotos.length) continue;
+      fotosPorPersonagem.set(e.character_id, {
+        em: Date.now(), fotos, album: !!e.work && e.work.slug === 'albuns',
+        natal: par(e.special_image_2, e.special_image_2_thumb), holo: par(e.special_image_3, e.special_image_3_thumb),
+        corrompida: par(e.special_image_4, e.special_image_4_thumb), pixelada: par(e.special_image_5, e.special_image_5_thumb),
+      });
+    }
+  };
+
   // Roda quando o navegador estiver folgado, para não disputar com o jogo.
   const ocioso = typeof requestIdleCallback === 'function'
     ? (f) => requestIdleCallback(f, { timeout: 1500 })
@@ -410,6 +428,7 @@
     // Os leilões entram na hora, antes de a tela ser examinada: assim a lista não é pedida de novo.
     if (caminho === '/auctions') (j.items || []).forEach((a) => { if (a && a.status === 'open') anotarLeilao(a); });
     else if (/^\/auctions\/[0-9a-f-]{36}$/i.test(caminho)) anotarLeilao(j);
+    if (caminho === '/catalog') guardarFotos(j);
     ocioso(() => { varrer(j); agendar(); });
   };
   for (const [nome, ler] of [['text', JSON.parse], ['json', (v) => v]]) {
@@ -531,7 +550,9 @@
     if (r.status === 429) pausar(r, 'extensão', caminho);
     if (r.status === 401) token = null; // venceu: pega outro na próxima
     if (!r.ok) throw new Error('cartinha-likes: ' + r.status + ' em ' + caminho);
-    return comPrazo(r.json(), 15000, caminho);
+    const d = await comPrazo(r.json(), 15000, caminho);
+    if (caminho.startsWith('/catalog?')) guardarFotos(d);
+    return d;
   };
 
   // Fila de uma busca por vez. Antes de buscar, confere se alguma carta que precisa disso
@@ -2225,6 +2246,7 @@
     .clk-paleta>.clk-niveis::after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
     .clk-paleta>.clk-niveis[aria-expanded="true"]::after{transform:translateY(2px) rotate(225deg)}
     .clk-paleta>.clk-niveis:is(:hover,:focus-visible){border-color:var(--marca)}
+    .clk-foto-muda{margin:0;font-size:12px;line-height:1.35;color:#d6d6d6}
     .clk-estilos>button:is(:hover,:focus-visible){opacity:1!important}
     .clk-estilos>button:is([aria-pressed="true"],:focus-visible){outline:2px solid var(--marca);outline-offset:1px}
     .clk-lado__foto{position:relative;overflow:hidden;border-radius:12px;box-shadow:0 0 0 1px var(--linha-forte)}
@@ -3309,17 +3331,18 @@
     return lista.map((t) => `<span class="tcg-card__shard" style="clip-path:polygon(${t.map((x) => x.replace(' ', '% ') + '%').join(',')});--tx:${Math.random().toFixed(3)};--ty:${Math.random().toFixed(3)};`
       + `--ang:${Math.round(Math.random() * 180)}deg;--tint:${TINTAS[Math.floor(Math.random() * TINTAS.length)]}"></span>`).join('');
   };
-  const porEfeitos = (c, estiloDela, nivel) => {
+  const porEfeitos = (c, estiloDela, nivel, usadas = []) => {
     const arte = c.querySelector('.tcg-card__art'), anel = c.querySelector('.tcg-card__ring'), img = c.querySelector('.tcg-card__img--a');
     if (!arte || !anel) return;
-    const foto = (classe) => { const f = img.cloneNode(); f.className = classe; return f; };
+    const foto = (classe, src) => { const f = img.cloneNode(); f.className = classe; if (src) { f.removeAttribute('srcset'); f.src = src; } return f; };
     const naArte = (html) => arte.insertAdjacentHTML('beforeend', html);
     const antesDaSombra = (...els) => { const s = arte.querySelector('.tcg-card__shade'); if (s) s.before(...els); else arte.append(...els); };
     c.insertAdjacentHTML('afterbegin', caixaDe('sheen') + (estiloDela === 'Lenticular' ? caixaDe('faixa') : ''));
     if (estiloDela === 'Estilhaçada') arte.querySelector('.tcg-card__shards')?.insertAdjacentHTML('afterbegin', cacos());
     if (estiloDela === 'Holográfica') naArte(caixaDe('holo') + caixaDe('glitter'));
     if (estiloDela === 'Lenticular') {
-      antesDaSombra(foto('tcg-card__img--b tcg-card__img--flip')); // espelhada, como o jogo faz com quem só tem uma foto
+      const outra = usadas[1] && usadas[1].arquivo !== usadas[0].arquivo && usadas[1].src;
+      antesDaSombra(foto('tcg-card__img--b' + (outra ? '' : ' tcg-card__img--flip'), outra)); // quem só tem uma foto: ela espelhada, como no jogo
       naArte(caixaDe('lens'));
     }
     if (estiloDela === 'Pixelada') antesDaSombra(foto('tcg-card__pixel-lente'));
@@ -3328,12 +3351,15 @@
       naArte(caixaDe('onda') + caixaDe('queima'));
     }
     if (estiloDela === 'Prismática') {
-      const fotos = document.createElement('div'), uma = document.createElement('div');
-      fotos.className = 'tcg-card__prisma-fotos tcg-card__prisma-fotos--1';
-      uma.className = 'tcg-card__prisma-foto';
-      uma.style.setProperty('--i', 0);
-      uma.append(foto(''), foto('tcg-card__prisma tcg-card__prisma--quente'), foto('tcg-card__prisma tcg-card__prisma--fria'));
-      fotos.append(uma);
+      const fotos = document.createElement('div'), lista = usadas.length > 1 ? usadas.slice(1).map((f) => f.src) : [null];
+      fotos.className = 'tcg-card__prisma-fotos tcg-card__prisma-fotos--' + lista.length;
+      lista.forEach((src, i) => {
+        const uma = document.createElement('div');
+        uma.className = 'tcg-card__prisma-foto';
+        uma.style.setProperty('--i', i);
+        uma.append(foto('', src), foto('tcg-card__prisma tcg-card__prisma--quente', src), foto('tcg-card__prisma tcg-card__prisma--fria', src));
+        fotos.append(uma);
+      });
       antesDaSombra(fotos);
       naArte(caixaDe('espectro'));
     }
@@ -3369,8 +3395,52 @@
     palco.addEventListener('pointercancel', parar);
     parar();
   };
+  // Que foto o jogo usa em cada estilo, igual ao "Ver como fica" do Catálogo: os níveis usam a 1a; as raras, a 2a ou
+  // a 3a (com menos fotos, a que houver), a não ser que o personagem tenha uma própria para aquele estilo.
+  // No álbum é sempre a mesma capa: não troca nada.
+  const fotosDoEstilo = (p, estiloDela) => {
+    if (!p || p.album) return null;
+    const { fotos } = p, n = fotos.length, segunda = fotos[1 % n], terceira = fotos[2 % n], ultima = fotos[n - 1];
+    if (estiloDela === 'Natal') return [p.natal || terceira];
+    if (estiloDela === 'Halloween') return [segunda];
+    if (estiloDela === 'Holográfica') return [p.holo || segunda];
+    if (estiloDela === 'Lenticular') return [segunda, terceira];
+    if (estiloDela === 'Estilhaçada') return [ultima];
+    if (estiloDela === 'Pixelada') return [p.pixelada || ultima];
+    if (estiloDela === 'Finalização corrompida') return [p.corrompida || ultima];
+    if (estiloDela === 'Prismática') return [ultima, ...(n > 1 ? [p.natal || fotos[0], ...fotos.slice(1)] : [])];
+    return [fotos[0]];
+  };
+  // Pede as fotos do personagem uma vez; quando chegam, a tela é examinada de novo. Devolve as fotos, 'buscando' ou 'falhou'.
+  const pedidosDeFotos = new Map(); // character_id -> { falhouEm }
+  const fotosDoPersonagem = (cid, precisa) => {
+    if (!cid) return 'falhou';
+    const p = fotosPorPersonagem.get(cid);
+    if (p && Date.now() - p.em < TTL_FOTOS) return p;
+    const pedido = pedidosDeFotos.get(cid);
+    if (pedido && (!pedido.falhouEm || Date.now() - pedido.falhouEm < 30000)) return p || (pedido.falhouEm ? 'falhou' : 'buscando');
+    pedidosDeFotos.set(cid, {});
+    naFila([], () => api(`/catalog?character_id=${encodeURIComponent(cid)}&page=1&per_page=60`), { precisa, nota: () => 9 }).then((d) => {
+      if (d === 'pulado') { pedidosDeFotos.delete(cid); return; }
+      if (d.entries) varrer(d.entries);
+      const chegou = fotosPorPersonagem.get(cid);
+      if (chegou && Date.now() - chegou.em < TTL_FOTOS) pedidosDeFotos.delete(cid);
+      else pedidosDeFotos.set(cid, { falhouEm: Date.now() });
+    }).catch((e) => { console.warn(e); pedidosDeFotos.set(cid, { falhouEm: Date.now() }); }).finally(() => agendar());
+    return p || 'buscando';
+  };
+  // A linha embaixo das miniaturas: a foto muda naquele estilo ou é a mesma da carta normal? Sem estilo raro escolhido, fala da de Natal.
+  const avisoDaFoto = (p, nome) => {
+    if (p === 'buscando') return 'Vendo as fotos de cada estilo…';
+    if (!p || p === 'falhou') return 'Não deu para ver as fotos de cada estilo: aqui todos estão com a mesma';
+    const qual = RARAS[nome] ? nome : 'Natal';
+    const usadas = fotosDoEstilo(p, qual), normal = arquivoDe(p.fotos[0].url);
+    const diferentes = new Set((usadas || []).map((f) => arquivoDe(f.url)));
+    if ((qual === 'Lenticular' || qual === 'Prismática') && diferentes.size > 1) return `${qual}: mistura ${diferentes.size} fotos`;
+    return usadas && !diferentes.has(normal) ? `${qual}: a foto muda` : `${qual}: mesma foto da normal`;
+  };
   // viva: com partículas e brilhos, só na grande (nas miniaturas pesaria à toa)
-  const noEstilo = (grande, estiloDela, repetir = false, viva = false) => {
+  const noEstilo = (grande, estiloDela, repetir = false, viva = false, personagem = null) => {
     const rara = RARAS[estiloDela], nivel = ROMANOS.indexOf(estiloDela.replace(/^Nível /, '')) + 1;
     const modelo = grande.querySelector('.tcg-card');
     viva = viva && !!modelo && !modelo.classList.contains('tcg-card--leve'); // o jogo está sem efeitos: aqui também
@@ -3384,6 +3454,10 @@
     const img = c.querySelector('.tcg-card__img--a');
     if (!img) return null; // imagens escondidas
     img.classList.add('is-carregada');
+    // a foto que já está na tela fica com o endereço dela, para não baixar de novo; a miniatura usa a pequena
+    const usadas = (fotosDoEstilo(personagem, estiloDela) || []).map((f) => ({ arquivo: arquivoDe(f.url), src: viva ? f.url : f.mini }));
+    const trocou = usadas.length > 0 && usadas[0].arquivo !== arquivoDe(img.src);
+    if (trocou) { img.removeAttribute('srcset'); img.src = usadas[0].src; }
     const fx = [];
     for (let i = 2; i <= (rara ? 5 : nivel); i++) fx.push('tcg-fx-' + i);
     if (rara) fx.push('tcg-fx-' + rara[1]);
@@ -3405,7 +3479,7 @@
     }
     if (estiloDela === 'Pixelada' && arte) {
       // a mesma foto, já na tela, desenhada em poucos pontos; a de 19 x 29 é a falha que pisca por cima
-      const de = grande.querySelector('.tcg-card__img--a');
+      const de = trocou ? img : grande.querySelector('.tcg-card__img--a');
       const telas = [['base', 56, 87], ...(viva ? [['mosaico', 19, 29]] : [])].map(([nome, largura, altura]) => {
         const tela = Object.assign(document.createElement('canvas'), { width: largura, height: altura, className: 'tcg-card__pixel tcg-card__pixel--' + nome });
         const pintar = () => {
@@ -3418,10 +3492,10 @@
       img.after(...telas);
       arte.insertAdjacentHTML('beforeend', '<div class="tcg-card__tela"></div>');
     }
-    if (viva) { porEfeitos(c, estiloDela, rara ? 0 : nivel); seguirMouse(copia); }
+    if (viva) { porEfeitos(c, estiloDela, rara ? 0 : nivel, usadas); seguirMouse(copia); }
     return copia;
   };
-  const miniaturas = (nomes, grande, aoClicar) => {
+  const miniaturas = (nomes, grande, aoClicar, personagem) => {
     // os níveis ficam fechados atrás de um botão; as raras, à mostra
     const paleta = document.createElement('div'), abrir = document.createElement('button');
     const [niveis, raras] = [0, 1].map(() => { const g = document.createElement('div'); g.className = 'clk-estilos'; return g; });
@@ -3437,7 +3511,7 @@
       posicionarAbertas();
     });
     for (const nome of nomes) {
-      const copia = noEstilo(grande, nome, true);
+      const copia = noEstilo(grande, nome, true, false, personagem);
       if (!copia) continue;
       const b = document.createElement('button');
       b.type = 'button';
@@ -3451,7 +3525,11 @@
     }
     if (niveis.children.length) paleta.append(abrir, niveis);
     if (raras.children.length) paleta.append(raras);
-    return paleta.children.length ? paleta : null;
+    if (!paleta.children.length) return null;
+    const aviso = document.createElement('p');
+    aviso.className = 'clk-foto-muda';
+    paleta.prepend(aviso);
+    return paleta;
   };
   const criarLado = (caixa, id, nome) => {
     const lado = document.createElement('aside');
@@ -3465,7 +3543,9 @@
     caixa.addEventListener('animationend', posicionarAbertas); // a janela entra com animação
     return lado;
   };
-  const marcarEstilo = (lado, nome) => {
+  const marcarEstilo = (lado, nome, personagem) => {
+    const aviso = lado.querySelector('.clk-foto-muda'), texto = avisoDaFoto(personagem, nome);
+    if (aviso && aviso.textContent !== texto) aviso.textContent = texto;
     const abrir = lado.querySelector('.clk-niveis'), rotulo = /^Nível /.test(nome) ? 'Níveis · ' + nome.slice(6) : 'Níveis';
     if (abrir && abrir.textContent !== rotulo) abrir.textContent = rotulo; // com o menu fechado, diz qual está escolhido
     for (const m of lado.querySelectorAll('.clk-estilos > button')) {
@@ -3482,21 +3562,32 @@
     const foto = grande && grande.querySelector('.tcg-card__img--a');
     const id = foto && String(carta.id || carta.characterId) + '|' + chave(foto.src);
     if (lado && lado.dataset.carta !== id) { lado.remove(); lado = null; }
-    if (!id || lado) return;
+    if (!id) return;
+    const personagem = fotosDoPersonagem(carta.characterId, () => caixa.isConnected);
+    const temFotos = typeof personagem === 'object', situacao = temFotos ? 'fotos' : personagem;
+    if (lado && lado.dataset.fotos === situacao) return;
+    // as fotos chegaram depois: refaz, mantendo o estilo escolhido e o menu de níveis como estavam
+    const escolhido = lado ? lado.dataset.destaque : '';
+    const aberto = !!lado && lado.querySelector('.clk-niveis')?.getAttribute('aria-expanded') === 'true';
+    if (lado) lado.remove();
     const aoClicar = (nome) => {
       const novo = lado.dataset.destaque === nome ? '' : nome;
       lado.dataset.destaque = novo;
       lado.querySelector(':scope > .clk-destaque')?.remove();
-      const outra = novo && noEstilo(grande, novo, true, true);
+      const outra = novo && noEstilo(grande, novo, true, true, temFotos ? personagem : null);
       if (outra) { outra.classList.add('clk-destaque'); lado.prepend(outra); }
-      marcarEstilo(lado, novo);
+      marcarEstilo(lado, novo, personagem);
       posicionarAbertas();
       agendar(); // a faixa de números
     };
-    const minis = miniaturas(TODOS_OS_NOMES, grande, aoClicar);
+    const minis = miniaturas(TODOS_OS_NOMES, grande, aoClicar, temFotos ? personagem : null);
     if (!minis) return;
     lado = criarLado(caixa, id, 'Estilos de ' + carta.nome);
+    lado.dataset.fotos = situacao;
     lado.append(minis);
+    marcarEstilo(lado, '', personagem);
+    if (aberto) lado.querySelector('.clk-niveis')?.click();
+    if (escolhido) aoClicar(escolhido);
   };
   function examinarLado() {
     if (desligadaAqui()) return;
@@ -3518,25 +3609,27 @@
       // Com a opção desligada, só o do filtro, grande, embaixo da carta escolhida.
       const fichas = fichasDeEstilo(caixa), todos = todosOsEstilos(), escolhida = lado.firstElementChild;
       const doFiltro = fichas.find(ligada);
-      const lista = todos ? fichas.map((x) => x.nome).join('|') : '';
+      const personagem = fichas.length ? fotosDoPersonagem(carta.characterId || carta.id, () => caixa.isConnected) : null;
+      const comFotos = personagem && typeof personagem === 'object' ? personagem : null;
+      const lista = todos ? fichas.map((x) => x.nome).join('|') + (comFotos ? '|fotos' : '') : '';
       if ((lado.dataset.estilos || '') !== lista) {
         lado.dataset.estilos = lista;
         lado.querySelector(':scope > .clk-paleta')?.remove();
         const minis = todos && miniaturas(fichas.map((x) => x.nome), escolhida, (nome) => {
           const x = fichasDeEstilo(caixa).find((y) => y.nome === nome); // clicar aqui é clicar no botão do filtro do jogo
           if (x) x.b.click();
-        });
+        }, comFotos);
         if (minis) lado.append(minis);
       }
-      const destaque = doFiltro ? (todos ? 'no lugar|' : 'embaixo|') + doFiltro.nome : '';
+      const destaque = doFiltro ? (todos ? 'no lugar|' : 'embaixo|') + doFiltro.nome + (comFotos ? '|fotos' : '') : '';
       if (lado.dataset.destaque !== destaque) {
         lado.dataset.destaque = destaque;
         lado.querySelector(':scope > .clk-destaque')?.remove();
-        const outra = doFiltro && noEstilo(escolhida, doFiltro.nome, todos, true);
+        const outra = doFiltro && noEstilo(escolhida, doFiltro.nome, todos, true, comFotos);
         if (outra) { outra.classList.add('clk-destaque'); outra.hidden = false; escolhida.after(outra); }
         escolhida.hidden = todos && !!outra;
       }
-      marcarEstilo(lado, doFiltro ? doFiltro.nome : '');
+      marcarEstilo(lado, doFiltro ? doFiltro.nome : '', personagem);
     }
     if (document.querySelector('.clk-lado')) posicionarAbertas();
   }
