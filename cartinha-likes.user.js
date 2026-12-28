@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.95
-// @novidade     Na troca, a ordem por corações agora reorganiza as cartas do próprio jogo.
+// @version      3.96
+// @novidade     Nas cartas em troca, um ícone para cada versão pedida, lado a lado.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2380,20 +2380,25 @@
     .clk-em-troca>span{display:flex;align-items:center;gap:3px;box-sizing:border-box;height:28px;padding:0 8px 0 6px;border:1.5px solid;border-radius:99px;
       font-size:12px;line-height:1;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.85);color:#e8930c}
     .clk-em-troca>.clk-sinal-troca{order:-1;position:relative}
-    .clk-sinal-troca[data-tipo="shard"]{color:#7cc8ee}
-    .clk-sinal-troca[data-tipo="holo"]{color:#b9c1ea}
-    .clk-sinal-troca[data-tipo="lent"]{color:#ec4899}
-    .clk-sinal-troca[data-tipo="pix"]{color:#c8ff3d}
-    .clk-sinal-troca[data-tipo="inv"]{color:#00f5d4}
-    .clk-em-troca>.clk-sinal-troca[data-tipo="prism"]{color:#fff;border-color:transparent;background:linear-gradient(#111,#111) padding-box,conic-gradient(from 200deg,#ff5f6d,#ffc371,#f9f871,#47e5bc,#4fa7ff,#a66cff,#ff5f6d) border-box}
-    .clk-sinal-troca[data-tipo="hal"]{color:#b45ce6}
-    .clk-sinal-troca[data-tipo="nat"]{color:#ff5a5f}
+    .clk-em-troca>.clk-sinal-troca.clk-tipo-normal{order:-2}
+    .clk-sinal-troca.clk-tipo-shard{color:#7cc8ee}
+    .clk-sinal-troca.clk-tipo-holo{color:#b9c1ea}
+    .clk-sinal-troca.clk-tipo-lent{color:#ec4899}
+    .clk-sinal-troca.clk-tipo-pix{color:#c8ff3d}
+    .clk-sinal-troca.clk-tipo-inv{color:#00f5d4}
+    .clk-em-troca>.clk-sinal-troca.clk-tipo-prism{color:#fff;border-color:transparent;background:linear-gradient(#111,#111) padding-box,conic-gradient(from 200deg,#ff5f6d,#ffc371,#f9f871,#47e5bc,#4fa7ff,#a66cff,#ff5f6d) border-box}
+    .clk-sinal-troca.clk-tipo-hal{color:#b45ce6}
+    .clk-sinal-troca.clk-tipo-nat{color:#ff5a5f}
     .clk-sinal-troca>.clk-gorro{position:absolute;left:-6px;top:-12px;width:24px;height:18px;transform:rotate(-14deg);pointer-events:none}
     .clk-em-troca>.clk-sinal-rapida{color:#a3c969}
     .clk-em-troca>.clk-sinal-pedida{order:1}
     .vaga:has(>.vaga__cadeado)>.clk-em-troca{left:25px;--clk-tira:25px}
     .vaga:has(>.vaga__cadeado):has(>.vaga__conta)>.clk-em-troca{--clk-tira:52px}
     .clk-em-troca .icone{width:15px;height:15px}
+    /* três ou mais: menores, para caberem lado a lado */
+    .clk-em-troca:has(>:nth-child(3)){gap:2px}
+    .clk-em-troca:has(>:nth-child(3))>span{height:24px;gap:2px;padding:0 5px 0 4px;font-size:11px}
+    .clk-em-troca:has(>:nth-child(3)) .icone{width:12px;height:12px}
     .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
     @keyframes clk-lendo{to{opacity:.3}}
     .sentinela.clk-chamar{position:fixed;top:0;left:0;width:1px}
@@ -3886,6 +3891,8 @@
     const comum = !acabamento || acabamento === 'standard' || acabamento === 'normal';
     return [comum ? 'normal' : acabamento, comum ? nivel || 1 : 0, foil ? 'foil' : ''].join('|');
   };
+  // 'nat', 'lent'... ou 'normal' (Nível I, II...): cada tipo tem o seu ícone na carta
+  const tipoDaVersao = (versao) => (Object.values(RARAS).find((x) => x[0] === versao.split('|')[0]) || [])[1] || 'normal';
   const lerEmTroca = () => {
     const d = pendentesDoJogo.d;
     if (emTroca.d === d) return;
@@ -3902,9 +3909,10 @@
     const contar = (dou, recebo) => {
       anotarVersoes('dou', dou);
       anotarVersoes('recebo', recebo);
-      somar(emTroca.dou, dou.map((c) => c.character_id));
-      somar(emTroca.recebo, recebo.map((c) => c.character_id));
-      somar(emTroca.todas, [...dou, ...recebo].map((c) => c.character_id)); // o mesmo personagem dos dois lados é uma proposta só
+      const comTipo = (c) => c.character_id + '#' + tipoDaVersao(versaoSolta(c.finish, c.level, c.foil));
+      somar(emTroca.dou, dou.map(comTipo));
+      somar(emTroca.recebo, recebo.map(comTipo));
+      somar(emTroca.todas, [...dou, ...recebo].map(comTipo)); // a mesma carta dos dois lados é uma proposta só
       somar(emTroca.minhas, dou.map((c) => c.character_id + '|' + versaoSolta(c.finish, c.level, c.foil)));
     };
     for (const t of d.sent || []) {
@@ -3922,13 +3930,13 @@
     }
   };
   // " (Natal)" ou, com mais de uma, " (3 Nível 1, 1 Natal)"
-  const quaisVersoes = (lista, cid) => {
-    const v = [...(emTroca.versoes.get(lista + '|' + cid) || [])].sort((x, y) => y[1] - x[1]);
+  const quaisVersoes = (lista, cid, tipo) => {
+    const v = [...(emTroca.versoes.get(lista + '|' + cid) || [])].filter(([versao]) => !tipo || tipoDaVersao(versao) === tipo).sort((x, y) => y[1] - x[1]);
     return v.length ? ` (${v.map(([versao, n]) => (v.length > 1 ? num(n) + ' ' : '') + nomeDaVersao(versao)).join(', ')})` : '';
   };
   const tirarEmTroca = () => { for (const el of document.querySelectorAll('.clk-em-troca')) el.remove(); };
   const porSinal = (el, classe, icone, quantas, titulo) => {
-    let sinal = el.querySelector('.' + classe);
+    let sinal = el.querySelector('.' + classe.replace(/ /g, '.'));
     if (!quantas) { if (sinal) sinal.remove(); return; }
     if (!sinal) {
       sinal = document.createElement('span');
@@ -3941,16 +3949,6 @@
     if (sinal.title !== titulo) sinal.title = titulo;
     return sinal;
   };
-  // Quando todas as propostas são pela mesma versão especial, o ícone ganha a cor dela, e o gorrinho se for a de Natal.
-  // Com alguma pela carta normal (Nível I, II...), ou de versões diferentes, fica no amarelo de sempre.
-  const pintarSinal = (sinal, versoes) => {
-    const tipos = new Set(versoes.map(([versao]) => (Object.values(RARAS).find((x) => x[0] === versao.split('|')[0]) || [])[1] || ''));
-    const tipo = tipos.size === 1 ? [...tipos][0] : '';
-    if ((sinal.dataset.tipo || '') !== tipo) { if (tipo) sinal.dataset.tipo = tipo; else delete sinal.dataset.tipo; }
-    const gorro = sinal.querySelector('.clk-gorro');
-    if (tipo === 'nat' && !gorro) sinal.insertAdjacentHTML('beforeend', GORRO);
-    else if (tipo !== 'nat' && gorro) gorro.remove();
-  };
   const examinarEmTroca = () => {
     if (!pendentesDoJogo.d) return;
     lerEmTroca();
@@ -3958,26 +3956,27 @@
     for (const vaga of document.querySelectorAll('.vaga:not(:has(>.leilao-vaga))')) {
       const carta = cartaDaVaga(vaga), cid = carta && carta.characterId;
       const versao = cid && cid + '|' + versaoSolta(carta.variant, carta.level, carta.foil);
-      const dou = (cid && (minhas ? emTroca.minhas.get(versao) : emTroca.dou.get(cid))) || 0;
       const pedidas = (cid && emTroca.pedidas.get(minhas ? versao : cid)) || 0;
-      const recebo = (cid && !minhas && emTroca.recebo.get(cid)) || 0;
-      const frase = [dou && 'você dá em ' + plural(dou, 'proposta', 'propostas') + (minhas ? '' : quaisVersoes('dou', cid)),
-        recebo && 'você recebe em ' + plural(recebo, 'proposta', 'propostas') + quaisVersoes('recebo', cid)].filter(Boolean).join(' e ');
+      // um ícone por tipo de carta: { tipo, quantas, frase }
+      const trocas = !cid || vaga.querySelector('.vaga__em-troca') ? [] : ['normal', ...Object.values(RARAS).map((x) => x[1])].map((tipo) => { // o jogo já marcou: nada
+        const so = cid + '#' + tipo;
+        const dou = (minhas ? tipoDaVersao(versaoSolta(carta.variant, carta.level, carta.foil)) === tipo && emTroca.minhas.get(versao) : emTroca.dou.get(so)) || 0;
+        const recebo = (!minhas && emTroca.recebo.get(so)) || 0;
+        const frase = [dou && 'você dá em ' + plural(dou, 'proposta', 'propostas') + (minhas ? '' : quaisVersoes('dou', cid, tipo)),
+          recebo && 'você recebe em ' + plural(recebo, 'proposta', 'propostas') + quaisVersoes('recebo', cid, tipo)].filter(Boolean).join(' e ');
+        return { tipo, quantas: minhas ? dou : emTroca.todas.get(so) || 0, frase };
+      });
       const rapidas = (cid && emTroca.rapidas.get(cid)) || 0;
       let el = vaga.querySelector(':scope > .clk-em-troca');
-      const normal = frase && !vaga.querySelector('.vaga__em-troca'); // o jogo já marcou
-      if (!normal && !rapidas && !pedidas) { if (el) el.remove(); continue; }
+      if (!trocas.some((t) => t.quantas) && !rapidas && !pedidas) { if (el) el.remove(); continue; }
       if (!el) {
         el = document.createElement('span');
         el.className = 'clk-em-troca';
         el.addEventListener('click', () => vaga.querySelector('.vaga__abrir')?.click()); // é como clicar na carta
         vaga.append(el);
       }
-      const emTrocas = porSinal(el, 'clk-sinal-troca', ICONE_TROCA, normal && (minhas ? dou : emTroca.todas.get(cid)), 'Em troca: ' + frase);
-      if (emTrocas) {
-        pintarSinal(emTrocas, minhas ? [[versaoSolta(carta.variant, carta.level, carta.foil), dou]]
-          : [...(emTroca.versoes.get('dou|' + cid) || []), ...(emTroca.versoes.get('recebo|' + cid) || [])]);
-      }
+      for (const { tipo, quantas, frase } of trocas) porSinal(el, 'clk-sinal-troca clk-tipo-' + tipo, ICONE_TROCA + (tipo === 'nat' ? GORRO : ''), quantas, 'Em troca: ' + frase);
+      if (!trocas.length) for (const x of el.querySelectorAll('.clk-sinal-troca')) x.remove();
       porSinal(el, 'clk-sinal-rapida', ICONE_RAPIDA, rapidas, `Troca rápida enviada: ${plural(rapidas, 'pessoa ainda não respondeu', 'pessoas ainda não responderam')}${quaisVersoes('rapidas', cid)}`);
       porSinal(el, 'clk-sinal-pedida', ICONE_RAPIDA, pedidas, `Troca rápida recebida: ${plural(pedidas, 'pessoa pede', 'pessoas pedem')} esta carta a você${minhas ? '' : quaisVersoes('pedidas', cid)}`);
     }
