@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.97
-// @novidade     Na carta aberta, a mediana de cada tipo no Leilão; clique para ver as vendas.
+// @version      3.98
+// @novidade     Botão "vsf" também nas trocas normais, para recusar na hora.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2251,8 +2251,9 @@
     .clk-propostas>b{font-size:15px;font-weight:800}
     .modal[data-clk-escondida]{display:none!important}
     .proposta__rodape>.clk-vsf{flex:none;margin-right:auto}
-    .proposta__rodape>.clk-vsf.clk-vsf{background:#c62828;border-color:#c62828;color:#fff}
-    .proposta__rodape>.clk-vsf.clk-vsf:hover{background:#a81f1f;border-color:#a81f1f}
+    .proposta .clk-vsf.clk-vsf--topo{flex:none;height:26px;min-height:0;padding:0 11px;border-radius:99px;font-size:13px;line-height:1}
+    .proposta .clk-vsf.clk-vsf{background:#c62828;border-color:#c62828;color:#fff}
+    .proposta .clk-vsf.clk-vsf:hover{background:#a81f1f;border-color:#a81f1f}
     .clk-filtro{display:grid;gap:10px;min-width:0;font-size:13px;color:var(--tinta-2)}
     .clk-filtro [hidden]{display:none!important}
     .clk-filtro__linha,.clk-filtro__rodape{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
@@ -3287,7 +3288,7 @@
     }), 3000, 'IndexedDB').catch(() => []) : [];
     for (const r of guardadas) {
       const cid = r.k.slice(8), noArquivo = vale && arquivo.m[cid];
-      if (noArquivo && (!r.completo || r.em < arquivo.em)) continue; // lida pela metade ou mais velha: fica a do arquivo
+      if (noArquivo && (incompleto(r) || r.em < arquivo.em)) continue; // lida pela metade ou mais velha: fica a do arquivo
       const precos = new Map();
       for (const v of r.lista || []) {
         if (v.em < Date.now() - JANELA_VENDAS) continue;
@@ -3359,7 +3360,23 @@
   };
   const examinarHistorico = () => {
     const h = historico;
-    if (h) mostrarMedia(h.corpo, 'clk-media--historico', h.l, htmlDoHistorico, () => historico === h, () => 10);
+    if (!h) return;
+    mostrarMedia(h.corpo, 'clk-media--historico', h.l, htmlDoHistorico, () => historico === h, () => 10);
+    igualarMedianas(h.l);
+  };
+  // As vendas do histórico são mais novas que o arquivo do dia: lidas até o fim, os números da grade e da carta aberta passam a ser
+  // os delas na hora, em todos os tipos do personagem. Sem busca.
+  const igualarMedianas = (l) => {
+    const v = vendas.get(l.cid);
+    if (!v || !medianas.size || vendasP.has(l.cid) || faltaBuscar(l)) return;
+    const novas = new Map([...new Set(v.lista.map((x) => x.versao))].map((versao) => [l.cid + '|' + versao, resumoDe({ cid: l.cid, versao })]).filter(([, r]) => r));
+    const antigas = [...medianas.keys()].filter((k) => k.startsWith(l.cid + '|'));
+    const igual = antigas.length === novas.size && antigas.every((k) => novas.has(k) && novas.get(k).mediana === medianas.get(k).mediana && novas.get(k).n === medianas.get(k).n);
+    if (igual) return;
+    for (const k of antigas) medianas.delete(k);
+    for (const [k, r] of novas) medianas.set(k, { mediana: r.mediana, n: r.n });
+    ordenarCartas();
+    examinarLeilaoDaCarta();
   };
   const abrirHistorico = (carta, versao) => {
     if (historico) historico.el.close();
@@ -4674,7 +4691,7 @@
     setInterval(procurarMedianas, 5 * 60 * 1000);
     document.addEventListener('visibilitychange', procurarMedianas);
   };
-  // ---------- "vsf": recusar uma Troca rápida recebida sem abrir a janela ----------
+  // ---------- "vsf": recusar uma proposta recebida sem abrir a janela ----------
   // Aciona o "Recusar" do próprio jogo e confirma na janela dele, que fica escondida e sem recado. Uma recusa por vez.
   // Se a janela não aparecer ou o site não responder, ela volta a ser mostrada e a pessoa resolve por ali.
   const ESPERA_VSF = 8000;
@@ -4707,13 +4724,15 @@
   const examinarVsf = () => {
     for (const cartao of document.querySelectorAll('.proposta')) {
       const rodape = cartao.querySelector('.proposta__rodape'), tipo = cartao.querySelector('.proposta__tipo');
-      const serve = rodape && tipo && tipo.textContent.trim() === 'Troca rápida' && recusarDoCartao(cartao);
+      const serve = rodape && tipo && recusarDoCartao(cartao);
+      const rapida = serve && tipo.textContent.trim() === 'Troca rápida';
       let b = cartao.querySelector('.clk-vsf');
       if (!serve) { if (b) b.remove(); continue; }
-      if (b) continue;
+      if (b && b.matches('.clk-vsf--topo') === !rapida) continue;
+      if (b) b.remove();
       b = document.createElement('button');
       b.type = 'button';
-      b.className = 'botao botao--fantasma clk-vsf';
+      b.className = 'botao botao--fantasma clk-vsf' + (rapida ? '' : ' clk-vsf--topo');
       b.textContent = 'vsf';
       b.title = 'Recusar na hora, sem recado';
       b.addEventListener('click', (ev) => {
@@ -4722,7 +4741,7 @@
         b.disabled = true;
         filaVsf = filaVsf.then(() => recusarDireto(cartao)).catch((e) => console.warn(e)).then(() => { b.disabled = false; });
       });
-      rodape.prepend(b);
+      if (rapida) rodape.prepend(b); else tipo.before(b); // nas normais o rodapé já está cheio: vai no topo, menor
     }
   };
 
