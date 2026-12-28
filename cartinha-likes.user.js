@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.67
-// @novidade     Quem tem: a carta aparece do lado esquerdo, e também no estilo do filtro escolhido (nível, estilhaçada, Natal...). Desmontar: botão para ver primeiro os personagens que mais gente quer.
+// @version      3.68
+// @novidade     Todos os estilos da carta aparecem do lado esquerdo ao abrir uma carta e em Quem tem; clicar num deles mostra ele grande. Dá para desligar no menu da extensão.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -31,6 +31,7 @@
   // 6) avisos enxutos: a pilha com cada aviso em duas linhas, que abre no completo com o mouse em cima; começa desligada
   // 7) propostas em aberto ao lado da janela da carta aberta
   // 8) "Quem quer" larga, com 2 pessoas por linha; começa desligada
+  // 9) os estilos da carta à esquerda da carta aberta e da "Quem tem"; desligada, a "Quem tem" mostra só o do filtro ligado
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
@@ -48,6 +49,8 @@
   const seloNaTroca = () => gmLer('seloNaTroca', true) !== false;
 
   const atalhoTroca = () => gmLer('atalhoTroca', true) !== false;
+
+  const todosOsEstilos = () => gmLer('todosOsEstilos', true) !== false;
 
   const quemQuerLarga = () => gmLer('quemQuerLarga', false) === true;
 
@@ -145,6 +148,13 @@
     const grupo = (nome) => menuIds.push(GM_registerMenuCommand(`━━  ${nome}  ━━`, () => {}, { autoClose: false }));
     // Em cada grupo, da mais nova para a mais antiga: opção nova entra sempre no topo do grupo dela.
     grupo('TROCAS');
+    menuIds.push(GM_registerMenuCommand(todosOsEstilos()
+      ? 'Estilos da carta à esquerda (carta aberta e Quem tem) ✓  (desligar)'
+      : 'Estilos da carta à esquerda (carta aberta e Quem tem) — desligado  (ligar)', () => {
+      gmGravar('todosOsEstilos', !todosOsEstilos());
+      montarMenu();
+      agendar();
+    }));
     menuIds.push(GM_registerMenuCommand(quemQuerLarga()
       ? 'Quem quer: 2 perfis por linha ✓  (desligar)'
       : 'Quem quer: 2 perfis por linha — desligado  (ligar)', () => {
@@ -217,7 +227,7 @@
   // Telas (Catálogo, Coleção) onde a grade do jogo já mostra esses números; lá só as janelas (modais) ganham selo.
   const IGNORAR = [/^\/catalogo/, /^\/colecao/];
   // Partes de qualquer tela onde as cartas não ganham selo.
-  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-pilha, .clk-filtro, .clk-abertas';
+  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-pilha, .clk-filtro, .clk-abertas, .clk-estilos';
   const TTL = 12 * 3600 * 1000;  // depois de 12 h, mostra o guardado e atualiza por trás
   const INTERVALO = 1500;        // no mínimo 1,5 s entre uma busca e outra do script
   const DEVAGAR = 30 * 60 * 1000; // depois de uma pausa, fica este tempo com o dobro do intervalo
@@ -2175,7 +2185,7 @@
       border:1px solid var(--linha-forte);border-radius:20px;background:var(--painel);color:var(--tinta);font-size:13px;cursor:default}
     .clk-abertas[hidden]{display:none}
     /* outra janela aberta por cima da carta: o painel dela sairia por trás */
-    .modal.detalhe:has(~.modal)>.clk-abertas{display:none}
+    .modal.detalhe:has(~.modal)>:is(.clk-abertas,.clk-lado){display:none}
     .clk-abertas h3{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0;font-size:15px;font-weight:700}
     .clk-abertas h3>span:last-child{flex:none;font-size:13px;font-weight:500;color:var(--tinta-2)}
     /* verde: proposta minha; azul: proposta que me fizeram */
@@ -2198,7 +2208,25 @@
     .clk-abertas__menos:hover{color:var(--tinta)!important}
     /* A carta de "Quem quer" e "Quem tem", grande, à esquerda da janela */
     .clk-lado{position:fixed;display:grid;gap:16px;width:250px;transform-origin:0 0;cursor:default}
-    .clk-lado[hidden]{display:none}
+    .clk-lado[hidden],.clk-lado>[hidden]{display:none!important}
+    /* todos os estilos, pequenos, 3 por linha: a carta de 250 x 390 encolhida para 78 de largura */
+    .clk-estilos{display:grid;grid-template-columns:repeat(3,78px);gap:8px}
+    .clk-estilos>button{position:relative;width:78px;height:122px;padding:0;border:0;border-radius:6px;background:none;cursor:pointer}
+    .clk-estilos>button>*{position:absolute;top:0;left:0;width:250px;height:390px;transform:scale(.312);transform-origin:0 0;pointer-events:none}
+    /* carta aberta: são todos os do jogo, então 4 por linha */
+    .detalhe>.clk-lado .clk-estilos{grid-template-columns:repeat(4,56px)}
+    .detalhe>.clk-lado .clk-estilos>button{width:56px;height:88px}
+    .detalhe>.clk-lado .clk-estilos>button>*{transform:scale(.2245)}
+    .clk-paleta:has([aria-pressed="true"]) [aria-pressed="false"]{opacity:.45}
+    .clk-paleta{display:grid;gap:8px}
+    .clk-paleta>[hidden]{display:none}
+    .clk-paleta>.clk-niveis{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border:1px solid var(--linha-forte);border-radius:8px;
+      background:#111;color:inherit;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer}
+    .clk-paleta>.clk-niveis::after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
+    .clk-paleta>.clk-niveis[aria-expanded="true"]::after{transform:translateY(2px) rotate(225deg)}
+    .clk-paleta>.clk-niveis:is(:hover,:focus-visible){border-color:var(--marca)}
+    .clk-estilos>button:is(:hover,:focus-visible){opacity:1!important}
+    .clk-estilos>button:is([aria-pressed="true"],:focus-visible){outline:2px solid var(--marca);outline-offset:1px}
     .clk-lado__foto{position:relative;overflow:hidden;border-radius:12px;box-shadow:0 0 0 1px var(--linha-forte)}
     .clk-lado__foto>img{display:block;width:100%;aspect-ratio:5/7;object-fit:cover}
     /* Coleção em ordem de corações do personagem: ligada, a ordem do jogo fica apagada na barra */
@@ -3240,24 +3268,35 @@
   // Estilos do filtro da "Quem tem". O jogo desenha todos com as mesmas peças: mudam as classes, a marca do nível e,
   // em dois deles, uma peça a mais. A foto é a da carta escolhida: a do dono pode ser outra foto do personagem.
   const RACHADURAS = 'M16.59 13.74L17.9 0M0 0L16.59 13.74M0 21.78L16.59 13.74M47.06 14.66L57.01 0M17.9 0L47.06 14.66M16.59 13.74L47.06 14.66M47.06 14.66L66.94 0M66.94 0L72.28 14.5M47.06 14.66L72.28 14.5M72.28 14.5L100 0M72.28 14.5L100 22.39M16.59 13.74L33.57 35.11M0 21.78L33.57 35.11M0 34.85L33.57 35.11M47.06 14.66L51.02 29.26M16.59 13.74L51.02 29.26M33.57 35.11L51.02 29.26M67.64 32.19L72.28 14.5M47.06 14.66L67.64 32.19M51.02 29.26L67.64 32.19M72.28 14.5L100 32.68M67.64 32.19L100 32.68M0 49.84L33.57 35.11M32.88 52.39L33.57 35.11M0 49.84L32.88 52.39M32.88 52.39L51.02 29.26M46.18 51.62L51.02 29.26M32.88 52.39L46.18 51.62M67.64 32.19L68.59 45.02M51.02 29.26L68.59 45.02M46.18 51.62L68.59 45.02M67.64 32.19L100 52.85M68.59 45.02L100 52.85M32.29 71.33L32.88 52.39M0 49.84L32.29 71.33M0 71.27L32.29 71.33M32.29 71.33L46.18 51.62M46.18 51.62L53.87 70.39M32.29 71.33L53.87 70.39M53.87 70.39L68.59 45.02M68.59 45.02L77.52 66.71M53.87 70.39L77.52 66.71M68.59 45.02L100 61.29M77.52 66.71L100 61.29M24.04 84.67L32.29 71.33M0 71.27L24.04 84.67M0 80.3L24.04 84.67M24.04 84.67L53.87 70.39M53.87 70.39L58.46 86.11M24.04 84.67L58.46 86.11M71.81 88.78L77.52 66.71M53.87 70.39L71.81 88.78M58.46 86.11L71.81 88.78M77.52 66.71L100 81.12M71.81 88.78L100 81.12M19.58 100L24.04 84.67M0 80.3L19.58 100M43.58 100L58.46 86.11M24.04 84.67L43.58 100M43.58 100L71.81 88.78M71.81 88.78L76.35 100M76.35 100L100 81.12';
+  // nome no filtro: [classe, chave, sigla]
   const RARAS = {
-    'Estilhaçada': ['shattered', 'shard', 'SHARD', 'fotoCorrompida'],
-    'Holográfica': ['holographic', 'holo', 'HOLO', 'fotoHolo'],
-    'Lenticular': ['lenticular', 'lent', 'LENT', null],
-    'Natal': ['christmas', 'nat', 'NAT', 'fotoNatal'],
+    'Estilhaçada': ['shattered', 'shard', 'SHARD'],
+    'Holográfica': ['holographic', 'holo', 'HOLO'],
+    'Lenticular': ['lenticular', 'lent', 'LENT'],
+    'Pixelada': ['pixel', 'pix', 'PIXEL'],
+    'Finalização corrompida': ['inverted', 'inv', 'COR'],
+    'Prismática': ['prismatic', 'prism', 'PRISM'],
+    'Halloween': ['halloween', 'hal', 'HAL'],
+    'Natal': ['christmas', 'nat', 'NAT'],
   };
-  const ROMANOS = ['I', 'II', 'III', 'IV', 'V', 'VI'];
-  const estiloDoFiltro = (caixa) => {
-    const ligada = [...caixa.querySelectorAll('.donos__filtros .ficha[aria-pressed="true"]')].map((b) => b.textContent.trim())
-      .find((t) => RARAS[t] || ROMANOS.includes(t.replace(/^Nível /, '')));
-    return ligada || '';
-  };
-  const noEstilo = (grande, estiloDela, carta) => {
+  const ROMANOS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+  // Os botões de nível e raridade do filtro: o jogo só põe os que existem entre os donos.
+  const fichasDeEstilo = (caixa) => [...caixa.querySelectorAll('.donos__filtros .ficha')].map((b) => ({ b, nome: b.textContent.trim() }))
+    .filter(({ nome }) => RARAS[nome] || (nome.startsWith('Nível ') && ROMANOS.includes(nome.slice(6))));
+  const ligada = ({ b }) => b.getAttribute('aria-pressed') === 'true';
+  const noEstilo = (grande, estiloDela, repetir = false) => {
     const rara = RARAS[estiloDela], nivel = ROMANOS.indexOf(estiloDela.replace(/^Nível /, '')) + 1;
     const modelo = grande.querySelector('.tcg-card');
-    if (!modelo || modelo.classList.contains('tcg-lvl-' + (rara ? rara[1] : nivel))) return null; // já é a carta escolhida
+    if (!modelo || (!repetir && modelo.classList.contains('tcg-lvl-' + (rara ? rara[1] : nivel)))) return null; // já é a carta escolhida
     const copia = grande.cloneNode(true), c = copia.querySelector('.tcg-card');
-    for (const x of copia.querySelectorAll('.clk-selo, .tcg-card__shards, .tcg-card__pisca, .tcg-card__foil, .tcg-badge--foil, .tcg-badge--id, .tcg-badge--novo')) x.remove();
+    // fica só o que toda carta tem; o resto é enfeite do estilo dela
+    for (const x of copia.querySelectorAll('.clk-selo')) x.remove();
+    for (const x of [...c.children]) if (!x.matches('.tcg-card__art, .tcg-card__corners, .tcg-card__crest, .tcg-card__ring, .tcg-badge--logo, .tcg-badge--name, .tcg-badge--level')) x.remove();
+    for (const x of c.querySelectorAll('.tcg-card__art > *')) if (!x.matches('.tcg-card__img--a, .tcg-card__shade')) x.remove();
+    c.removeAttribute('style'); // a inclinação do mouse
+    const img = c.querySelector('.tcg-card__img--a');
+    if (!img) return null; // imagens escondidas
+    img.classList.add('is-carregada');
     const fx = [];
     for (let i = 2; i <= (rara ? 5 : nivel); i++) fx.push('tcg-fx-' + i);
     if (rara) fx.push('tcg-fx-' + rara[1]);
@@ -3277,13 +3316,102 @@
     if (estiloDela === 'Natal' && anel) {
       anel.insertAdjacentHTML('afterend', '<div class="tcg-card__pisca"><i class="tcg-card__luzes tcg-card__luzes--a"></i><i class="tcg-card__luzes tcg-card__luzes--b"></i></div>');
     }
-    const foto = rara && rara[3] && carta[rara[3]], img = c.querySelector('img[src*="/images/"]');
-    if (foto && img) img.src = foto;
+    if (estiloDela === 'Pixelada' && arte) {
+      // a mesma foto, já na tela, desenhada em 56 x 87 pontos
+      const de = grande.querySelector('.tcg-card__img--a'), tela = document.createElement('canvas');
+      tela.width = 56; tela.height = 87;
+      tela.className = 'tcg-card__pixel tcg-card__pixel--base';
+      const pintar = () => {
+        const w = de.naturalWidth, h = de.naturalHeight, k = Math.max(56 / w, 87 / h);
+        if (w) tela.getContext('2d').drawImage(de, (56 - w * k) / 2, (87 - h * k) / 2, w * k, h * k);
+      };
+      if (de.complete) pintar(); else de.addEventListener('load', pintar, { once: true });
+      img.after(tela);
+      arte.insertAdjacentHTML('afterend', '<div class="tcg-card__tela"></div>');
+    }
     return copia;
+  };
+  const miniaturas = (nomes, grande, aoClicar) => {
+    // os níveis ficam fechados atrás de um botão; as raras, à mostra
+    const paleta = document.createElement('div'), abrir = document.createElement('button');
+    const [niveis, raras] = [0, 1].map(() => { const g = document.createElement('div'); g.className = 'clk-estilos'; return g; });
+    paleta.className = 'clk-paleta';
+    abrir.type = 'button';
+    abrir.className = 'clk-niveis';
+    abrir.textContent = 'Níveis';
+    abrir.setAttribute('aria-expanded', 'false');
+    niveis.hidden = true;
+    abrir.addEventListener('click', () => {
+      niveis.hidden = !niveis.hidden;
+      abrir.setAttribute('aria-expanded', String(!niveis.hidden));
+      posicionarAbertas();
+    });
+    for (const nome of nomes) {
+      const copia = noEstilo(grande, nome, true);
+      if (!copia) continue;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.title = nome;
+      b.setAttribute('aria-label', nome);
+      b.setAttribute('aria-pressed', 'false');
+      copia.hidden = false; // a carta escolhida pode estar escondida pelo destaque
+      b.append(copia);
+      b.addEventListener('click', () => aoClicar(nome));
+      (RARAS[nome] ? raras : niveis).append(b);
+    }
+    if (niveis.children.length) paleta.append(abrir, niveis);
+    if (raras.children.length) paleta.append(raras);
+    return paleta.children.length ? paleta : null;
+  };
+  const criarLado = (caixa, id, nome) => {
+    const lado = document.createElement('aside');
+    lado.className = 'clk-lado';
+    lado.dataset.carta = id;
+    lado.dataset.destaque = '';
+    lado.setAttribute('aria-label', nome);
+    for (const tipo of ['pointerdown', 'mousedown', 'click']) lado.addEventListener(tipo, (ev) => ev.stopPropagation());
+    caixa.parentElement.appendChild(lado);
+    tamanhoDaJanela.observe(caixa);
+    caixa.addEventListener('animationend', posicionarAbertas); // a janela entra com animação
+    return lado;
+  };
+  const marcarEstilo = (lado, nome) => {
+    const abrir = lado.querySelector('.clk-niveis'), rotulo = /^Nível /.test(nome) ? 'Níveis · ' + nome.slice(6) : 'Níveis';
+    if (abrir && abrir.textContent !== rotulo) abrir.textContent = rotulo; // com o menu fechado, diz qual está escolhido
+    for (const m of lado.querySelectorAll('.clk-estilos > button')) {
+      const valor = String(m.title === nome);
+      if (m.getAttribute('aria-pressed') !== valor) m.setAttribute('aria-pressed', valor);
+    }
+  };
+  // Carta aberta: a escolhida já está grande na janela, então aqui vão os estilos do jogo, pequenos, e o clicado em cima.
+  const TODOS_OS_NOMES = [...ROMANOS.map((r) => 'Nível ' + r), ...Object.keys(RARAS)];
+  const examinarEstilos = (caixa) => {
+    let lado = caixa.parentElement.querySelector(':scope > .clk-lado');
+    const carta = todosOsEstilos() && cartaNoReact(caixa);
+    const grande = carta && caixa.querySelector('.carta--destaque');
+    const foto = grande && grande.querySelector('.tcg-card__img--a');
+    const id = foto && String(carta.id || carta.characterId) + '|' + chave(foto.src);
+    if (lado && lado.dataset.carta !== id) { lado.remove(); lado = null; }
+    if (!id || lado) return;
+    const aoClicar = (nome) => {
+      const novo = lado.dataset.destaque === nome ? '' : nome;
+      lado.dataset.destaque = novo;
+      lado.querySelector(':scope > .clk-destaque')?.remove();
+      const outra = novo && noEstilo(grande, novo, true);
+      if (outra) { outra.classList.add('clk-destaque'); lado.prepend(outra); }
+      marcarEstilo(lado, novo);
+      posicionarAbertas();
+      agendar(); // a faixa de números
+    };
+    const minis = miniaturas(TODOS_OS_NOMES, grande, aoClicar);
+    if (!minis) return;
+    lado = criarLado(caixa, id, 'Estilos de ' + carta.nome);
+    lado.append(minis);
   };
   function examinarLado() {
     if (desligadaAqui()) return;
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
+      if (caixa.parentElement.matches('.detalhe')) { examinarEstilos(caixa); continue; }
       let lado = caixa.parentElement.querySelector(':scope > .clk-lado');
       const carta = cartaDoLado(caixa);
       const id = carta && String(carta.id || carta.characterId);
@@ -3292,24 +3420,32 @@
       if (!lado) {
         const grande = cartaGrande(carta);
         if (!grande) continue;
-        lado = document.createElement('aside');
-        lado.className = 'clk-lado';
-        lado.dataset.carta = id;
-        lado.dataset.estilo = '';
-        lado.setAttribute('aria-label', carta.nome);
-        for (const tipo of ['pointerdown', 'mousedown', 'click']) lado.addEventListener(tipo, (ev) => ev.stopPropagation());
+        lado = criarLado(caixa, id, carta.nome);
         lado.append(grande);
-        caixa.parentElement.appendChild(lado);
-        tamanhoDaJanela.observe(caixa);
-        caixa.addEventListener('animationend', posicionarAbertas); // a janela entra com animação
       }
-      // embaixo da carta escolhida, a mesma no estilo do filtro ligado
-      const estiloDela = estiloDoFiltro(caixa);
-      if (lado.dataset.estilo === estiloDela) continue;
-      lado.dataset.estilo = estiloDela;
-      if (lado.children[1]) lado.children[1].remove();
-      const outra = estiloDela && noEstilo(lado.firstElementChild, estiloDela, carta);
-      if (outra) lado.append(outra);
+      // Todos os estilos, pequenos, embaixo; o do filtro ligado toma o lugar da carta escolhida, no espaço maior.
+      // Com a opção desligada, só o do filtro, grande, embaixo da carta escolhida.
+      const fichas = fichasDeEstilo(caixa), todos = todosOsEstilos(), escolhida = lado.firstElementChild;
+      const doFiltro = fichas.find(ligada);
+      const lista = todos ? fichas.map((x) => x.nome).join('|') : '';
+      if ((lado.dataset.estilos || '') !== lista) {
+        lado.dataset.estilos = lista;
+        lado.querySelector(':scope > .clk-paleta')?.remove();
+        const minis = todos && miniaturas(fichas.map((x) => x.nome), escolhida, (nome) => {
+          const x = fichasDeEstilo(caixa).find((y) => y.nome === nome); // clicar aqui é clicar no botão do filtro do jogo
+          if (x) x.b.click();
+        });
+        if (minis) lado.append(minis);
+      }
+      const destaque = doFiltro ? (todos ? 'no lugar|' : 'embaixo|') + doFiltro.nome : '';
+      if (lado.dataset.destaque !== destaque) {
+        lado.dataset.destaque = destaque;
+        lado.querySelector(':scope > .clk-destaque')?.remove();
+        const outra = doFiltro && noEstilo(escolhida, doFiltro.nome, todos);
+        if (outra) { outra.classList.add('clk-destaque'); outra.hidden = false; escolhida.after(outra); }
+        escolhida.hidden = todos && !!outra;
+      }
+      marcarEstilo(lado, doFiltro ? doFiltro.nome : '');
     }
     if (document.querySelector('.clk-lado')) posicionarAbertas();
   }
