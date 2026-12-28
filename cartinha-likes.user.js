@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.65
-// @novidade     Propostas em aberto: o painel conta também as cartas escondidas no "+6" da troca.
+// @version      3.66
+// @novidade     Propostas em aberto também ao abrir uma carta, botão de quem quer o personagem em Girar cartas, e menu da extensão separado por assunto, com a opção de 2 perfis por linha em Quem quer.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -25,11 +25,12 @@
   // ---------- opções no menu do Tampermonkey (ficam salvas no próprio Tampermonkey) ----------
   // 1) desligar o script numa tela do site (ex. /trocas, /desejos): lá não busca nada nem mostra selo
   // 2) selos na janela de montar a troca ("Propor troca"), onde o jogo passou a mostrar os números
-  // 3) média de preço (em selinhos) dos personagens no Leilão
-  // 4) estilo do selo: novo (ícones e fonte do jogo) ou antigo (emojis)
-  // 5) avisos do jogo no topo da tela; começa desligada (ficam embaixo, como o jogo põe)
-  // 6) em "Quem tem", clicar na pessoa já abre a tela de troca; desligada, o clique só abre a linha, como no jogo
-  // 7) avisos enxutos: a pilha com cada aviso em duas linhas, que abre no completo com o mouse em cima; começa desligada
+  // 3) estilo do selo: novo (ícones e fonte do jogo) ou antigo (emojis)
+  // 4) avisos do jogo no topo da tela; começa desligada (ficam embaixo, como o jogo põe)
+  // 5) em "Quem tem", clicar na pessoa já abre a tela de troca; desligada, o clique só abre a linha, como no jogo
+  // 6) avisos enxutos: a pilha com cada aviso em duas linhas, que abre no completo com o mouse em cima; começa desligada
+  // 7) propostas em aberto ao lado da janela da carta aberta
+  // 8) "Quem quer" larga, com 2 pessoas por linha; começa desligada
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
@@ -48,7 +49,9 @@
 
   const atalhoTroca = () => gmLer('atalhoTroca', true) !== false;
 
-  const mediaNoLeilao = () => gmLer('mediaNoLeilao', true) !== false;
+  const quemQuerLarga = () => gmLer('quemQuerLarga', false) === true;
+
+  const propostasNaCarta = () => gmLer('propostasNaCarta', true) !== false;
 
   // A marca no <html> liga o CSS que leva os avisos do jogo para o topo.
   const avisosNoTopo = () => gmLer('avisosNoTopo', false) === true;
@@ -138,7 +141,32 @@
     if (!temMenu) return;
     if (typeof GM_unregisterMenuCommand === 'function') for (const id of menuIds) GM_unregisterMenuCommand(id);
     menuIds = [];
-    // Da mais nova para a mais antiga: opção nova entra sempre no topo.
+    // O menu do Tampermonkey não tem grupos: o título é um item que não faz nada e nem fecha o menu.
+    const grupo = (nome) => menuIds.push(GM_registerMenuCommand(`━━  ${nome}  ━━`, () => {}, { autoClose: false }));
+    // Em cada grupo, da mais nova para a mais antiga: opção nova entra sempre no topo do grupo dela.
+    grupo('TROCAS');
+    menuIds.push(GM_registerMenuCommand(quemQuerLarga()
+      ? 'Quem quer: 2 perfis por linha ✓  (desligar)'
+      : 'Quem quer: 2 perfis por linha — desligado  (ligar)', () => {
+      gmGravar('quemQuerLarga', !quemQuerLarga());
+      montarMenu();
+      porCss();
+      alargarQuemQuer();
+    }));
+    menuIds.push(GM_registerMenuCommand(propostasNaCarta()
+      ? 'Propostas em aberto ao abrir uma carta ✓  (desligar)'
+      : 'Propostas em aberto ao abrir uma carta — desligado  (ligar)', () => {
+      gmGravar('propostasNaCarta', !propostasNaCarta());
+      montarMenu();
+      agendar();
+    }));
+    menuIds.push(GM_registerMenuCommand(atalhoTroca()
+      ? 'Quem tem: clicar na pessoa abre a troca ✓  (desligar)'
+      : 'Quem tem: clicar na pessoa abre a troca — desligado  (ligar)', () => {
+      gmGravar('atalhoTroca', !atalhoTroca());
+      montarMenu();
+    }));
+    grupo('AVISOS');
     menuIds.push(GM_registerMenuCommand(avisosEnxutos()
       ? 'Avisos enxutos, em duas linhas ✓  (voltar aos completos)'
       : 'Avisos enxutos, em duas linhas — desligado  (ligar)', () => {
@@ -146,12 +174,6 @@
       montarMenu();
       aplicarAvisosNoTopo();
       pilha.arrumar();
-    }));
-    menuIds.push(GM_registerMenuCommand(atalhoTroca()
-      ? 'Quem tem: clicar na pessoa abre a troca ✓  (desligar)'
-      : 'Quem tem: clicar na pessoa abre a troca — desligado  (ligar)', () => {
-      gmGravar('atalhoTroca', !atalhoTroca());
-      montarMenu();
     }));
     menuIds.push(GM_registerMenuCommand(avisosNoTopo()
       ? 'Avisos do jogo no topo da tela ✓  (voltar para baixo)'
@@ -161,6 +183,7 @@
       aplicarAvisosNoTopo();
       pilha.arrumar();
     }));
+    grupo('SELOS NAS CARTAS');
     menuIds.push(GM_registerMenuCommand(estilo === 'antigo'
       ? 'Estilo do selo: antigo ✓  (mudar para o novo)'
       : 'Estilo do selo: novo ✓  (mudar para o antigo)', () => {
@@ -169,14 +192,6 @@
       montarMenu();
       redesenharTodos();
     }));
-    menuIds.push(GM_registerMenuCommand(mediaNoLeilao()
-      ? 'Leilão: mediana em selinhos ✓  (desligar)'
-      : 'Leilão: mediana em selinhos — desligada  (ligar)', () => {
-      gmGravar('mediaNoLeilao', !mediaNoLeilao());
-      montarMenu();
-      if (!mediaNoLeilao()) tirarMedias();
-      agendar();
-    }));
     menuIds.push(GM_registerMenuCommand(seloNaTroca()
       ? 'Selo na lista de cartas da troca ✓  (desligar)'
       : 'Selo na lista de cartas da troca — desligado  (ligar)', () => {
@@ -184,6 +199,7 @@
       montarMenu();
       aplicarSeloNaTroca();
     }));
+    grupo('GERAL');
     const tela = telaAtual();
     menuIds.push(GM_registerMenuCommand(desligadaAqui()
       ? `Ligar nesta tela (${tela})  — está desligada`
@@ -1020,7 +1036,7 @@
   const mostrarMedia = (pai, classe, l, html, precisa, nota) => {
     porMedia(pai, classe, html(l));
     lerVendas(l.cid).then(() => {
-      if (!pai.isConnected || !mediaNoLeilao() || desligadaAqui() || !precisa()) return;
+      if (!pai.isConnected || desligadaAqui() || !precisa()) return;
       if (faltaBuscar(l)) buscarVendas(l, precisa, nota);
       porMedia(pai, classe, html(l));
     });
@@ -1090,7 +1106,6 @@
     }
     for (const v of vagasNaTela) if (!v.isConnected) { vagasNaTela.delete(v); olheiroDeVagas.unobserve(v); }
     examinarMeusLances();
-    if (!mediaNoLeilao()) return;
     for (const v of emOrdem()) {
       const preco = v.querySelector('.disputa .moedas'); // leilão por cartas não tem preço em selinhos
       const vaga = v.closest('.vaga');
@@ -1098,7 +1113,7 @@
       const valor = numeroDe(preco);
       const quem = v.querySelector('.leilao-vaga__quem > span:not(.avatar)');
       const vendedor = quem && quem.textContent.trim();
-      const precisa = () => mediaNoLeilao() && vagasNaTela.has(v) && v.isConnected && acabaLogo(v);
+      const precisa = () => vagasNaTela.has(v) && v.isConnected && acabaLogo(v);
       const l = leilaoDe(vaga.querySelector('img[src*="/images/"]'), valor, (n) => n === vendedor);
       if (l) vaga.dataset.clkLeilao = l.id; else delete vaga.dataset.clkLeilao;
       if (!acabaLogo(v)) {
@@ -1123,7 +1138,7 @@
     if (pilulas && !acabaLogo(pilulas)) {
       for (const el of document.querySelectorAll('.leilao-detalhe .clk-media:is(.clk-media--janela,.clk-media--nivel1)')) el.remove();
     } else if (pilulas && /Por selinhos/.test(pilulas.textContent)) {
-      const precisa = () => mediaNoLeilao() && lado.isConnected && acabaLogo(pilulas);
+      const precisa = () => lado.isConnected && acabaLogo(pilulas);
       const img = lado.closest('.leilao-detalhe').querySelector('.leilao-detalhe__carta img[src*="/images/"]');
       const topo = numeroDe(lado.querySelector('.lances__item:not(.is-anulado) .moedas'));
       const clicado = leiloes.get(ultimoAberto);
@@ -1186,7 +1201,7 @@
     const modos = document.querySelector('.leiloar__modos');
     const lance = modos && modos.parentElement.querySelector(':scope > .leiloar__lance'); // só existe em "Por selinhos"
     if (!lance) return;
-    const carta = mediaNoLeilao() && cartaDaJanela(modos);
+    const carta = cartaDaJanela(modos);
     if (!carta) { const velho = lance.querySelector(':scope > .clk-media--leiloar'); if (velho) velho.remove(); return; }
     // Nesta janela o jogo chama a carta comum de "standard" e dá nível 1 aos acabamentos especiais; no Leilão são "normal" e 0
     const comum = !carta.variant || carta.variant === 'standard';
@@ -1194,7 +1209,7 @@
       cid: carta.characterId, nome: carta.nome, wid: carta.obraId, aberto: false, lance: 0, validade: TTL_LEILOAR,
       versao: versaoDe({ finish: comum ? 'normal' : carta.variant, level: comum ? carta.level : 0, foil: carta.foil }),
     };
-    mostrarMedia(lance, 'clk-media--leiloar', l, htmlDoLeiloar, () => mediaNoLeilao() && lance.isConnected, () => 9);
+    mostrarMedia(lance, 'clk-media--leiloar', l, htmlDoLeiloar, () => lance.isConnected, () => 9);
   };
 
   // ---------- pilha de avisos ----------
@@ -1713,7 +1728,7 @@
       const htmlExtras = () => {
         const partes = [];
         if (meuLance) partes.push(`<span>Seu lance: ${selinhos(meuLance)}</span>`);
-        if (leilao && leilao.modo === 'coins' && mediaNoLeilao()) {
+        if (leilao && leilao.modo === 'coins') {
           const r = resumoDe(leilao);
           partes.push(`<span>Mediana: ${r ? selinhos(r.mediana) + (lanceEmDia ? etiqueta({ ...leilao, aberto: true }, r, true).replace('>≈<', '>≈ na média<') : '') : semMedia({ ...leilao, grade: true })}</span>`);
         }
@@ -1729,7 +1744,7 @@
         const venda = !lanceEmDia && leilao && ((vendas.get(leilao.cid) || {}).lista || []).find((v) => v.id === id);
         if (venda) escrever(leilao.nome, leilao.foto, venda.preco, true);
         pintarExtras();
-        if (!leilao || leilao.modo !== 'coins' || !mediaNoLeilao()) return;
+        if (!leilao || leilao.modo !== 'coins') return;
         const l = { ...leilao, grade: true }; // como na grade: com 5 vendas da versão já basta
         if (!faltaBuscar(l)) return;
         // aviso segurado: depois de 5 s, as vendas que já chegaram bastam
@@ -1963,6 +1978,12 @@
     /* "Quem quer" e "Quem tem": pessoa aberta fora da tela não é desenhada nem recalculada. Sem isto, com muitas
        abertas, cada selo ou imagem nova refazia a conta da janela inteira. O "auto" guarda a altura de quem já apareceu. */
     .donos__item.is-aberto{content-visibility:auto;contain-intrinsic-height:auto 460px}
+    /* "Quem quer" larga (opção): 2 pessoas por linha. A largura deixa lugar para a carta e para o painel, um de cada lado. */
+    @media (min-width:720px){
+      .modal__caixa[data-clk-larga]{--largura:clamp(660px,100vw - 560px,820px)!important}
+      .modal__caixa[data-clk-larga] .donos{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+      .modal__caixa[data-clk-larga] .donos>:not(.donos__item){grid-column:1/-1}
+    }
     /* Selos do jogo no canto da carta, com fundo colorido: ✓ de "Você tem este personagem" e coração da lista de desejos */
     :is(.mini-selos__tenho,.vaga__voce-tem){background:#1b8f5a;border-color:#ffffff59;color:#fff}
     .mini-selos__desejo{background:#ff5c8a;border-color:#ffffff59;color:#a3123f}
@@ -2153,6 +2174,8 @@
     .clk-abertas{position:fixed;box-sizing:border-box;display:grid;gap:10px;align-content:start;overflow-y:auto;padding:16px;
       border:1px solid var(--linha-forte);border-radius:20px;background:var(--painel);color:var(--tinta);font-size:13px;cursor:default}
     .clk-abertas[hidden]{display:none}
+    /* outra janela aberta por cima da carta: o painel dela sairia por trás */
+    .modal.detalhe:has(~.modal)>.clk-abertas{display:none}
     .clk-abertas h3{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0;font-size:15px;font-weight:700}
     .clk-abertas h3>span:last-child{flex:none;font-size:13px;font-weight:500;color:var(--tinta-2)}
     /* verde: proposta minha; azul: proposta que me fizeram */
@@ -2752,12 +2775,14 @@
   // "Inverter a ordem", do jogo, vale aqui também. Cada coleção aberta tem o seu botão, ao lado do nome, e o seu inverter.
   // No Catálogo o botão fica junto dos filtros do jogo, e para nas primeiras MAXIMO_CATALOGO cartas: um formato inteiro tem milhares.
   const NA_COLECAO = /^\/colecao/, NO_CATALOGO = /^\/catalogo/;
+  const COM_BARRA = /^\/(colecao|troca-3)/; // Coleção e "Girar cartas (3 por 1)": a mesma barra de ordem
   const MAXIMO_CATALOGO = 1000;
   const INTERVALO_ORDEM = 1500;  // entre um pedido de mais cartas e outro
   const ROTULO_ORDEM = 'Todas juntas, os personagens que mais gente quer primeiro';
   const ICONE_ORDEM = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
     + '<path d="M9.5 11a3.6 3.6 0 1 0 0-7.2 3.6 3.6 0 0 0 0 7.2z"></path><path d="M2.5 20a7 7 0 0 1 8-6.4"></path>'
     + '<path d="M17 21s-4.8-2.8-4.8-6.2a2.6 2.6 0 0 1 4.8-1.4 2.6 2.6 0 0 1 4.8 1.4C21.8 18.2 17 21 17 21z"></path></svg>';
+  const DO_CORACAO = /mais gente quer|mais procuradas/; // o botão do coração do jogo, na Coleção e no Girar
   const ROTULO_PASTA = 'Os personagens que mais gente quer primeiro';
   const ICONE_INVERTER = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
     + '<path d="M7 20V4M3.5 7.5L7 4l3.5 3.5M17 4v16M13.5 16.5L17 20l3.5-3.5"></path></svg>';
@@ -2765,7 +2790,7 @@
   const ordens = new Map();
   let relogioDaOrdem = null, vigiaDaOrdem = null;
 
-  const barraDaOrdem = () => NA_COLECAO.test(location.pathname) ? document.querySelector('.tela .filtros .lista-acoes__modo')
+  const barraDaOrdem = () => COM_BARRA.test(location.pathname) ? document.querySelector('.tela .filtros .lista-acoes__modo')
     : NO_CATALOGO.test(location.pathname) && document.querySelector('.tela > .filtros .catalogo-filtros');
   const partesDaLista = (dono) => {
     const corpo = dono === 'tela' ? document.querySelector('.tela') : dono.querySelector(':scope > .obra__corpo');
@@ -2866,8 +2891,8 @@
   const ligarOrdem = (barra) => {
     if (NO_CATALOGO.test(location.pathname)) { ligarLista('tela'); return; }
     // separadas por obra não há uma lista só para ordenar: passa antes para a ordem do coração do jogo
-    if (!gradeDaOrdem() || barra.querySelector('button[aria-pressed="true"][title*="por obra"], .lista-acoes__duplo')) {
-      const coracao = [...barra.children].find((x) => /mais gente quer/.test(x.title));
+    if (!gradeDaOrdem() || barra.querySelector('button[aria-pressed="true"][title*="por obra" i], .lista-acoes__duplo')) {
+      const coracao = [...barra.children].find((x) => DO_CORACAO.test(x.title));
       if (coracao) coracao.click();
     }
     ligarLista('tela');
@@ -2940,7 +2965,7 @@
       if (b !== barra.lastElementChild) barra.append(b); // os do jogo aparecem e somem; o nosso fica no fim
       b.hidden = !gradeDaOrdem() && !ordens.has('tela'); // sem busca nem obra escolhida não há o que ordenar
     } else if (!b) {
-      const coracao = [...barra.children].find((x) => /mais gente quer/.test(x.title));
+      const coracao = [...barra.children].find((x) => DO_CORACAO.test(x.title));
       if (!coracao) return;
       b = document.createElement('button');
       b.type = 'button';
@@ -2963,7 +2988,7 @@
   }, true);
 
   // ---------- propostas em aberto das cartas escolhidas ----------
-  // Painel à direita da janela de troca e da "Quem quer". As trocas rápidas (counter_only) ficam de fora: são só um
+  // Painel à direita da janela de troca, da "Quem quer" e da carta aberta. As trocas rápidas (counter_only) ficam de fora: são só um
   // pedido, ninguém ofereceu carta. 1 busca por janela aberta, na primeira carta escolhida.
   const LARGURA_ABERTAS = 360, MINIMO_ABERTAS = 240, FOLGA_ABERTAS = 16;
   const LARGURA_LADO = 250, MINIMO_LADO = 110; // a carta de "Quem quer"
@@ -3011,8 +3036,7 @@
   }
   // "Quem quer" é de um personagem, não de uma cópia. O código dele está na carta que o React do jogo passou à janela;
   // na "Quem quer" de uma obra inteira não há personagem, e o painel não aparece.
-  const cartaDeQuemQuer = (caixa) => {
-    if (!/^\s*Quem quer/.test(caixa.textContent)) return null;
+  const cartaNoReact = (caixa) => {
     const nome = Object.keys(caixa).find((n) => n.startsWith('__reactFiber$'));
     for (let f = nome && caixa[nome], n = 0; f && n < 15; f = f.return, n++) {
       const p = f.memoizedProps;
@@ -3021,7 +3045,20 @@
     }
     return null;
   };
-  const personagemDeQuemQuer = (caixa) => {
+  const cartaDeQuemQuer = (caixa) => /^\s*Quem quer/.test(caixa.textContent) ? cartaNoReact(caixa) : null;
+  function alargarQuemQuer() {
+    const ligada = quemQuerLarga() && !desligadaAqui();
+    for (const caixa of document.querySelectorAll('.modal__caixa')) {
+      const larga = ligada && /^\s*Quem quer/.test(caixa.textContent);
+      if (caixa.hasAttribute('data-clk-larga') !== larga) caixa.toggleAttribute('data-clk-larga', larga);
+    }
+  }
+  const personagemDaJanela = (caixa) => {
+    // Carta aberta: a pessoa pode estar dando ou pedindo o personagem, então valem os dois lados.
+    if (caixa.parentElement.matches('.detalhe')) {
+      const carta = propostasNaCarta() && cartaNoReact(caixa);
+      return carta && carta.characterId ? [true, false].map((minha) => ({ cid: carta.characterId, minha })) : [];
+    }
     const carta = cartaDeQuemQuer(caixa);
     return carta ? [{ cid: carta.characterId || carta.id, minha: true }] : [];
   };
@@ -3127,7 +3164,7 @@
   const tirarAbertas = () => { for (const el of document.querySelectorAll('.clk-abertas, .clk-lado')) el.remove(); };
   const examinarAbertas = () => {
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
-      const escolhidas = caixa.querySelector('.resumo-troca') ? cartasEscolhidas(caixa) : personagemDeQuemQuer(caixa);
+      const escolhidas = caixa.querySelector('.resumo-troca') ? cartasEscolhidas(caixa) : personagemDaJanela(caixa);
       if (!escolhidas.length && !abertas.has(caixa)) continue;
       let a = abertas.get(caixa);
       if (!a) {
@@ -3140,6 +3177,7 @@
         const doJogo = Date.now() - pendentesDoJogo.em < 2 * 60 * 1000 && pendentesDoJogo.d;
         (doJogo ? Promise.resolve(doJogo) : pedirPendentes(caixa)).then((d) => {
           if (d === 'pulado' || !d) return;
+          if (!doJogo) guardarPendentes(d); // abrir várias cartas seguidas não pede a lista de novo
           a.trocas = [
             ...(d.sent || []).map((t) => ({ ...t, minha: true, dou: t.offered_cards || [], recebo: t.wanted_cards || [] })),
             ...(d.received || []).map((t) => ({ ...t, minha: false, dou: t.wanted_cards || [], recebo: t.offered_cards || [] })),
@@ -3268,7 +3306,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarOrdem(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarOrdem(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -3282,6 +3320,7 @@
     examinarLeiloar();
     examinarMemoria();
     examinarFiltro();
+    alargarQuemQuer();
     examinarAbertas();
     examinarLado();
     examinarOrdem();
@@ -3329,6 +3368,11 @@
       // já aqui, antes de a tela ser desenhada: um aviso segurado não chega a piscar
       if (!desligadaAqui() && ms.some((m) => [...m.addedNodes].some(ehAviso))) { porCss(); examinarAvisos(true); }
       if (!desligadaAqui() && ms.some((m) => [...m.addedNodes].some(ehDoJogo))) espelharAvisos();
+      // idem: a "Quem quer" já abre larga, em vez de crescer depois
+      if (ms.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && (n.matches('.modal') || n.querySelector('.modal'))))) {
+        porCss();
+        alargarQuemQuer();
+      }
       let novo = false;
       for (const m of ms) {
         const alvo = m.target;
