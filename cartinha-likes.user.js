@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.87
-// @novidade     O ícone amarelo de troca mostra em quantas propostas a carta está, sempre no topo dela. Quem quer com 2 perfis por linha: abrir um perfil não afasta mais os da outra coluna. Os previews da carta aberta ficam escondidos: o botão em cima da carta mostra. Ícone amarelo nas cartas que estão numa troca em aberto (as Trocas rápidas não contam). Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
+// @version      3.88
+// @novidade     Raio verde nas cartas das Trocas rápidas que você enviou, com o número de pessoas que ainda não responderam. O ícone amarelo de troca mostra em quantas propostas a carta está, sempre no topo dela. Quem quer com 2 perfis por linha: abrir um perfil não afasta mais os da outra coluna. Os previews da carta aberta ficam escondidos: o botão em cima da carta mostra. Ícone amarelo nas cartas que estão numa troca em aberto (as Trocas rápidas não contam). Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2334,8 +2334,10 @@
     .clk-media--historico{gap:10px;font-size:12px}
     .clk-etiqueta .moeda{flex:none;width:13px;height:13px;margin:0}
     /* carta numa proposta em aberto: sempre em cima à esquerda, ao lado do cadeado quando houver (embaixo cobriria o desenho da moldura) */
-    .vaga>.clk-em-troca{position:absolute;z-index:4;top:-6px;left:-6px;display:flex;align-items:center;gap:3px;box-sizing:border-box;height:28px;padding:0 8px 0 6px;
-      border:1.5px solid #e8930c;border-radius:99px;font-size:12px;line-height:1;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.85);color:#e8930c;cursor:pointer}
+    .vaga>.clk-em-troca{position:absolute;z-index:4;top:-6px;left:-6px;display:grid;justify-items:start;gap:3px;cursor:pointer}
+    .clk-em-troca>span{display:flex;align-items:center;gap:3px;box-sizing:border-box;height:28px;padding:0 8px 0 6px;border:1.5px solid;border-radius:99px;
+      font-size:12px;line-height:1;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.85);color:#e8930c}
+    .clk-em-troca>.clk-sinal-rapida{color:#a3c969}
     .vaga:has(>.vaga__cadeado)>.clk-em-troca{left:25px}
     .clk-em-troca .icone{width:15px;height:15px}
     .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
@@ -3555,12 +3557,14 @@
   ].filter((t) => !t.counter_only)
     .sort((x, y) => Date.parse(y.moved_at || y.created_at) - Date.parse(x.moved_at || x.created_at));
   // ---------- marca de troca nas cartas ----------
-  // O ícone amarelo que a tela de Trocas usa, nas cartas das outras telas que estão numa proposta em aberto (as Trocas rápidas não contam).
+  // O ícone amarelo que a tela de Trocas usa, nas cartas das outras telas que estão numa proposta em aberto. As Trocas rápidas não contam nele:
+  // as que você enviou têm o raio verde, com o número de pessoas que ainda não responderam, em qualquer versão do personagem.
   // Nas suas cartas, só a versão que você dá; no Catálogo, nos desejos e na coleção dos outros, o personagem, dos dois lados.
   // Sai da lista que o próprio jogo baixa e atualiza: nenhuma busca.
   const ICONE_TROCA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"></path></svg>';
+  const ICONE_RAPIDA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 3 5 13.500h6L10 21l8-10.500h-6z"></path></svg>';
   const AS_MINHAS = /^\/(colecao|troca-3|desmontar)/;
-  let emTroca = { d: null, dou: new Map(), recebo: new Map(), minhas: new Map(), todas: new Map() }; // personagem (ou personagem|versão) -> quantas propostas
+  let emTroca = { d: null, dou: new Map(), recebo: new Map(), minhas: new Map(), todas: new Map(), rapidas: new Map() }; // personagem (ou personagem|versão) -> quantas propostas
   const versaoSolta = (acabamento, nivel, foil) => {
     const comum = !acabamento || acabamento === 'standard' || acabamento === 'normal';
     return [comum ? 'normal' : acabamento, comum ? nivel || 1 : 0, foil ? 'foil' : ''].join('|');
@@ -3568,7 +3572,7 @@
   const lerEmTroca = () => {
     const d = pendentesDoJogo.d;
     if (emTroca.d === d) return;
-    emTroca = { d, dou: new Map(), recebo: new Map(), minhas: new Map(), todas: new Map() };
+    emTroca = { d, dou: new Map(), recebo: new Map(), minhas: new Map(), todas: new Map(), rapidas: new Map() };
     const somar = (mapa, chaves) => { for (const k of new Set(chaves)) mapa.set(k, (mapa.get(k) || 0) + 1); };
     const contar = (dou, recebo) => {
       somar(emTroca.dou, dou.map((c) => c.character_id));
@@ -3576,10 +3580,26 @@
       somar(emTroca.todas, [...dou, ...recebo].map((c) => c.character_id)); // o mesmo personagem dos dois lados é uma proposta só
       somar(emTroca.minhas, dou.map((c) => c.character_id + '|' + versaoSolta(c.finish, c.level, c.foil)));
     };
-    for (const t of d.sent || []) if (!t.counter_only) contar(t.offered_cards || [], t.wanted_cards || []);
+    for (const t of d.sent || []) {
+      if (t.counter_only) somar(emTroca.rapidas, (t.wanted_cards || []).map((c) => c.character_id)); // uma por pessoa
+      else contar(t.offered_cards || [], t.wanted_cards || []);
+    }
     for (const t of d.received || []) if (!t.counter_only) contar(t.wanted_cards || [], t.offered_cards || []);
   };
   const tirarEmTroca = () => { for (const el of document.querySelectorAll('.clk-em-troca')) el.remove(); };
+  const porSinal = (el, classe, icone, quantas, titulo) => {
+    let sinal = el.querySelector('.' + classe);
+    if (!quantas) { if (sinal) sinal.remove(); return; }
+    if (!sinal) {
+      sinal = document.createElement('span');
+      sinal.className = classe;
+      sinal.innerHTML = icone + '<b></b>';
+      if (classe === 'clk-sinal-troca') el.prepend(sinal); else el.append(sinal);
+    }
+    const numero = sinal.querySelector('b'), texto = num(quantas);
+    if (numero.textContent !== texto) numero.textContent = texto;
+    if (sinal.title !== titulo) sinal.title = titulo;
+  };
   const examinarEmTroca = () => {
     if (!pendentesDoJogo.d) return;
     lerEmTroca();
@@ -3589,19 +3609,18 @@
       const dou = (cid && (minhas ? emTroca.minhas.get(cid + '|' + versaoSolta(carta.variant, carta.level, carta.foil)) : emTroca.dou.get(cid))) || 0;
       const recebo = (cid && !minhas && emTroca.recebo.get(cid)) || 0;
       const frase = [dou && 'você dá em ' + plural(dou, 'proposta', 'propostas'), recebo && 'você recebe em ' + plural(recebo, 'proposta', 'propostas')].filter(Boolean).join(' e ');
+      const rapidas = (cid && emTroca.rapidas.get(cid)) || 0;
       let el = vaga.querySelector(':scope > .clk-em-troca');
-      if (!frase || vaga.querySelector('.vaga__em-troca')) { if (el) el.remove(); continue; } // o jogo já marcou
+      const normal = frase && !vaga.querySelector('.vaga__em-troca'); // o jogo já marcou
+      if (!normal && !rapidas) { if (el) el.remove(); continue; }
       if (!el) {
         el = document.createElement('span');
         el.className = 'clk-em-troca';
-        el.innerHTML = ICONE_TROCA + '<b></b>';
         el.addEventListener('click', () => vaga.querySelector('.vaga__abrir')?.click()); // é como clicar na carta
         vaga.append(el);
       }
-      const quantas = num(minhas ? dou : emTroca.todas.get(cid)), numero = el.querySelector('b');
-      if (numero.textContent !== quantas) numero.textContent = quantas;
-      const titulo = 'Em troca: ' + frase;
-      if (el.title !== titulo) el.title = titulo;
+      porSinal(el, 'clk-sinal-troca', ICONE_TROCA, normal && (minhas ? dou : emTroca.todas.get(cid)), 'Em troca: ' + frase);
+      porSinal(el, 'clk-sinal-rapida', ICONE_RAPIDA, rapidas, `Troca rápida enviada: ${plural(rapidas, 'pessoa ainda não respondeu', 'pessoas ainda não responderam')}`);
     }
   };
   const examinarAbertas = () => {
