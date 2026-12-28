@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.86
-// @novidade     O ícone amarelo de troca mostra em quantas propostas a carta está. Quem quer com 2 perfis por linha: abrir um perfil não afasta mais os da outra coluna. Os previews da carta aberta ficam escondidos: o botão em cima da carta mostra. Ícone amarelo nas cartas que estão numa troca em aberto (as Trocas rápidas não contam). Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
+// @version      3.87
+// @novidade     O ícone amarelo de troca mostra em quantas propostas a carta está, sempre no topo dela. Quem quer com 2 perfis por linha: abrir um perfil não afasta mais os da outra coluna. Os previews da carta aberta ficam escondidos: o botão em cima da carta mostra. Ícone amarelo nas cartas que estão numa troca em aberto (as Trocas rápidas não contam). Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2333,10 +2333,10 @@
     .clk-historico>header>button:hover{color:var(--tinta);background:var(--painel-2)}
     .clk-media--historico{gap:10px;font-size:12px}
     .clk-etiqueta .moeda{flex:none;width:13px;height:13px;margin:0}
-    /* carta numa proposta em aberto: embaixo à esquerda; onde o jogo põe o coração ali, em cima */
-    .vaga>.clk-em-troca{position:absolute;z-index:4;bottom:-6px;left:-6px;display:flex;align-items:center;gap:3px;box-sizing:border-box;height:28px;padding:0 8px 0 6px;
+    /* carta numa proposta em aberto: sempre em cima à esquerda, ao lado do cadeado quando houver (embaixo cobriria o desenho da moldura) */
+    .vaga>.clk-em-troca{position:absolute;z-index:4;top:-6px;left:-6px;display:flex;align-items:center;gap:3px;box-sizing:border-box;height:28px;padding:0 8px 0 6px;
       border:1.5px solid #e8930c;border-radius:99px;font-size:12px;line-height:1;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.85);color:#e8930c;cursor:pointer}
-    .vaga:has(.vaga__canto--coracao)>.clk-em-troca{bottom:auto;top:-6px}
+    .vaga:has(>.vaga__cadeado)>.clk-em-troca{left:25px}
     .clk-em-troca .icone{width:15px;height:15px}
     .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
     @keyframes clk-lendo{to{opacity:.3}}
