@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.96
-// @novidade     Nas cartas em troca, um ícone para cada versão pedida, lado a lado.
+// @version      3.97
+// @novidade     Na carta aberta, a mediana de cada tipo no Leilão; clique para ver as vendas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js

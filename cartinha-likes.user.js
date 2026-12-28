@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.96
-// @novidade     Nas cartas em troca, um ícone para cada versão pedida, lado a lado.
+// @version      3.97
+// @novidade     Na carta aberta, a mediana de cada tipo no Leilão; clique para ver as vendas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -1093,7 +1093,7 @@
     }
     if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
   };
-  const tirarMedias = () => { for (const el of document.querySelectorAll('.clk-media')) el.remove(); };
+  const tirarMedias = () => { for (const el of document.querySelectorAll('.clk-media, .clk-tipos')) { if (el.matches('.clk-tipos')) el.closest('.detalhe__miolo')?.style.removeProperty('padding-bottom'); el.remove(); } };
 
   const vagasVistas = new WeakSet();
   const vagasNaTela = new Set();
@@ -2372,6 +2372,24 @@
     .clk-historico h3>small{display:block;margin-top:2px;font-size:13px;font-weight:600;color:var(--tinta-2)}
     .clk-historico>header>button{flex:none;width:32px;height:32px;border:0;border-radius:8px;background:none;color:var(--tinta-2);font-size:22px;line-height:1;cursor:pointer}
     .clk-historico>header>button:hover{color:var(--tinta);background:var(--painel-2)}
+    .clk-tipos{display:grid;gap:5px;min-width:0;font-size:12.5px}
+    .clk-tipos.clk-solta{position:absolute;top:calc(100% + 12px);left:0;right:0}
+    .clk-tipos small{font-size:11px;font-weight:600;color:var(--tinta-2)}
+    .clk-tipos button>:is(b,small),.clk-tipos .moedas{display:inline-flex;align-items:center;line-height:1}
+    /* largura fixa: o martelinho, o número e o preço ficam em coluna de uma linha para a outra */
+    .clk-tipos button>.clk-n-vendas{flex:none;justify-content:space-between;gap:4px;width:34px;font-size:inherit;font-variant-numeric:tabular-nums}
+    .clk-tipos button .icone{flex:none;width:12px;height:12px}
+    .clk-tipos>div{display:grid;gap:3px;max-height:130px;overflow-y:auto;scrollbar-width:thin}
+    .clk-tipos button{display:flex;align-items:center;gap:6px;box-sizing:border-box;width:100%;height:26px;margin:0;padding:0 9px;border:1px solid var(--linha);border-radius:8px;
+      background:var(--painel-2);color:var(--tinta);font:600 12.5px/1 var(--fonte,"Outfit",system-ui,sans-serif);cursor:pointer;white-space:nowrap}
+    /* só o nome dos que não são de nível tem cor, a mesma dos ícones de proposta (.clk-tipo-…) */
+    .clk-tipos .clk-tipo-prism>span:first-child{color:transparent;background:linear-gradient(90deg,#ff5f6d,#ffc371,#f9f871,#47e5bc,#4fa7ff,#a66cff) text}
+    .clk-tipos button>b{color:var(--tinta)}
+    .clk-tipos button:hover{border-color:var(--tinta-2)}
+    .clk-tipos button.clk-desta{border-color:var(--marca)}
+    .clk-tipos button>span:first-child{margin-right:auto;overflow:hidden;text-overflow:ellipsis}
+    .clk-tipos .moedas{gap:4px;font-size:inherit}
+    .clk-tipos .moeda{flex:none;width:13px;height:13px;margin:0}
     .clk-media--historico{gap:10px;font-size:12px}
     .clk-etiqueta .moeda{flex:none;width:13px;height:13px;margin:0}
     /* carta numa proposta em aberto: sempre em cima à esquerda, ao lado do cadeado quando houver (embaixo cobriria o desenho da moldura) */
@@ -2381,14 +2399,14 @@
       font-size:12px;line-height:1;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.85);color:#e8930c}
     .clk-em-troca>.clk-sinal-troca{order:-1;position:relative}
     .clk-em-troca>.clk-sinal-troca.clk-tipo-normal{order:-2}
-    .clk-sinal-troca.clk-tipo-shard{color:#7cc8ee}
-    .clk-sinal-troca.clk-tipo-holo{color:#b9c1ea}
-    .clk-sinal-troca.clk-tipo-lent{color:#ec4899}
-    .clk-sinal-troca.clk-tipo-pix{color:#c8ff3d}
-    .clk-sinal-troca.clk-tipo-inv{color:#00f5d4}
+    :is(.clk-sinal-troca,.clk-tipos button).clk-tipo-shard{color:#7cc8ee}
+    :is(.clk-sinal-troca,.clk-tipos button).clk-tipo-holo{color:#b9c1ea}
+    :is(.clk-sinal-troca,.clk-tipos button).clk-tipo-lent{color:#ec4899}
+    :is(.clk-sinal-troca,.clk-tipos button).clk-tipo-pix{color:#c8ff3d}
+    :is(.clk-sinal-troca,.clk-tipos button).clk-tipo-inv{color:#00f5d4}
     .clk-em-troca>.clk-sinal-troca.clk-tipo-prism{color:#fff;border-color:transparent;background:linear-gradient(#111,#111) padding-box,conic-gradient(from 200deg,#ff5f6d,#ffc371,#f9f871,#47e5bc,#4fa7ff,#a66cff,#ff5f6d) border-box}
-    .clk-sinal-troca.clk-tipo-hal{color:#b45ce6}
-    .clk-sinal-troca.clk-tipo-nat{color:#ff5a5f}
+    :is(.clk-sinal-troca,.clk-tipos button).clk-tipo-hal{color:#b45ce6}
+    :is(.clk-sinal-troca,.clk-tipos button).clk-tipo-nat{color:#ff5a5f}
     .clk-sinal-troca>.clk-gorro{position:absolute;left:-6px;top:-12px;width:24px;height:18px;transform:rotate(-14deg);pointer-events:none}
     .clk-em-troca>.clk-sinal-rapida{color:#a3c969}
     .clk-em-troca>.clk-sinal-pedida{order:1}
@@ -3250,6 +3268,8 @@
   const ROTULO_PASTA_MEDIANA = 'As cartas de maior mediana no Leilão primeiro';
   const ICONE_MEDIANA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
     + '<path d="M4 20V13M10 20V9M16 20V4"></path><path d="M2.5 20h19"></path></svg>';
+  const ICONE_MARTELO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' // o do Leilão, no menu do jogo
+    + '<path d="M13.5 3.5l7 7M9.5 7.5l7 7M11.5 5.5l-4 4 7 7 4-4zM9.5 11.5 3 18l3 3 6.5-6.5M3 21.5h8"></path></svg>';
   const RELER_MEDIANAS = 5 * 60 * 1000;
   let medianas = new Map(), medianasEm = 0; // 'personagem|versão' -> {mediana, n}
   const lerMedianas = async () => {
@@ -3357,13 +3377,58 @@
     topo.append(titulo, fechar);
     el.append(topo, corpo);
     el.addEventListener('click', (ev) => { if (ev.target === el) el.close(); }); // fora do quadro
-    const h = { el, corpo, l: { cid: carta.characterId, nome: carta.nome, wid: carta.obraId, aberto: false, lance: 0, versao } };
-    el.addEventListener('close', () => { el.remove(); if (historico === h) historico = null; medianasEm = 0; }); // a etiqueta relê as vendas novas
+    const h = { el, corpo, l: { cid: carta.characterId || carta.id, nome: carta.nome, wid: carta.obraId, aberto: false, lance: 0, versao } };
+    // Esc fecha só o histórico: sem isto o jogo fecharia junto a carta aberta atrás
+    const segurarEsc = (ev) => { if (ev.key === 'Escape') ev.stopImmediatePropagation(); };
+    window.addEventListener('keydown', segurarEsc, true);
+    el.addEventListener('close', () => { window.removeEventListener('keydown', segurarEsc, true); el.remove(); if (historico === h) historico = null; medianasEm = 0; }); // a etiqueta relê as vendas novas
     historico = h;
     document.body.append(el);
     el.showModal();
     examinarHistorico();
   };
+  // Embaixo da carta aberta, a mediana de cada tipo dela vendido no Leilão (o da própria carta primeiro, em destaque; foil só se for o dela). Os números saem
+  // do arquivo do dia, sem busca; as vendas só são pedidas ao clicar. Aqui vale qualquer número de vendas, que vai escrito ao lado.
+  const examinarLeilaoDaCarta = () => {
+    const coluna = document.querySelector('.modal.detalhe .detalhe__miolo > .detalhe__carta');
+    if (!coluna) return;
+    if (Date.now() - medianasEm > RELER_MEDIANAS) lerMedianas().then(examinarLeilaoDaCarta, (e) => console.warn(e));
+    const miolo = coluna.parentElement, daJanela = () => cartaNoReact(coluna.closest('.modal__caixa') || coluna);
+    const carta = daJanela(), cid = carta && (carta.characterId || carta.id);
+    let lista = coluna.querySelector(':scope > .clk-tipos');
+    if (!cid || !medianas.size) { if (lista) lista.remove(); miolo.style.paddingBottom = ''; return; }
+    if (!lista) {
+      lista = document.createElement('div');
+      lista.className = 'clk-tipos';
+      lista.addEventListener('click', (ev) => {
+        const b = ev.target.closest('button'), aberta = b && daJanela();
+        if (aberta) abrirHistorico(aberta, b.dataset.versao);
+      });
+      coluna.append(lista); // no fim, para não atrapalhar o jogo
+    }
+    const daTela = versaoNaTela(carta);
+    const desta = /^normal\|(0|undefined)\|/.test(daTela) ? NIVEL_1 : daTela; // no Catálogo a carta pode vir sem nível
+    const comVendas = [...medianas.keys()].filter((k) => k.startsWith(cid + '|') && !k.endsWith('|foil')).map((k) => k.slice(cid.length + 1));
+    const lugar = (v) => { const [a, n, f] = v.split('|'); return (v === desta ? -1e3 : 0) + (a === 'normal' ? Number(n) * 2 : 100) + (f ? 1 : 0); };
+    const versoes = [...new Set([desta, NIVEL_1, ...comVendas])].sort((a, b) => lugar(a) - lugar(b) || a.localeCompare(b));
+    const html = `<small title="Últimos ${DIAS_VENDAS} dias, só leilões por selinhos">Mediana no Leilão</small><div>` + versoes.map((v) => {
+      const r = medianas.get(cid + '|' + v);
+      return `<button type="button" data-versao="${v}" class="clk-tipo-${tipoDaVersao(v)}${v === desta ? ' clk-desta' : ''}" title="Ver o histórico de vendas"><span>${nomeDaVersao(v)}</span>`
+        + (r ? `<b>${selinhos(r.mediana)}</b><small title="${r.n === 1 ? '1 venda' : r.n + ' vendas'}" class="clk-n-vendas">${ICONE_MARTELO}<span>${r.n}</span></small>` : '<small>sem vendas</small>') + '</button>';
+    }).join('') + '</div>';
+    if (lista.dataset.html !== html) { lista.dataset.html = html; lista.innerHTML = html; }
+    // Solta embaixo dos botões, para a carta e a janela ficarem como estão: a lista encolhe e rola. Só
+    // quando nem duas linhas cabem é que o fim da janela desce. Os 18 px são da margem de baixo da janela.
+    const lado = miolo.querySelector(':scope > .detalhe__lado'), empilhada = !!lado && lado.offsetTop >= coluna.offsetTop + coluna.offsetHeight;
+    lista.classList.toggle('clk-solta', !empilhada);
+    const folga = parseFloat(miolo.style.paddingBottom) || 0;
+    const sobra = miolo.offsetTop + miolo.offsetHeight - folga - coluna.offsetTop - coluna.offsetHeight + 18;
+    const linhas = lista.lastElementChild, altura = empilhada ? '' : Math.max(55, Math.min(130, sobra - 12 - (lista.offsetHeight - linhas.offsetHeight))) + 'px';
+    if (linhas.style.maxHeight !== altura) linhas.style.maxHeight = altura;
+    const falta = empilhada ? 0 : Math.max(0, Math.ceil(lista.offsetHeight + 12 - sobra));
+    if (falta !== folga) miolo.style.paddingBottom = falta ? falta + 'px' : '';
+  };
+  window.addEventListener('resize', () => { if (document.querySelector('.clk-tipos')) agendar(); });
   const MINIMO_VENDAS = 5; // com menos vendas que isso, a mediana não aparece nem conta na ordem
   const etiquetar = (vaga, html) => {
     let el = vaga.querySelector(':scope > .clk-etiqueta');
@@ -4517,6 +4582,7 @@
     examinarLeilao();
     examinarLeiloar();
     examinarHistorico();
+    examinarLeilaoDaCarta();
     examinarMemoria();
     examinarFiltro();
     examinarBusca();
