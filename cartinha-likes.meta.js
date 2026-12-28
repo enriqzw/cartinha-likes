@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.72
-// @novidade     Ao abrir uma carta, a Nível 1 aparece grande do lado esquerdo, com as raras em 2 colunas ao lado, para comparar as fotos.
+// @version      3.73
+// @novidade     Nova opção no menu do Tampermonkey, em Trocas: desligar os previews das cartas do lado esquerdo.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js

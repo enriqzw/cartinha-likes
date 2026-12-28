@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.72
-// @novidade     Ao abrir uma carta, a Nível 1 aparece grande do lado esquerdo, com as raras em 2 colunas ao lado, para comparar as fotos.
+// @version      3.73
+// @novidade     Nova opção no menu do Tampermonkey, em Trocas: desligar os previews das cartas do lado esquerdo.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -32,6 +32,7 @@
   // 7) propostas em aberto ao lado da janela da carta aberta
   // 8) "Quem quer" larga, com 2 pessoas por linha; começa desligada
   // 9) os estilos da carta à esquerda da carta aberta e da "Quem tem"; desligada, a "Quem tem" mostra só o do filtro ligado
+  // 10) os previews: tudo o que aparece à esquerda da carta aberta, da "Quem tem" e da "Quem quer"; desligada, a 9 nem aparece
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
@@ -49,6 +50,8 @@
   const seloNaTroca = () => gmLer('seloNaTroca', true) !== false;
 
   const atalhoTroca = () => gmLer('atalhoTroca', true) !== false;
+
+  const previews = () => gmLer('previews', true) !== false;
 
   const todosOsEstilos = () => gmLer('todosOsEstilos', true) !== false;
 
@@ -148,7 +151,14 @@
     const grupo = (nome) => menuIds.push(GM_registerMenuCommand(`━━  ${nome}  ━━`, () => {}, { autoClose: false }));
     // Em cada grupo, da mais nova para a mais antiga: opção nova entra sempre no topo do grupo dela.
     grupo('TROCAS');
-    menuIds.push(GM_registerMenuCommand(todosOsEstilos()
+    menuIds.push(GM_registerMenuCommand(previews()
+      ? 'Previews das cartas do lado esquerdo ✓  (desligar)'
+      : 'Previews das cartas do lado esquerdo — desligado  (ligar)', () => {
+      gmGravar('previews', !previews());
+      montarMenu();
+      agendar();
+    }));
+    if (previews()) menuIds.push(GM_registerMenuCommand(todosOsEstilos()
       ? 'Estilos da carta à esquerda (carta aberta e Quem tem) ✓  (desligar)'
       : 'Estilos da carta à esquerda (carta aberta e Quem tem) — desligado  (ligar)', () => {
       gmGravar('todosOsEstilos', !todosOsEstilos());
@@ -3644,6 +3654,7 @@
   };
   function examinarLado() {
     if (desligadaAqui()) return;
+    if (!previews()) { for (const el of document.querySelectorAll('.clk-lado')) el.remove(); return; }
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
       if (caixa.parentElement.matches('.detalhe')) { examinarEstilos(caixa); continue; }
       let lado = caixa.parentElement.querySelector(':scope > .clk-lado');
