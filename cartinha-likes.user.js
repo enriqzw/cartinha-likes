@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.63
-// @novidade     Propostas em aberto: o painel aparece também em Quem quer e não mostra mais as trocas rápidas.
+// @version      3.64
+// @novidade     Quem quer: a carta aparece grande do lado esquerdo, com a faixa de números dela.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2173,6 +2173,11 @@
     .clk-abertas__mais:hover>b{box-shadow:0 0 0 1px var(--tinta-2)}
     .clk-abertas .clk-abertas__menos{justify-self:start;padding:4px 0;font-size:12px;font-weight:600;color:var(--tinta-2)}
     .clk-abertas__menos:hover{color:var(--tinta)!important}
+    /* A carta de "Quem quer", grande, à esquerda da janela */
+    .clk-lado{position:fixed;width:250px;transform-origin:0 0;cursor:default}
+    .clk-lado[hidden]{display:none}
+    .clk-lado__foto{position:relative;overflow:hidden;border-radius:12px;box-shadow:0 0 0 1px var(--linha-forte)}
+    .clk-lado__foto>img{display:block;width:100%;aspect-ratio:5/7;object-fit:cover}
     /* Coleção em ordem de corações do personagem: ligada, a ordem do jogo fica apagada na barra */
     .lista-acoes__modo:has(>.clk-ordem[aria-pressed="true"])>button[aria-pressed="true"]:not(.clk-ordem,.lista-acoes__inverter){background:none;color:var(--tinta-3)}
     .lista-acoes__modo>.clk-ordem.clk-ordem{color:var(--marca)}
@@ -2961,6 +2966,7 @@
   // Painel à direita da janela de troca e da "Quem quer". As trocas rápidas (counter_only) ficam de fora: são só um
   // pedido, ninguém ofereceu carta. 1 busca por janela aberta, na primeira carta escolhida.
   const LARGURA_ABERTAS = 360, MINIMO_ABERTAS = 240, FOLGA_ABERTAS = 16;
+  const LARGURA_LADO = 250, MINIMO_LADO = 110; // a carta de "Quem quer"
   const abertas = new WeakMap(); // .modal__caixa -> { trocas, buscando, falhouEm, el, desenho, caixas }
 
   // O código da cópia é a "key" que o React do jogo dá ao botão. Se não der para ler, vale a foto.
@@ -2977,15 +2983,19 @@
     }));
   // "Quem quer" é de um personagem, não de uma cópia. O código dele está na carta que o React do jogo passou à janela;
   // na "Quem quer" de uma obra inteira não há personagem, e o painel não aparece.
-  const personagemDeQuemQuer = (caixa) => {
-    if (!/^\s*Quem quer/.test(caixa.textContent)) return [];
+  const cartaDeQuemQuer = (caixa) => {
+    if (!/^\s*Quem quer/.test(caixa.textContent)) return null;
     const nome = Object.keys(caixa).find((n) => n.startsWith('__reactFiber$'));
     for (let f = nome && caixa[nome], n = 0; f && n < 15; f = f.return, n++) {
       const p = f.memoizedProps;
       const carta = p && typeof p === 'object' && Object.values(p).find((v) => v && typeof v === 'object' && v.nome && (v.characterId || v.id));
-      if (carta) return carta.obraInteira ? [] : [{ cid: carta.characterId || carta.id, minha: true }];
+      if (carta) return carta.obraInteira ? null : carta;
     }
-    return [];
+    return null;
+  };
+  const personagemDeQuemQuer = (caixa) => {
+    const carta = cartaDeQuemQuer(caixa);
+    return carta ? [{ cid: carta.characterId || carta.id, minha: true }] : [];
   };
   const ehACarta = (e, c) => (e.cid ? c.character_id === e.cid : e.id ? c.id === e.id
     : !!e.foto && [c.image, c.image_thumb, c.special_image_2, c.special_image_2_thumb].some((u) => u && arquivoDe(u) === e.foto));
@@ -3072,11 +3082,21 @@
       el.hidden = cabe < MINIMO_ABERTAS; // janela estreita: sem lugar ao lado
       el.style.cssText = `left:${r.right + FOLGA_ABERTAS}px;top:${r.top}px;width:${Math.min(cabe, LARGURA_ABERTAS)}px;max-height:${r.height}px`;
     }
+    // A carta de "Quem quer" fica à esquerda da janela. Com pouco lugar ela encolhe; sem lugar, some.
+    for (const el of document.querySelectorAll('.clk-lado')) {
+      const caixa = el.parentElement.querySelector(':scope > .modal__caixa');
+      if (!caixa) continue;
+      const r = caixa.getBoundingClientRect();
+      const cabe = r.left - FOLGA_ABERTAS * 2;
+      const escala = Math.min(1, cabe / LARGURA_LADO);
+      el.hidden = cabe < MINIMO_LADO;
+      el.style.cssText = `left:${r.left - FOLGA_ABERTAS - LARGURA_LADO * escala}px;top:${r.top}px;transform:scale(${escala.toFixed(3)})`;
+    }
   };
   addEventListener('resize', posicionarAbertas);
   const tamanhoDaJanela = new ResizeObserver(posicionarAbertas);
 
-  const tirarAbertas = () => { for (const el of document.querySelectorAll('.clk-abertas')) el.remove(); };
+  const tirarAbertas = () => { for (const el of document.querySelectorAll('.clk-abertas, .clk-lado')) el.remove(); };
   const examinarAbertas = () => {
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
       const escolhidas = caixa.querySelector('.resumo-troca') ? cartasEscolhidas(caixa) : personagemDeQuemQuer(caixa);
@@ -3125,6 +3145,51 @@
       posicionarAbertas();
     }
   };
+
+  // ---------- a carta de "Quem quer", grande, do lado esquerdo ----------
+  // Cópia da carta que está na janela de trás, com moldura e nível; sem ela, só a foto. A faixa de números entra
+  // sozinha, como nas outras cartas (ver o seletor em examinar).
+  const cartaGrande = (carta) => {
+    const foto = (carta.images || [])[0] || (carta.thumbs || [])[0];
+    const k = foto && chave(foto);
+    if (!k) return null;
+    for (const original of document.querySelectorAll('.detalhe .carta--destaque')) {
+      const img = original.querySelector('img[src*="/images/"]');
+      if (!img || chave(img.src) !== k) continue;
+      const copia = original.cloneNode(true);
+      for (const selo of copia.querySelectorAll('.clk-selo')) selo.remove();
+      return copia;
+    }
+    const caixa = document.createElement('div'), img = document.createElement('img');
+    caixa.className = 'clk-lado__foto';
+    img.alt = carta.nome;
+    img.src = foto;
+    caixa.append(img);
+    return caixa;
+  };
+  function examinarLado() {
+    if (desligadaAqui()) return;
+    for (const caixa of document.querySelectorAll('.modal__caixa')) {
+      const el = caixa.parentElement.querySelector(':scope > .clk-lado');
+      const carta = cartaDeQuemQuer(caixa);
+      const id = carta && String(carta.id || carta.characterId);
+      if (el && el.dataset.carta === id) continue;
+      if (el) el.remove();
+      if (!carta) continue;
+      const grande = cartaGrande(carta);
+      if (!grande) continue;
+      const lado = document.createElement('aside');
+      lado.className = 'clk-lado';
+      lado.dataset.carta = id;
+      lado.setAttribute('aria-label', carta.nome);
+      for (const tipo of ['pointerdown', 'mousedown', 'click']) lado.addEventListener(tipo, (ev) => ev.stopPropagation());
+      lado.append(grande);
+      caixa.parentElement.appendChild(lado);
+      tamanhoDaJanela.observe(caixa);
+      caixa.addEventListener('animationend', posicionarAbertas); // a janela entra com animação
+    }
+    if (document.querySelector('.clk-lado')) posicionarAbertas();
+  }
 
   let vistos = new WeakMap(); // img -> chave já tratada
   const visivel = new IntersectionObserver((itens) => {
@@ -3180,7 +3245,7 @@
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
     // No Catálogo/Coleção a grade já tem os números: lá só as janelas (ex. "Propor troca") ganham selo.
-    const seletor = ignorar() ? ':is(.modal__caixa,.avisos) img[src*="/images/"]' : 'img[src*="/images/"]';
+    const seletor = ignorar() ? ':is(.modal__caixa,.avisos,.clk-lado) img[src*="/images/"]' : 'img[src*="/images/"]';
     porCss();
     aplicarAvisosNoTopo(); // relê a opção: ligada numa aba, vale nas outras
     examinarAvisos();
@@ -3190,6 +3255,7 @@
     examinarMemoria();
     examinarFiltro();
     examinarAbertas();
+    examinarLado();
     examinarOrdem();
     for (const img of document.querySelectorAll(seletor)) {
       const k = chave(img.currentSrc || img.src);
