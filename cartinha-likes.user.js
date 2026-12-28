@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.94
-// @novidade     O botão "vsf" das Trocas rápidas agora é vermelho.
+// @version      3.95
+// @novidade     Na troca, a ordem por corações agora reorganiza as cartas do próprio jogo.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -245,7 +245,7 @@
   // Telas (Catálogo, Coleção) onde a grade do jogo já mostra esses números; lá só as janelas (modais) ganham selo.
   const IGNORAR = [/^\/catalogo/, /^\/colecao/];
   // Partes de qualquer tela onde as cartas não ganham selo.
-  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-pilha, .clk-filtro, .clk-abertas, .clk-estilos';
+  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-pilha, .clk-filtro, .clk-abertas, .clk-estilos, .busca-carta__item';
   const TTL = 12 * 3600 * 1000;  // depois de 12 h, mostra o guardado e atualiza por trás
   const INTERVALO = 1500;        // no mínimo 1,5 s entre uma busca e outra do script
   const DEVAGAR = 30 * 60 * 1000; // depois de uma pausa, fica este tempo com o dobro do intervalo
@@ -2246,6 +2246,9 @@
     .clk-legenda .clk-l-lance::before{background:var(--ok)}
     .leilao-detalhe__lado>:is(.dar-lance,.secao__titulo,.lances,.leilao__vazio,.leilao__nota,.leilao__cancelar){order:2}
     /* Filtro de corações na janela de troca */
+    .busca-carta__item>.busca-carta__texto{flex:1;min-width:0}
+    .busca-carta__item>.clk-propostas{flex:none;margin-left:auto;padding:4px 10px;border-radius:999px;background:var(--marca-fraca);color:var(--tinta);font-size:13px;font-weight:600;white-space:nowrap}
+    .clk-propostas>b{font-size:15px;font-weight:800}
     .modal[data-clk-escondida]{display:none!important}
     .proposta__rodape>.clk-vsf{flex:none;margin-right:auto}
     .proposta__rodape>.clk-vsf.clk-vsf{background:#c62828;border-color:#c62828;color:#fff}
@@ -2376,7 +2379,16 @@
     .vaga:has(>.vaga__conta)>.clk-em-troca{--clk-tira:21px} /* o ×2 no outro canto */
     .clk-em-troca>span{display:flex;align-items:center;gap:3px;box-sizing:border-box;height:28px;padding:0 8px 0 6px;border:1.5px solid;border-radius:99px;
       font-size:12px;line-height:1;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.85);color:#e8930c}
-    .clk-em-troca>.clk-sinal-troca{order:-1}
+    .clk-em-troca>.clk-sinal-troca{order:-1;position:relative}
+    .clk-sinal-troca[data-tipo="shard"]{color:#7cc8ee}
+    .clk-sinal-troca[data-tipo="holo"]{color:#b9c1ea}
+    .clk-sinal-troca[data-tipo="lent"]{color:#ec4899}
+    .clk-sinal-troca[data-tipo="pix"]{color:#c8ff3d}
+    .clk-sinal-troca[data-tipo="inv"]{color:#00f5d4}
+    .clk-em-troca>.clk-sinal-troca[data-tipo="prism"]{color:#fff;border-color:transparent;background:linear-gradient(#111,#111) padding-box,conic-gradient(from 200deg,#ff5f6d,#ffc371,#f9f871,#47e5bc,#4fa7ff,#a66cff,#ff5f6d) border-box}
+    .clk-sinal-troca[data-tipo="hal"]{color:#b45ce6}
+    .clk-sinal-troca[data-tipo="nat"]{color:#ff5a5f}
+    .clk-sinal-troca>.clk-gorro{position:absolute;left:-6px;top:-12px;width:24px;height:18px;transform:rotate(-14deg);pointer-events:none}
     .clk-em-troca>.clk-sinal-rapida{color:#a3c969}
     .clk-em-troca>.clk-sinal-pedida{order:1}
     .vaga:has(>.vaga__cadeado)>.clk-em-troca{left:25px;--clk-tira:25px}
@@ -2745,10 +2757,6 @@
   const PAGINAS_FILTRO = 10;     // o que já vem escrito no campo "Páginas"
   const PAGINAS_POR_BUSCA = 5;   // 60 cartas, o máximo que o site aceita por busca
   const INTERVALO_FILTRO = 3000; // tempo mínimo desde a última busca do script
-  // O botão de ordem por corações do personagem, na barra do jogo: o site só ordena pela soma com a obra, então lê a lista toda.
-  const PAGINAS_ORDEM = 150;     // até aqui de uma vez: 30 buscas, uns 90 s; depois disso, "Buscar mais"
-  const MOSTRAR_ORDEM = 240;     // cartas desenhadas de uma vez
-  const ROTULO_ORDEM_TROCA = 'Os personagens que mais gente quer primeiro (lê a lista toda, aos poucos)';
   const filtros = new Map();     // .escolha__lado -> estado do filtro daquela lista
   const pedidosDaLista = {};     // 'me' (Você dá) ou 'outra' (Você pede) -> último pedido que o jogo fez
 
@@ -2773,8 +2781,7 @@
     if (f.base && f.clicada && nova.q === f.clicada && mesmaLista({ ...nova, q: f.base.q }, f.base)) return;
     const tinha = f.buscas || f.rodando;
     zerarFiltro(f, nova);
-    if (tinha) f.erro = f.ordem ? 'A lista mudou. Ligue a ordem de novo.' : 'A lista mudou. Clique em Buscar de novo.';
-    f.ordem = null;
+    if (tinha) f.erro = 'A lista mudou. Clique em Buscar de novo.';
     mostrarFiltro(f);
   };
   // As buscas do jogo não passam pelo script; o endereço delas aparece no registro de desempenho do navegador.
@@ -2793,10 +2800,8 @@
   const plural = (n, um, varios) => `${num(n)} ${n === 1 ? um : varios}`;
 
   function mostrarFiltro(f) {
-    const escrito = inteiro(f.coracoes), minimo = escrito === null && f.ordem ? 0 : escrito;
-    const sinal = f.ordem && f.ordem.inverso ? -1 : 1;
-    const todas = minimo === null ? [] : [...f.cartas.values()].filter((c) => c.quer >= minimo).sort((a, b) => sinal * (b.quer - a.quer));
-    const achadas = f.ordem ? todas.slice(0, MOSTRAR_ORDEM) : todas;
+    const minimo = inteiro(f.coracoes);
+    const achadas = minimo === null ? [] : [...f.cartas.values()].filter((c) => c.quer >= minimo).sort((a, b) => b.quer - a.quer);
     const totalPaginas = Math.ceil(f.total / 12);
     const paginas = Math.min(f.buscas * PAGINAS_POR_BUSCA, totalPaginas);
     const falta = f.buscas > 0 && f.lidas < f.total;
@@ -2807,8 +2812,7 @@
     if (f.erro) partes.push(f.erro);
     if (f.buscas) {
       partes.push(f.total ? `Li ${num(paginas)} de ${plural(totalPaginas, 'página', 'páginas')}` : 'Nenhuma carta nesta lista');
-      if (minimo !== null && f.total) partes.push(todas.length ? `achei ${plural(todas.length, 'carta', 'cartas')}` : 'nenhuma carta com esse número');
-      if (achadas.length < todas.length) partes.push(`as ${achadas.length} primeiras`);
+      if (minimo !== null && f.total) partes.push(achadas.length ? `achei ${plural(achadas.length, 'carta', 'cartas')}` : 'nenhuma carta com esse número');
     }
     f.texto.textContent = partes.join(' · ');
     f.espera.innerHTML = !f.rodando ? '' : pausaAte() > Date.now() ? `O site pediu calma, volto em ${htmlDaPausa()}` : 'buscando…';
@@ -2832,9 +2836,208 @@
       return b;
     }));
     f.grade.hidden = !achadas.length;
-    botaoNaTroca(f);
   }
-  // O botão na barra de ordem do jogo. O inverter do jogo vale para a nossa ordem enquanto ela estiver ligada.
+  // ---------- ordem por corações do personagem nas páginas da própria troca ----------
+  // O site só ordena pela soma de personagem e obra. Com o botão ligado, o script lê a lista de 60 em 60, põe em ordem e entrega
+  // ao jogo cada página de 12 já arrumada: as cartas, a escolha e os números de página são os dele. As três listas da troca
+  // (Você dá, Você pede e contraproposta) passam por paginaDaEscolha(), do jogo; o script só responde no lugar dela com a ordem ligada.
+  const POR_PAGINA_TROCA = 12;
+  const MAXIMO_ORDEM_TROCA = 60; // buscas por lista: 3.600 cartas
+  const ROTULO_ORDEM_TROCA = 'Os personagens que mais gente quer primeiro';
+  const envolvidos = new WeakSet();
+  let forcada = null; // { f, pagina, original }: a página que o script está pedindo agora, por dentro do jogo
+  let servida = null; // a ordem usada na resposta que acabou de sair
+  const fibraDe = (el) => el && el[Object.keys(el).find((x) => x.startsWith('__reactFiber$'))];
+  const compDaLista = (f) => {
+    let x = fibraDe(f.dono.querySelector('.escolha__grade')) || fibraDe(f.dono.querySelector('.escolha__busca'));
+    while (x && !(typeof x.type === 'function' && x.memoizedProps && typeof x.memoizedProps.buscar === 'function')) x = x.return;
+    return x;
+  };
+  const clienteDoJogo = (x) => {
+    for (let n = 0; x && n < 80; x = x.return, n++) {
+      if (typeof x.type !== 'function') continue;
+      for (let h = x.memoizedState, k = 0; h && typeof h === 'object' && k < 80; h = h.next, k++) {
+        const d = h.memoizedState && h.memoizedState.deps;
+        const c = Array.isArray(d) && d.find((y) => y && typeof y === 'object' && typeof y.paginaDaEscolha === 'function');
+        if (c) return c;
+      }
+    }
+    return null;
+  };
+  // O que define a lista: o pedido sem a página, com os campos sempre na mesma ordem.
+  const nomeDaLista = (query) => {
+    const u = new URLSearchParams(query);
+    for (const nome of ['page', 'per_page', 'include_summary']) u.delete(nome);
+    u.sort();
+    return u.toString();
+  };
+  const listaDe = (f, nome, buscar) => {
+    let l = f.listas.get(nome);
+    if (!l) {
+      f.listas.set(nome, l = { nome, slots: [], vistos: new Set(), buscas: 0, paginas: 1, total: 0, resumo: undefined, lendo: false, primeira: null });
+      if (f.listas.size > 6) f.listas.delete(f.listas.keys().next().value);
+    }
+    if (buscar) l.buscar = buscar;
+    return l;
+  };
+  const pedirLote = async (l) => {
+    const u = new URLSearchParams(l.nome);
+    u.set('page', String(l.buscas + 1));
+    u.set('per_page', '60');
+    if (!l.buscas) u.set('include_summary', 'true');
+    const d = await comPrazo(l.buscar(u.toString()), 15000, 'lista da troca');
+    for (const c of d.slots || []) {
+      const k = c.id || [c.character_id, versaoDe(c)].join('|');
+      if (!l.vistos.has(k)) { l.vistos.add(k); l.slots.push(c); }
+    }
+    if (!l.buscas) l.resumo = d.summary;
+    l.buscas++;
+    l.paginas = d.total_pages || 1;
+    l.total = d.total || 0;
+  };
+  // A primeira busca sai na hora, no lugar da que o jogo faria; as outras esperam a vez, com folga entre elas.
+  const lerLista = async (f, l) => {
+    const o = f.ordem, vale = () => f.ordem === o && o.lista === l && f.dono.isConnected && !desligadaAqui();
+    if (l.lendo) return;
+    l.lendo = true;
+    let erros = 0;
+    botaoNaTroca(f);
+    try {
+      while (vale() && l.buscas < Math.min(l.paginas, MAXIMO_ORDEM_TROCA)) {
+        try {
+          const feito = await naFila([], async () => {
+            await sono(Math.max(0, ultimaBusca() + INTERVALO_FILTRO - Date.now()));
+            await esperarVez();
+            return vale() ? pedirLote(l) : 'pulado';
+          }, { precisa: vale, nota: () => 6 });
+          if (feito === 'pulado' || !vale()) break;
+          erros = 0;
+          await aplicarOrdem(f);
+        } catch (e) {
+          console.warn(e);
+          if (++erros > 2) break;
+        }
+        botaoNaTroca(f);
+      }
+    } finally {
+      l.lendo = false;
+      botaoNaTroca(f);
+    }
+    if (f.ordem === o && o.lista === l && !erros && l.buscas < Math.min(l.paginas, MAXIMO_ORDEM_TROCA) && vale()) lerLista(f, l); // saiu e voltou no meio
+  };
+  const paginaOrdenada = async (f, l, pagina) => {
+    const o = f.ordem;
+    o.lista = l;
+    if (!l.buscas) {
+      try { localStorage.setItem('clk-ultima-busca', String(Date.now())); } catch {}
+      await (l.primeira = l.primeira || pedirLote(l).finally(() => { l.primeira = null; }));
+    }
+    if (f.ordem === o && o.lista === l) lerLista(f, l);
+    const sinal = o.inverso ? -1 : 1;
+    const quer = (c) => c.wanters_character || 0;
+    const todas = [...l.slots].sort((a, b) => sinal * (quer(b) - quer(a)));
+    const paginas = Math.max(1, Math.ceil(todas.length / POR_PAGINA_TROCA)), qual = Math.min(pagina, paginas);
+    return { slots: todas.slice((qual - 1) * POR_PAGINA_TROCA, qual * POR_PAGINA_TROCA), page: qual, total_pages: paginas, total: l.total, summary: l.resumo };
+  };
+  const envolverCliente = (c) => {
+    if (envolvidos.has(c)) return;
+    envolvidos.add(c);
+    const original = c.paginaDaEscolha;
+    c.paginaDaEscolha = function (chaveDaLista, query, buscar) {
+      const pedido = forcada;
+      if (pedido) {
+        const { f, pagina } = pedido;
+        f.chaveDaLista = chaveDaLista;
+        if (pedido.original) {
+          const u = new URLSearchParams(pedido.original);
+          u.set('include_summary', 'true');
+          u.set('page', String(pagina));
+          return original.call(this, chaveDaLista, u, buscar);
+        }
+        servida = f.ordem;
+        return paginaOrdenada(f, listaDe(f, pedido.nome, buscar), pagina);
+      }
+      const f = [...filtros.values()].find((x) => x.ordem && x.dono.isConnected && x.chaveDaLista === chaveDaLista);
+      if (!f) return original.call(this, chaveDaLista, query, buscar);
+      const u = new URLSearchParams(query), o = f.ordem;
+      servida = o;
+      return paginaOrdenada(f, listaDe(f, nomeDaLista(query), buscar), Number(u.get('page')) || 1).catch((e) => {
+        console.warn(e); // sem resposta: volta a ser a lista do jogo
+        if (f.ordem === o) { f.ordem = null; botaoNaTroca(f); }
+        return original.call(this, chaveDaLista, query, buscar);
+      });
+    };
+    // Dentro da página o jogo ainda põe na frente as da lista de desejos: refaz a ordem no fim.
+    for (const nome of ['opcoesDeTroca', 'opcoesDela', 'opcoesDeContraproposta']) {
+      const metodo = c[nome];
+      if (typeof metodo !== 'function') continue;
+      c[nome] = function (...a) {
+        servida = null;
+        const p = metodo.apply(this, a), o = servida;
+        servida = null;
+        if (!o) return p;
+        return p.then((d) => {
+          const sinal = o.inverso ? -1 : 1, quer = (x) => (x.card && x.card.queremPersonagem) || 0;
+          return { ...d, opcoes: [...(d.opcoes || [])].sort((x, y) => sinal * (quer(y) - quer(x))) };
+        });
+      };
+    }
+  };
+  const paginaAtual = (f) => {
+    const b = f.dono.querySelector('.paginacao .is-atual');
+    return b ? Number(b.textContent.replace(/\D/g, '')) || 1 : 1;
+  };
+  // Pede a página pelo caminho do jogo, que monta as cartas do jeito dele, e põe o resultado na lista. Não gasta busca.
+  const porNaLista = async (f, pedido) => {
+    const x = compDaLista(f), o = f.ordem;
+    let h = x && x.memoizedState;
+    while (h && !(h.queue && h.memoizedState && Array.isArray(h.memoizedState.opcoes) && 'totalPages' in h.memoizedState)) h = h.next;
+    if (!h) throw new Error('cartinha-likes: não achei a lista da troca');
+    let p;
+    forcada = { f, ...pedido };
+    try { p = x.memoizedProps.buscar({ pagina: pedido.pagina }); } finally { forcada = null; }
+    const d = await p;
+    if (f.ordem !== o || !f.dono.isConnected || paginaAtual(f) !== pedido.pagina) return; // já mudou
+    h.queue.dispatch({ carregando: false, opcoes: d.opcoes || [], totalPages: d.totalPages || 1, resumo: d.resumo || null });
+  };
+  const aplicarOrdem = (f) => (f.ordem && f.ordem.lista ? porNaLista(f, { pagina: paginaAtual(f), nome: f.ordem.lista.nome }) : null);
+  const daPrimeiraPagina = (f) => {
+    const primeira = paginaAtual(f) > 1 && [...f.dono.querySelectorAll('.paginacao button')].find((b) => b.textContent.trim() === '1');
+    if (primeira) { primeira.click(); return null; } // o jogo pede a página 1, e a resposta já vem em ordem
+    return aplicarOrdem(f);
+  };
+  const ligarOrdemDaTroca = async (f) => {
+    const cliente = f.base && clienteDoJogo(compDaLista(f));
+    if (!cliente) { console.warn('cartinha-likes: não achei a lista da troca para ordenar'); return; }
+    envolverCliente(cliente);
+    const u = new URLSearchParams(f.base.resto);
+    if (f.base.q) u.set('q', f.base.q);
+    const o = f.ordem = { inverso: false, lista: null };
+    f.nomeOriginal = nomeDaLista(u);
+    botaoNaTroca(f);
+    try {
+      // a primeira vez vai sempre por aqui: é quando se descobre de que lista o jogo está falando
+      o.lista = listaDe(f, f.nomeOriginal);
+      if (paginaAtual(f) > 1 && f.chaveDaLista) daPrimeiraPagina(f);
+      else {
+        await porNaLista(f, { pagina: paginaAtual(f), nome: f.nomeOriginal });
+        if (f.ordem === o && paginaAtual(f) > 1) daPrimeiraPagina(f);
+      }
+    } catch (e) {
+      console.warn(e);
+      if (f.ordem === o) { f.ordem = null; botaoNaTroca(f); }
+    }
+  };
+  // recarregar: o jogo não vai pedir a lista por conta própria, então pede a página dele de volta (1 busca)
+  const desligarOrdemDaTroca = (f, recarregar) => {
+    const nome = f.ordem && f.ordem.lista && f.ordem.lista.nome;
+    f.ordem = null;
+    botaoNaTroca(f);
+    if (!recarregar || !nome) return;
+    const primeira = paginaAtual(f) > 1 && [...f.dono.querySelectorAll('.paginacao button')].find((b) => b.textContent.trim() === '1');
+    if (primeira) primeira.click();
+    else porNaLista(f, { pagina: 1, original: nome }).catch((e) => console.warn(e));
+  };
   function botaoNaTroca(f) {
     const barra = f.dono.querySelector('.lista-acoes__modo');
     if (!barra) return;
@@ -2845,41 +3048,54 @@
       b = document.createElement('button');
       b.type = 'button';
       b.className = 'clk-ordem';
-      b.title = ROTULO_ORDEM_TROCA;
       b.setAttribute('aria-label', ROTULO_ORDEM_TROCA);
       b.innerHTML = ICONE_ORDEM;
       coracao.after(b);
       corDoIcone();
     }
-    const ligada = String(!!f.ordem), inversa = !!f.ordem && f.ordem.inverso;
+    const o = f.ordem, l = o && o.lista, ligada = String(!!o), lendo = !!l && l.lendo;
+    const titulo = ROTULO_ORDEM_TROCA + (lendo && l.total ? `\nLendo a lista: ${num(Math.min(l.slots.length, l.total))} de ${num(l.total)} cartas` : '');
     if (b.getAttribute('aria-pressed') !== ligada) b.setAttribute('aria-pressed', ligada);
-    b.classList.toggle('is-lendo', !!f.ordem && f.rodando);
-    barra.toggleAttribute('data-clk-inversa', inversa);
+    if (b.title !== titulo) b.title = titulo;
+    b.classList.toggle('is-lendo', lendo);
+    barra.toggleAttribute('data-clk-inversa', !!o && o.inverso);
   }
-  const desligarOrdemDaTroca = (f) => {
-    f.ordem = null;
-    f.vez++;
-    f.rodando = false;
-    f.erro = '';
-    mostrarFiltro(f);
-  };
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest && ev.target.closest('.escolha__lado .lista-acoes__modo > button');
     const f = b && filtros.get(b.closest('.escolha__lado'));
     if (!f) return;
     if (b.matches('.clk-ordem')) {
       ev.stopPropagation();
-      if (f.ordem) { desligarOrdemDaTroca(f); return; }
-      f.ordem = { inverso: false };
-      f.grade.scrollTop = 0;
-      rodarFiltro(f, f.buscas > 0, PAGINAS_ORDEM); // o que já foi lido não é pedido de novo
+      if (f.ordem) desligarOrdemDaTroca(f, true); else ligarOrdemDaTroca(f);
     } else if (f.ordem && b.matches('.lista-acoes__inverter')) {
-      ev.stopPropagation(); // só a nossa ordem inverte; o jogo não precisa buscar nada
+      ev.stopPropagation(); // só a nossa ordem inverte
       f.ordem.inverso = !f.ordem.inverso;
-      f.grade.scrollTop = 0;
-      mostrarFiltro(f);
-    } else if (f.ordem) { zerarFiltro(f, f.base); desligarOrdemDaTroca(f); } // a lista vai mudar: sai sem deixar recado
+      botaoNaTroca(f);
+      Promise.resolve(daPrimeiraPagina(f)).catch((e) => console.warn(e));
+    } else if (f.ordem) desligarOrdemDaTroca(f, b.getAttribute('aria-pressed') === 'true'); // a que o jogo já tinha: ele não pede de novo
   }, true);
+
+  // ---------- sugestões da busca de cartas nas propostas ----------
+  // O jogo escreve "Obra · 4 propostas" embaixo do nome; a quantidade vai para a direita, em destaque.
+  const linhasDaBusca = new WeakSet();
+  const examinarBusca = () => {
+    for (const linha of document.querySelectorAll('.busca-carta__item')) {
+      if (linhasDaBusca.has(linha)) continue;
+      const nota = linha.querySelector('.busca-carta__texto > small');
+      if (!nota) continue;
+      linhasDaBusca.add(linha);
+      const arrumar = () => {
+        const texto = nota.firstChild, m = texto && texto.nodeType === 3 && /^(?:(.*) · )?(\d[\d.]*) (propostas?)$/.exec(texto.data.trim());
+        if (!m) return;
+        let q = linha.querySelector(':scope > .clk-propostas');
+        if (!q) { q = document.createElement('span'); q.className = 'clk-propostas'; linha.append(q); }
+        q.innerHTML = `<b>${m[2]}</b> ${m[3]}`;
+        texto.data = m[1] || ''; // o mesmo nó do React: quando o jogo mudar o texto, volta para cá
+      };
+      arrumar();
+      new MutationObserver(arrumar).observe(nota, { childList: true, characterData: true, subtree: true });
+    }
+  };
 
   // Escreve o nome na busca do próprio jogo; quem escolhe a carta é a pessoa.
   const acharNoJogo = (f, nome) => {
@@ -2892,12 +3108,11 @@
     if (grade) grade.scrollIntoView({ block: 'nearest' });
   };
 
-  const rodarFiltro = async (f, continuar, quantas = 0) => {
+  const rodarFiltro = async (f, continuar) => {
     const aviso = (texto, campo) => { f.erro = texto; mostrarFiltro(f); if (campo) campo.focus(); };
-    if (inteiro(f.coracoes) === null && !f.ordem) return aviso('Escreva o mínimo de corações.', f.coracoes);
-    const paginas = quantas || inteiro(f.paginas);
+    if (inteiro(f.coracoes) === null) return aviso('Escreva o mínimo de corações.', f.coracoes);
+    const paginas = inteiro(f.paginas);
     if (!paginas) return aviso('Escreva quantas páginas ler.', f.paginas);
-    if (!f.base) f.ordem = null;
     if (!f.base) return aviso('A lista do jogo ainda não carregou. Tente de novo.');
     if (!continuar) zerarFiltro(f, f.base);
     const vez = ++f.vez;
@@ -2951,7 +3166,7 @@
     const [coracoes, paginas] = el.querySelectorAll('input');
     const [buscar, mais] = el.querySelectorAll('button');
     const rodape = el.children[1];
-    const f = { el, dono, lado, coracoes, paginas, buscar, mais, rodape, texto: rodape.children[0], espera: rodape.children[1], grade: el.children[2], vez: 0, ordem: null };
+    const f = { el, dono, lado, coracoes, paginas, buscar, mais, rodape, texto: rodape.children[0], espera: rodape.children[1], grade: el.children[2], vez: 0, ordem: null, listas: new Map() };
     zerarFiltro(f, pedidosDaLista[lado] || null);
     buscar.addEventListener('click', () => {
       if (!f.rodando) { rodarFiltro(f, false); return; }
@@ -2967,9 +3182,9 @@
     mostrarFiltro(f);
     return f;
   };
-  const tirarFiltros = () => { for (const f of filtros.values()) { f.vez++; f.el.remove(); f.dono.querySelector('.clk-ordem')?.remove(); f.dono.querySelector('[data-clk-inversa]')?.removeAttribute('data-clk-inversa'); } filtros.clear(); };
+  const tirarFiltros = () => { for (const f of filtros.values()) { f.vez++; f.ordem = null; f.el.remove(); f.dono.querySelector('.clk-ordem')?.remove(); f.dono.querySelector('[data-clk-inversa]')?.removeAttribute('data-clk-inversa'); } filtros.clear(); };
   const examinarFiltro = () => {
-    for (const [dono, f] of filtros) if (!dono.isConnected) { f.vez++; filtros.delete(dono); }
+    for (const [dono, f] of filtros) if (!dono.isConnected) { f.vez++; f.ordem = null; filtros.delete(dono); }
     for (const dono of document.querySelectorAll('.modal__caixa .escolha__lado')) {
       const barra = dono.querySelector(':scope > .escolha__busca');
       if (!barra || !dono.offsetParent) continue; // a outra aba fica na página, escondida
@@ -3663,6 +3878,8 @@
   // Sai da lista que o próprio jogo baixa e atualiza: nenhuma busca.
   const ICONE_TROCA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"></path></svg>';
   const ICONE_RAPIDA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 3 5 13.500h6L10 21l8-10.500h-6z"></path></svg>';
+  const GORRO = '<svg class="clk-gorro" viewBox="0 0 24 18" aria-hidden="true" focusable="false"><path d="M4 13C5 6 9 1.500 14 2c4 .4 6.500 3 7.500 7l-2.500.5C17.500 7.500 17 7 16 7c1.500 2 2 4 2.200 6z" fill="#e02b35"></path>'
+    + '<circle cx="20.500" cy="10" r="2.300" fill="#fff"></circle><rect x="2" y="12" width="18" height="4.500" rx="2.200" fill="#fff"></rect></svg>';
   const AS_MINHAS = /^\/(colecao|troca-3|desmontar)/;
   let emTroca = { d: null, dou: new Map(), recebo: new Map(), minhas: new Map(), todas: new Map(), rapidas: new Map(), pedidas: new Map(), versoes: new Map() }; // personagem (ou personagem|versão) -> quantas propostas
   const versaoSolta = (acabamento, nivel, foil) => {
@@ -3722,6 +3939,17 @@
     const numero = sinal.querySelector('b'), texto = num(quantas);
     if (numero.textContent !== texto) numero.textContent = texto;
     if (sinal.title !== titulo) sinal.title = titulo;
+    return sinal;
+  };
+  // Quando todas as propostas são pela mesma versão especial, o ícone ganha a cor dela, e o gorrinho se for a de Natal.
+  // Com alguma pela carta normal (Nível I, II...), ou de versões diferentes, fica no amarelo de sempre.
+  const pintarSinal = (sinal, versoes) => {
+    const tipos = new Set(versoes.map(([versao]) => (Object.values(RARAS).find((x) => x[0] === versao.split('|')[0]) || [])[1] || ''));
+    const tipo = tipos.size === 1 ? [...tipos][0] : '';
+    if ((sinal.dataset.tipo || '') !== tipo) { if (tipo) sinal.dataset.tipo = tipo; else delete sinal.dataset.tipo; }
+    const gorro = sinal.querySelector('.clk-gorro');
+    if (tipo === 'nat' && !gorro) sinal.insertAdjacentHTML('beforeend', GORRO);
+    else if (tipo !== 'nat' && gorro) gorro.remove();
   };
   const examinarEmTroca = () => {
     if (!pendentesDoJogo.d) return;
@@ -3745,7 +3973,11 @@
         el.addEventListener('click', () => vaga.querySelector('.vaga__abrir')?.click()); // é como clicar na carta
         vaga.append(el);
       }
-      porSinal(el, 'clk-sinal-troca', ICONE_TROCA, normal && (minhas ? dou : emTroca.todas.get(cid)), 'Em troca: ' + frase);
+      const emTrocas = porSinal(el, 'clk-sinal-troca', ICONE_TROCA, normal && (minhas ? dou : emTroca.todas.get(cid)), 'Em troca: ' + frase);
+      if (emTrocas) {
+        pintarSinal(emTrocas, minhas ? [[versaoSolta(carta.variant, carta.level, carta.foil), dou]]
+          : [...(emTroca.versoes.get('dou|' + cid) || []), ...(emTroca.versoes.get('recebo|' + cid) || [])]);
+      }
       porSinal(el, 'clk-sinal-rapida', ICONE_RAPIDA, rapidas, `Troca rápida enviada: ${plural(rapidas, 'pessoa ainda não respondeu', 'pessoas ainda não responderam')}${quaisVersoes('rapidas', cid)}`);
       porSinal(el, 'clk-sinal-pedida', ICONE_RAPIDA, pedidas, `Troca rápida recebida: ${plural(pedidas, 'pessoa pede', 'pessoas pedem')} esta carta a você${minhas ? '' : quaisVersoes('pedidas', cid)}`);
     }
@@ -4288,6 +4520,7 @@
     examinarHistorico();
     examinarMemoria();
     examinarFiltro();
+    examinarBusca();
     alargarQuemQuer();
     examinarAbertas();
     examinarLado();
@@ -4339,6 +4572,7 @@
       // já aqui, antes de a tela ser desenhada: um aviso segurado não chega a piscar
       if (!desligadaAqui() && ms.some((m) => [...m.addedNodes].some(ehAviso))) { porCss(); examinarAvisos(true); }
       if (!desligadaAqui() && ms.some((m) => [...m.addedNodes].some(ehDoJogo))) espelharAvisos();
+      if (!desligadaAqui() && document.querySelector('.busca-carta__item')) { porCss(); examinarBusca(); }
       // idem: a "Quem quer" já abre larga, em vez de crescer depois
       if (ms.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && (n.matches('.modal') || n.querySelector('.modal'))))) {
         porCss();
