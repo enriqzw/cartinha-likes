@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.77
-// @novidade     O botão de maior mediana no Leilão agora aparece também em cada coleção aberta, ao lado do nome. A carta mostra a mediana da versão dela e a do nível 1, com 5 vendas ou mais.
+// @version      3.78
+// @novidade     O botão de maior mediana no Leilão agora aparece também em cada coleção aberta, ao lado do nome. Embaixo da carta ficam a mediana da versão dela e a do nível 1, com 5 vendas ou mais.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2305,7 +2305,9 @@
     .catalogo-filtros>.clk-ordem{color:var(--marca)}
     .catalogo-filtros>.clk-ordem[hidden]{display:none}
     /* ordem por mediana: "850 (12)" é a mediana e o número de vendas */
-    .vaga>.clk-etiqueta{display:grid;justify-items:start;gap:3px;position:absolute;z-index:6;top:30px;left:6px;pointer-events:none}
+    /* embaixo da carta: as fileiras se afastam para caber, só enquanto a ordem está ligada */
+    .grade-cartas[data-clk-mediana]{row-gap:72px;padding-bottom:60px}
+    .vaga>.clk-etiqueta{display:grid;justify-items:center;gap:3px;position:absolute;z-index:6;top:calc(100% + 12px);left:50%;transform:translateX(-50%);pointer-events:none}
     .clk-etiqueta>span{display:flex;align-items:center;gap:4px;padding:2px 7px;border-radius:99px;background:rgba(0,0,0,.85);color:#ffd76a;
       font:700 12px/1.3 var(--fonte,"Outfit",system-ui,sans-serif);font-variant-numeric:tabular-nums;white-space:nowrap}
     /* a do nível 1, embaixo da mediana da própria carta */
@@ -2989,7 +2991,7 @@
     el.dataset.html = html;
     el.innerHTML = html;
   };
-  // Põe na carta a mediana e o número de vendas da versão dela e, embaixo, os do nível 1, para comparar. A ordem é pela
+  // Põe na carta a mediana e o número de vendas da versão dela e, na linha de baixo, os do nível 1, para comparar. A ordem é pela
   // versão da carta: sem vendas que bastem, devolve null.
   const medianaDaVaga = (vaga) => {
     const carta = medianas.size ? cartaDaVaga(vaga) : null; // as medianas ainda não chegaram: não diz nada
@@ -3004,6 +3006,7 @@
   const ordenarLista = (o) => {
     const { grade } = partesDaLista(o.dono);
     if (!grade) return;
+    grade.toggleAttribute('data-clk-mediana', o.mediana);
     const inverter = o.dono === 'tela' && (barraDaOrdem() || grade).querySelector('.lista-acoes__inverter');
     const sinal = (inverter ? inverter.getAttribute('aria-pressed') === 'true' : o.inverso) ? 1 : -1;
     for (const el of grade.children) {
@@ -3058,6 +3061,7 @@
   const desligarLista = (dono) => {
     const { grade } = partesDaLista(dono), b = botaoDaOrdem(dono);
     ordens.delete(dono);
+    if (grade) grade.removeAttribute('data-clk-mediana');
     if (grade) for (const el of grade.children) { el.style.order = ''; etiquetar(el, ''); }
     if (b) b.classList.remove('is-lendo');
     if (relogioDaOrdem) baterOrdem(); // passa a vez, ou para o relógio
