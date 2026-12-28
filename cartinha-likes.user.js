@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.92
-// @novidade     Na janela de troca, um botão ordena as cartas pelos corações do personagem.
+// @version      3.93
+// @novidade     Botão "vsf" recusa uma Troca rápida na hora, sem abrir janela.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2246,6 +2246,8 @@
     .clk-legenda .clk-l-lance::before{background:var(--ok)}
     .leilao-detalhe__lado>:is(.dar-lance,.secao__titulo,.lances,.leilao__vazio,.leilao__nota,.leilao__cancelar){order:2}
     /* Filtro de corações na janela de troca */
+    .modal[data-clk-escondida]{display:none!important}
+    .proposta__rodape>.clk-vsf{flex:none;margin-right:auto}
     .clk-filtro{display:grid;gap:10px;min-width:0;font-size:13px;color:var(--tinta-2)}
     .clk-filtro [hidden]{display:none!important}
     .clk-filtro__linha,.clk-filtro__rodape{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
@@ -4269,7 +4271,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarEmTroca(); tirarOrdem(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarOrdem(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -4288,6 +4290,7 @@
     examinarAbertas();
     examinarLado();
     examinarEmTroca();
+    examinarVsf();
     examinarOrdem();
     for (const img of document.querySelectorAll(seletor)) {
       const k = chave(img.currentSrc || img.src);
@@ -4370,6 +4373,58 @@
     setInterval(procurarMedianas, 5 * 60 * 1000);
     document.addEventListener('visibilitychange', procurarMedianas);
   };
+  // ---------- "vsf": recusar uma Troca rápida recebida sem abrir a janela ----------
+  // Aciona o "Recusar" do próprio jogo e confirma na janela dele, que fica escondida e sem recado. Uma recusa por vez.
+  // Se a janela não aparecer ou o site não responder, ela volta a ser mostrada e a pessoa resolve por ali.
+  const ESPERA_VSF = 8000;
+  let filaVsf = Promise.resolve();
+  const recusarDoCartao = (cartao) => [...cartao.querySelectorAll('.proposta__acoes > button')].find((b) => b.textContent.trim() === 'Recusar');
+  const recusarDireto = async (cartao) => {
+    const recusar = cartao.isConnected && recusarDoCartao(cartao);
+    if (!recusar || recusar.disabled || document.querySelector('.modal')) return; // com outra janela aberta, não mexe
+    const janela = await new Promise((ok) => {
+      const achar = () => {
+        const m = [...document.querySelectorAll('.modal')].find((x) => x.querySelector('.recusar'));
+        if (!m) return;
+        m.setAttribute('data-clk-escondida', ''); // antes de ser desenhada: não chega a piscar
+        fim(m);
+      };
+      const vigia = new MutationObserver(achar);
+      const fim = (m) => { vigia.disconnect(); clearTimeout(prazo); ok(m); };
+      const prazo = setTimeout(() => fim(null), 1500);
+      vigia.observe(document.body, { childList: true, subtree: true });
+      recusar.click();
+    });
+    const confirmar = janela && [...janela.querySelectorAll('button.botao--perigo')].find((b) => b.textContent.trim() === 'Recusar');
+    if (confirmar) {
+      confirmar.click();
+      for (const ate = Date.now() + ESPERA_VSF; janela.isConnected && Date.now() < ate;) await sono(50);
+    }
+    if (janela) janela.removeAttribute('data-clk-escondida');
+  };
+  const tirarVsf = () => { for (const b of document.querySelectorAll('.clk-vsf')) b.remove(); };
+  const examinarVsf = () => {
+    for (const cartao of document.querySelectorAll('.proposta')) {
+      const rodape = cartao.querySelector('.proposta__rodape'), tipo = cartao.querySelector('.proposta__tipo');
+      const serve = rodape && tipo && tipo.textContent.trim() === 'Troca rápida' && recusarDoCartao(cartao);
+      let b = cartao.querySelector('.clk-vsf');
+      if (!serve) { if (b) b.remove(); continue; }
+      if (b) continue;
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'botao botao--fantasma clk-vsf';
+      b.textContent = 'vsf';
+      b.title = 'Recusar na hora, sem recado';
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (ev.detail > 1) return; // o segundo clique de um duplo cairia na proposta seguinte, que sobe para o lugar desta
+        b.disabled = true;
+        filaVsf = filaVsf.then(() => recusarDireto(cartao)).catch((e) => console.warn(e)).then(() => { b.disabled = false; });
+      });
+      rodape.prepend(b);
+    }
+  };
+
   // ---------- atalho: em "Quem tem", clicar na pessoa já abre a tela de propor troca ----------
   // Aciona o próprio "Propor troca" do jogo; nada é enviado. Clicar na seta ("1 cópia") continua
   // só abrindo a linha, para ver as cópias e o "Ver perfil".
