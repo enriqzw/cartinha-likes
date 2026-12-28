@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.74
-// @novidade     Corrigido: ao fechar a janela de leiloar, o preview do lado esquerdo não fica mais por cima da carta.
+// @version      3.75
+// @novidade     Na Coleção, botão novo para pôr as cartas de maior mediana no Leilão primeiro. E, ao fechar a janela de leiloar, o preview não fica mais por cima da carta.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -850,6 +850,11 @@
 
   const NIVEL_1 = 'normal|1|'; // a carta comum nível 1, sem foil: referência embaixo da carta aberta
   const versaoDe = (c) => [c.finish || 'normal', c.level || 0, c.foil ? 'foil' : ''].join('|');
+  // Nas telas o jogo chama a carta comum de "standard" e dá nível 1 aos acabamentos especiais; no Leilão são "normal" e 0
+  const versaoNaTela = (carta) => {
+    const comum = !carta.variant || carta.variant === 'standard';
+    return versaoDe({ finish: comum ? 'normal' : carta.variant, level: comum ? carta.level : 0, foil: carta.foil });
+  };
   // Carta de Natal tem foto própria; nas outras, a miniatura de sempre
   const fotoDe = (c) => (c.finish === 'christmas' && (c.special_image_2_thumb || c.special_image_2)) || c.image_thumb || c.image || '';
   const anotarLeilao = (a) => {
@@ -1256,11 +1261,9 @@
     if (!lance) return;
     const carta = cartaDaJanela(modos);
     if (!carta) { const velho = lance.querySelector(':scope > .clk-media--leiloar'); if (velho) velho.remove(); return; }
-    // Nesta janela o jogo chama a carta comum de "standard" e dá nível 1 aos acabamentos especiais; no Leilão são "normal" e 0
-    const comum = !carta.variant || carta.variant === 'standard';
     const l = {
       cid: carta.characterId, nome: carta.nome, wid: carta.obraId, aberto: false, lance: 0, validade: TTL_LEILOAR,
-      versao: versaoDe({ finish: comum ? 'normal' : carta.variant, level: comum ? carta.level : 0, foil: carta.foil }),
+      versao: versaoNaTela(carta),
     };
     mostrarMedia(lance, 'clk-media--leiloar', l, htmlDoLeiloar, () => lance.isConnected, () => 9);
   };
@@ -2301,6 +2304,9 @@
     .obra:has(.sentinela.clk-chamar){content-visibility:visible!important;contain:none!important}
     .catalogo-filtros>.clk-ordem{color:var(--marca)}
     .catalogo-filtros>.clk-ordem[hidden]{display:none}
+    /* ordem por mediana: "850 (2)" é a mediana e o número de vendas */
+    .vaga[data-clk-mediana]::after{content:attr(data-clk-mediana);position:absolute;z-index:6;top:30px;left:6px;padding:2px 7px;border-radius:99px;
+      background:rgba(0,0,0,.85);color:#ffd76a;font:700 12px/1.3 var(--fonte,"Outfit",system-ui,sans-serif);font-variant-numeric:tabular-nums;pointer-events:none}
     .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
     @keyframes clk-lendo{to{opacity:.3}}
     .sentinela.clk-chamar{position:fixed;top:0;left:0;width:1px}
@@ -2882,18 +2888,112 @@
     const selo = vaga.querySelector('.vaga__canto--querem:not(.vaga__canto--querem-obra)');
     return selo ? Number((selo.title || selo.textContent).replace(/\D/g, '')) || 0 : 0; // sem selo, ninguém quer
   };
+  // Ordem por mediana, sem nenhuma busca no site do jogo. As medianas vêm de um arquivo no GitHub, com as vendas de todos os
+  // personagens, que uma tarefa no computador do autor publica uma vez por dia: {em, dias, m: {personagem: {versão: [mediana, vendas]}}}.
+  // Personagem que o script leu no Leilão depois disso vale pela leitura mais nova.
+  const ARQUIVO_MEDIANAS = 'https://raw.githubusercontent.com/enriqzw/cartinha-likes/medianas/medianas.json';
+  const MEDIANAS_VELHAS = 24 * 3600 * 1000;    // com o arquivo mais velho que isso, procura um novo...
+  const ESPERA_MEDIANAS = 3600 * 1000;         // ...no máximo de hora em hora
+  const ROTULO_MEDIANA = 'Todas juntas, as de maior mediana no Leilão primeiro';
+  const ICONE_MEDIANA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
+    + '<path d="M4 20V13M10 20V9M16 20V4"></path><path d="M2.5 20h19"></path></svg>';
+  const RELER_MEDIANAS = 5 * 60 * 1000;
+  let medianas = new Map(), medianasEm = 0; // 'personagem|versão' -> {mediana, n}
+  const lerMedianas = async () => {
+    medianasEm = Date.now();
+    const arquivo = await doBanco('#medianas'), novas = new Map();
+    const vale = arquivo && arquivo.m && Date.now() - arquivo.em < JANELA_VENDAS; // parado há dias demais: não conta mais
+    if (vale) for (const [cid, versoes] of Object.entries(arquivo.m)) {
+      for (const [versao, [mediana, n]] of Object.entries(versoes)) novas.set(cid + '|' + versao, { mediana, n });
+    }
+    const db = await banco;
+    const guardadas = db ? await comPrazo(new Promise((ok, erro) => {
+      const p = db.transaction('cartas').objectStore('cartas').getAll(IDBKeyRange.bound('#leilao:', '#leilao;', false, true));
+      p.onsuccess = () => ok(p.result);
+      p.onerror = () => erro(p.error);
+    }), 3000, 'IndexedDB').catch(() => []) : [];
+    for (const r of guardadas) {
+      const cid = r.k.slice(8), noArquivo = vale && arquivo.m[cid];
+      if (noArquivo && (!r.completo || r.em < arquivo.em)) continue; // lida pela metade ou mais velha: fica a do arquivo
+      const precos = new Map();
+      for (const v of r.lista || []) {
+        if (v.em < Date.now() - JANELA_VENDAS) continue;
+        if (precos.has(v.versao)) precos.get(v.versao).push(v.preco); else precos.set(v.versao, [v.preco]);
+      }
+      for (const versao of Object.keys(noArquivo || {})) novas.delete(cid + '|' + versao);
+      for (const [versao, p] of precos) {
+        p.sort((a, b) => a - b);
+        const m = p.length >> 1;
+        novas.set(cid + '|' + versao, { mediana: Math.round(p.length % 2 ? p[m] : (p[m - 1] + p[m]) / 2), n: p.length });
+      }
+    }
+    medianas = novas;
+  };
+  // Procura o arquivo do dia ao abrir o site e avisa uma vez quando chega um novo. Aba escondida não procura.
+  let procurandoMedianas = false;
+  const procurarMedianas = async () => {
+    if (document.hidden || procurandoMedianas) return;
+    procurandoMedianas = true;
+    try {
+      const antes = await doBanco('#medianas');
+      if (antes && (Date.now() - antes.em < MEDIANAS_VELHAS || Date.now() - antes.procurou < ESPERA_MEDIANAS)) return;
+      const db = await banco;
+      if (!db) return;
+      const gravar = (r) => new Promise((ok) => {
+        const t = db.transaction('cartas', 'readwrite');
+        t.objectStore('cartas').put({ em: 0, ...r, k: '#medianas', procurou: Date.now() });
+        t.oncomplete = t.onerror = t.onabort = ok;
+      });
+      await gravar(antes); // as outras abas não procuram junto
+      const resp = await fetch(ARQUIVO_MEDIANAS, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+      const d = resp.ok && await resp.json();
+      if (!d || !d.m || !(d.em > ((antes && antes.em) || 0))) return;
+      await gravar({ em: d.em, m: d.m });
+      medianasEm = 0; // relê na próxima vez que ordenar
+      if (Date.now() - d.em > 2 * MEDIANAS_VELHAS) return; // chegou, mas é velha: não anuncia
+      const dia = new Date(d.em).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+      const el = document.createElement('div'), texto = document.createElement('span');
+      const titulo = `Medianas do leilão atualizadas, dia ${dia}`;
+      el.className = 'clk-aviso';
+      el.innerHTML = ICONE_MEDIANA;
+      texto.textContent = titulo;
+      el.append(texto);
+      pilha.mostrar(el, { titulo, tempo: 6000, tipo: 'versao' });
+    } catch (e) { console.warn(e); } finally { procurandoMedianas = false; }
+  };
+  const cartaDaVaga = (vaga) => {
+    const nome = Object.keys(vaga).find((n) => n.startsWith('__reactFiber$'));
+    for (let f = nome && vaga[nome], n = 0; f && n < 4; f = f.return, n++) {
+      const p = f.memoizedProps;
+      const carta = p && typeof p === 'object' && Object.values(p).find((v) => v && typeof v === 'object' && v.characterId);
+      if (carta) return carta;
+    }
+    return null;
+  };
+  // Põe na carta a mediana e o número de vendas (o CSS mostra); sem venda, devolve null.
+  const medianaDaVaga = (vaga) => {
+    const carta = cartaDaVaga(vaga), r = carta && medianas.get(carta.characterId + '|' + versaoNaTela(carta));
+    const texto = r ? `${num(r.mediana)} (${r.n})` : '';
+    if ((vaga.dataset.clkMediana || '') !== texto) { if (texto) vaga.dataset.clkMediana = texto; else delete vaga.dataset.clkMediana; }
+    return r ? r.mediana : null;
+  };
   const ordenarLista = (o) => {
     const { grade } = partesDaLista(o.dono);
     if (!grade) return;
     const inverter = o.dono === 'tela' && (barraDaOrdem() || grade).querySelector('.lista-acoes__inverter');
     const sinal = (inverter ? inverter.getAttribute('aria-pressed') === 'true' : o.inverso) ? 1 : -1;
     for (const el of grade.children) {
-      const valor = String(el.matches('.vaga') ? sinal * coracoesDaCarta(el) : 9999999); // carta ainda carregando vai para o fim
+      let valor = '9999999'; // carta ainda carregando vai para o fim
+      if (el.matches('.vaga')) {
+        const n = o.mediana ? medianaDaVaga(el) : coracoesDaCarta(el);
+        valor = String(n === null ? 9999998 : sinal * n); // sem venda: depois das outras, mesmo com a ordem invertida
+      }
       if (el.style.order !== valor) el.style.order = valor;
     }
   };
   const ordenarCartas = () => ordens.forEach(ordenarLista);
-  const botaoDaOrdem = (dono) => (dono === 'tela' ? barraDaOrdem() || null : dono.querySelector(':scope > .obra__topo'))?.querySelector('.clk-ordem');
+  const botaoDaOrdem = (dono) => (dono === 'tela' ? barraDaOrdem() || null : dono.querySelector(':scope > .obra__topo'))
+    ?.querySelector((ordens.get(dono) || {}).mediana ? '.clk-por-mediana' : '.clk-ordem:not(.clk-por-mediana)');
   const chamarMais = (fim, grade) => {
     if (vigiaDaOrdem) vigiaDaOrdem.disconnect();
     for (const f of document.querySelectorAll('.clk-chamar')) if (f !== fim) f.classList.remove('clk-chamar');
@@ -2906,6 +3006,7 @@
   const baterOrdem = () => {
     if (desligadaAqui() || [...ordens.values()].some((o) => o.tela !== telaAtual())) { desligarTudo(); return; }
     if (document.hidden) return;
+    if (Date.now() - medianasEm > RELER_MEDIANAS && [...ordens.values()].some((o) => o.mediana)) lerMedianas().then(ordenarCartas);
     let vez = null; // uma lista carrega por vez
     for (const o of [...ordens.values()]) {
       if (o.dono !== 'tela' && !o.dono.isConnected) { ordens.delete(o.dono); continue; }
@@ -2924,8 +3025,8 @@
     chamarMais(vez && vez.fim, vez && vez.grade);
     if (!ordens.size) { clearInterval(relogioDaOrdem); relogioDaOrdem = null; }
   };
-  const ligarLista = (dono) => {
-    ordens.set(dono, { dono, tela: telaAtual(), inverso: false, quantas: -1, paradas: 0, chamada: false });
+  const ligarLista = (dono, mediana = false) => {
+    ordens.set(dono, { dono, mediana, tela: telaAtual(), inverso: false, quantas: -1, paradas: 0, chamada: false });
     if (!relogioDaOrdem) relogioDaOrdem = setInterval(baterOrdem, INTERVALO_ORDEM);
     baterOrdem();
     examinarOrdem();
@@ -2933,7 +3034,7 @@
   const desligarLista = (dono) => {
     const { grade } = partesDaLista(dono), b = botaoDaOrdem(dono);
     ordens.delete(dono);
-    if (grade) for (const el of grade.children) el.style.order = '';
+    if (grade) for (const el of grade.children) { el.style.order = ''; delete el.dataset.clkMediana; }
     if (b) b.classList.remove('is-lendo');
     if (relogioDaOrdem) baterOrdem(); // passa a vez, ou para o relógio
     examinarOrdem();
@@ -2969,14 +3070,14 @@
   new MutationObserver(() => setTimeout(corDoIcone, 100)).observe(document.documentElement, {
     attributes: true, attributeFilter: ['data-tema', 'data-natal', 'style'],
   });
-  const ligarOrdem = (barra) => {
+  const ligarOrdem = (barra, mediana) => {
     if (NO_CATALOGO.test(location.pathname)) { ligarLista('tela'); return; }
     // separadas por obra não há uma lista só para ordenar: passa antes para a ordem do coração do jogo
     if (!gradeDaOrdem() || barra.querySelector('button[aria-pressed="true"][title*="por obra" i], .lista-acoes__duplo')) {
       const coracao = [...barra.children].find((x) => DO_CORACAO.test(x.title));
       if (coracao) coracao.click();
     }
-    ligarLista('tela');
+    ligarLista('tela', mediana);
   };
   const tirarOrdem = () => { desligarTudo(); for (const b of document.querySelectorAll('.clk-ordem, .clk-ordens')) b.remove(); };
   // O botão da coleção fica dentro do cabeçalho dela, que já é um botão: o clique não pode chegar nele, senão ela fecha.
@@ -3026,13 +3127,19 @@
       inverter.setAttribute('aria-pressed', String(!!o && o.inverso));
     }
   };
+  // Clicar no botão ligado desliga; clicar no outro troca de ordem.
+  const alternarOrdem = (mediana) => {
+    const o = ordens.get('tela');
+    if (o) desligarLista('tela');
+    if (!o || o.mediana !== mediana) ligarOrdem(barraDaOrdem(), mediana);
+  };
   const examinarOrdem = () => {
     examinarPastas();
     corDoIcone();
     const barra = barraDaOrdem();
     if (!barra) { ordenarCartas(); return; }
     const noCatalogo = NO_CATALOGO.test(location.pathname);
-    let b = barra.querySelector('.clk-ordem');
+    let b = barra.querySelector('.clk-ordem:not(.clk-por-mediana)');
     if (!b && noCatalogo) {
       b = document.createElement('button');
       b.type = 'button';
@@ -3054,10 +3161,25 @@
       b.title = ROTULO_ORDEM;
       b.setAttribute('aria-label', ROTULO_ORDEM);
       b.innerHTML = ICONE_ORDEM;
-      b.addEventListener('click', () => { if (ordens.has('tela')) desligarLista('tela'); else ligarOrdem(barraDaOrdem()); });
+      b.addEventListener('click', () => alternarOrdem(false));
       coracao.after(b);
     }
-    b.setAttribute('aria-pressed', String(ordens.has('tela')));
+    const daTela = ordens.get('tela');
+    b.setAttribute('aria-pressed', String(!!daTela && !daTela.mediana));
+    if (NA_COLECAO.test(location.pathname)) {
+      let m = barra.querySelector('.clk-por-mediana');
+      if (!m) {
+        m = document.createElement('button');
+        m.type = 'button';
+        m.className = 'clk-ordem clk-por-mediana';
+        m.title = ROTULO_MEDIANA;
+        m.setAttribute('aria-label', ROTULO_MEDIANA);
+        m.innerHTML = ICONE_MEDIANA;
+        m.addEventListener('click', () => alternarOrdem(true));
+        b.after(m);
+      }
+      m.setAttribute('aria-pressed', String(!!daTela && daTela.mediana));
+    }
     corDoIcone();
     ordenarCartas();
   };
@@ -3842,6 +3964,9 @@
     checarVersao();
     setInterval(checarVersao, 60 * 1000); // só consulta quando completar 1 h
     document.addEventListener('visibilitychange', checarVersao);
+    procurarMedianas();
+    setInterval(procurarMedianas, 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', procurarMedianas);
   };
   // ---------- atalho: em "Quem tem", clicar na pessoa já abre a tela de propor troca ----------
   // Aciona o próprio "Propor troca" do jogo; nada é enviado. Clicar na seta ("1 cópia") continua
