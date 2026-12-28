@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.71
-// @novidade     As miniaturas dos estilos ficam bem maiores até você clicar numa. As fotos ficam guardadas no navegador: o script pede ao site só na primeira vez de cada personagem.
+// @version      3.72
+// @novidade     Ao abrir uma carta, a Nível 1 aparece grande do lado esquerdo, com as raras em 2 colunas ao lado, para comparar as fotos.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2240,7 +2240,7 @@
     .clk-abertas .clk-abertas__menos{justify-self:start;padding:4px 0;font-size:12px;font-weight:600;color:var(--tinta-2)}
     .clk-abertas__menos:hover{color:var(--tinta)!important}
     /* A carta de "Quem quer" e "Quem tem", grande, à esquerda da janela */
-    .clk-lado{position:fixed;display:grid;gap:16px;width:250px;transform-origin:0 0;cursor:default}
+    .clk-lado{--clk-e:.44;position:fixed;display:grid;gap:16px;width:250px;transform-origin:0 0;cursor:default}
     .clk-lado[hidden],.clk-lado>[hidden]{display:none!important}
     /* todos os estilos, pequenos, 3 por linha: a carta de 250 x 390 encolhida para 78 de largura */
     .clk-estilos{display:grid;grid-template-columns:repeat(3,78px);gap:8px}
@@ -2250,11 +2250,15 @@
     .detalhe>.clk-lado .clk-estilos{grid-template-columns:repeat(4,56px)}
     .detalhe>.clk-lado .clk-estilos>button{width:56px;height:88px}
     .detalhe>.clk-lado .clk-estilos>button>*{transform:scale(.2245)}
-    /* nada escolhido e níveis fechados: não há carta grande em cima, então as raras crescem e o painel alarga, 4 por linha */
-    .detalhe>.clk-lado[data-destaque=""]:has(.clk-niveis[aria-expanded="false"]){width:508px}
-    .detalhe>.clk-lado[data-destaque=""] .clk-niveis[aria-expanded="false"]~.clk-estilos{grid-template-columns:repeat(4,121px)}
-    .detalhe>.clk-lado[data-destaque=""] .clk-niveis[aria-expanded="false"]~.clk-estilos>button{width:121px;height:189px}
-    .detalhe>.clk-lado[data-destaque=""] .clk-niveis[aria-expanded="false"]~.clk-estilos>button>*{transform:scale(.484)}
+    /* nada escolhido e níveis fechados: não há carta grande em cima, então o painel alarga: a nível I à esquerda, na altura
+       de duas fileiras, e as raras em 2 colunas ao lado. --clk-e é a escala das raras: posicionarAbertas a calcula pela altura da janela */
+    .clk-estilos>.clk-um{display:none}
+    .detalhe>.clk-lado[data-destaque=""]:has(.clk-niveis[aria-expanded="false"]){--clk-g:calc(var(--clk-e)*2 + .0205);width:calc((var(--clk-g) + var(--clk-e)*2)*250px + 16px)}
+    .detalhe>.clk-lado[data-destaque=""] .clk-niveis[aria-expanded="false"]~.clk-estilos{grid-template-columns:calc(var(--clk-g)*250px) repeat(2,calc(var(--clk-e)*250px))}
+    .detalhe>.clk-lado[data-destaque=""] .clk-niveis[aria-expanded="false"]~.clk-estilos>button{width:calc(var(--clk-e)*250px);height:calc(var(--clk-e)*390px)}
+    .detalhe>.clk-lado[data-destaque=""] .clk-niveis[aria-expanded="false"]~.clk-estilos>button>*{transform:scale(var(--clk-e))}
+    .detalhe>.clk-lado[data-destaque=""] .clk-niveis[aria-expanded="false"]~.clk-estilos>.clk-um{display:block;grid-column:1;grid-row:1/span 4;width:calc(var(--clk-g)*250px);height:calc(var(--clk-g)*390px)}
+    .detalhe>.clk-lado[data-destaque=""] .clk-niveis[aria-expanded="false"]~.clk-estilos>.clk-um>*{transform:scale(var(--clk-g))}
     .clk-paleta:has([aria-pressed="true"]) [aria-pressed="false"]{opacity:.45}
     .clk-paleta{display:grid;gap:8px}
     .clk-paleta>[hidden]{display:none}
@@ -3222,11 +3226,21 @@
       const r = caixa.getBoundingClientRect();
       const cabe = r.left - FOLGA_ABERTAS * 2;
       el.hidden = false; // escondida mede 0
+      // nível I e raras lado a lado: o painel fica da altura da janela. Só as cartas encolhem; o texto e o botão, não.
+      const grade = el.dataset.destaque === '' && el.querySelector('.clk-niveis[aria-expanded="false"]~.clk-estilos:has(>.clk-um)');
+      let medida = '';
+      if (grade) {
+        const fileiras = Math.ceil((grade.children.length - 1) / 2);
+        const sobra = Math.min(r.height, innerHeight - FOLGA_ABERTAS * 2) - (el.offsetHeight - grade.offsetHeight) - (fileiras - 1) * 8;
+        const e = Math.max(.2, Math.min(.44, sobra / fileiras / 390)).toFixed(4);
+        medida = `;--clk-e:${e}`;
+        el.style.setProperty('--clk-e', e);
+      }
       const largura = el.offsetWidth || LARGURA_LADO, altura = el.offsetHeight, alto = innerHeight - FOLGA_ABERTAS * 2; // duas cartas têm de caber na altura da tela
       const escala = Math.min(1, cabe / largura, alto / (altura || 1));
       const topo = Math.max(FOLGA_ABERTAS, Math.min(r.top, innerHeight - FOLGA_ABERTAS - altura * escala));
       el.hidden = cabe < MINIMO_LADO;
-      el.style.cssText = `left:${r.left - FOLGA_ABERTAS - largura * escala}px;top:${topo}px;transform:scale(${escala.toFixed(3)})`;
+      el.style.cssText = `left:${r.left - FOLGA_ABERTAS - largura * escala}px;top:${topo}px;transform:scale(${escala.toFixed(3)})${medida}`;
     }
   };
   addEventListener('resize', posicionarAbertas);
@@ -3545,9 +3559,9 @@
       abrir.setAttribute('aria-expanded', String(!niveis.hidden));
       posicionarAbertas();
     });
-    for (const nome of nomes) {
-      const copia = noEstilo(grande, nome, true, false, personagem);
-      if (!copia) continue;
+    const por = (nome, grupo, um = false) => {
+      const copia = noEstilo(grande, nome, true, um, personagem);
+      if (!copia) return;
       const b = document.createElement('button');
       b.type = 'button';
       b.title = nome;
@@ -3556,8 +3570,12 @@
       copia.hidden = false; // a carta escolhida pode estar escondida pelo destaque
       b.append(copia);
       b.addEventListener('click', () => aoClicar(nome));
-      (RARAS[nome] ? raras : niveis).append(b);
-    }
+      if (um) b.className = 'clk-um';
+      grupo.append(b);
+    };
+    // na carta aberta, a nível I aparece também ao lado das raras, maior (o CSS a esconde quando já há uma grande em cima)
+    if (nomes === TODOS_OS_NOMES) por('Nível I', raras, true);
+    for (const nome of nomes) por(nome, RARAS[nome] ? raras : niveis);
     if (niveis.children.length) paleta.append(abrir, niveis);
     if (raras.children.length) paleta.append(raras);
     if (!paleta.children.length) return null;
