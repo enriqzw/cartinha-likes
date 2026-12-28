@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.73
-// @novidade     Nova opção no menu do Tampermonkey, em Trocas: desligar os previews das cartas do lado esquerdo.
+// @version      3.74
+// @novidade     Corrigido: ao fechar a janela de leiloar, o preview do lado esquerdo não fica mais por cima da carta.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -3072,7 +3072,7 @@
   // Painel à direita da janela de troca, da "Quem quer" e da carta aberta. As trocas rápidas (counter_only) ficam de fora: são só um
   // pedido, ninguém ofereceu carta. 1 busca por janela aberta, na primeira carta escolhida.
   const LARGURA_ABERTAS = 360, MINIMO_ABERTAS = 240, FOLGA_ABERTAS = 16;
-  const LARGURA_LADO = 250, MINIMO_LADO = 110; // a carta de "Quem quer"
+  const MINIMO_LADO = 110; // a carta de "Quem quer"
   const abertas = new WeakMap(); // .modal__caixa -> { trocas, buscando, falhouEm, el, desenho, caixas }
 
   // O código da cópia é a "key" que o React do jogo dá ao botão. Se não der para ler, vale a foto.
@@ -3236,6 +3236,7 @@
       const r = caixa.getBoundingClientRect();
       const cabe = r.left - FOLGA_ABERTAS * 2;
       el.hidden = false; // escondida mede 0
+      if (!el.offsetWidth) continue; // outra janela por cima: a conta sairia errada; ao voltar, tamanhoDaJanela chama de novo
       // nível I e raras lado a lado: o painel fica da altura da janela. Só as cartas encolhem; o texto e o botão, não.
       const grade = el.dataset.destaque === '' && el.querySelector('.clk-niveis[aria-expanded="false"]~.clk-estilos:has(>.clk-um)');
       let medida = '';
@@ -3246,7 +3247,7 @@
         medida = `;--clk-e:${e}`;
         el.style.setProperty('--clk-e', e);
       }
-      const largura = el.offsetWidth || LARGURA_LADO, altura = el.offsetHeight, alto = innerHeight - FOLGA_ABERTAS * 2; // duas cartas têm de caber na altura da tela
+      const largura = el.offsetWidth, altura = el.offsetHeight, alto = innerHeight - FOLGA_ABERTAS * 2; // duas cartas têm de caber na altura da tela
       const escala = Math.min(1, cabe / largura, alto / (altura || 1));
       const topo = Math.max(FOLGA_ABERTAS, Math.min(r.top, innerHeight - FOLGA_ABERTAS - altura * escala));
       el.hidden = cabe < MINIMO_LADO;
@@ -3603,6 +3604,7 @@
     for (const tipo of ['pointerdown', 'mousedown', 'click']) lado.addEventListener(tipo, (ev) => ev.stopPropagation());
     caixa.parentElement.appendChild(lado);
     tamanhoDaJanela.observe(caixa);
+    tamanhoDaJanela.observe(lado); // reaparece quando a janela de cima fecha (ex. a de leiloar)
     caixa.addEventListener('animationend', posicionarAbertas); // a janela entra com animação
     return lado;
   };
