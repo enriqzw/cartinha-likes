@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.62
-// @novidade     Mais ou menos: o número azul conta as cópias, como o jogo, com menos buscas ao site.
+// @version      3.63
+// @novidade     Propostas em aberto: o painel aparece também em Quem quer e não mostra mais as trocas rápidas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2155,9 +2155,12 @@
     .clk-abertas[hidden]{display:none}
     .clk-abertas h3{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0;font-size:15px;font-weight:700}
     .clk-abertas h3>span:last-child{flex:none;font-size:13px;font-weight:500;color:var(--tinta-2)}
-    .clk-abertas__proposta{padding:10px 12px;border:1px solid var(--linha);border-radius:12px;background:var(--painel-2)}
+    /* verde: proposta minha; azul: proposta que me fizeram */
+    .clk-abertas__proposta{--cor:#4aa3ff;padding:10px 12px;border:1px solid color-mix(in srgb,var(--cor) 55%,transparent);border-radius:12px;
+      background:color-mix(in srgb,var(--cor) 12%,var(--painel-2))}
+    .clk-abertas__proposta.clk-minha{--cor:#7ac143}
     .clk-abertas__proposta>p{display:flex;justify-content:space-between;gap:10px;margin:0;color:var(--tinta-2)}
-    .clk-abertas__proposta>p>span:first-child{min-width:0;overflow-wrap:anywhere}
+    .clk-abertas__proposta>p>span:first-child{min-width:0;overflow-wrap:anywhere;color:color-mix(in srgb,var(--cor) 65%,var(--tinta))}
     .clk-abertas__proposta>p>span:last-child{flex:none}
     .clk-abertas__proposta>p b{color:var(--tinta)}
     .clk-abertas__carta{position:relative;display:block;width:46px;height:65px;border-radius:5px;overflow:hidden;box-shadow:0 0 0 1px var(--linha-forte)}
@@ -2955,7 +2958,8 @@
   }, true);
 
   // ---------- propostas em aberto das cartas escolhidas ----------
-  // Painel à direita da janela de troca. 1 busca por janela aberta, na primeira carta escolhida.
+  // Painel à direita da janela de troca e da "Quem quer". As trocas rápidas (counter_only) ficam de fora: são só um
+  // pedido, ninguém ofereceu carta. 1 busca por janela aberta, na primeira carta escolhida.
   const LARGURA_ABERTAS = 360, MINIMO_ABERTAS = 240, FOLGA_ABERTAS = 16;
   const abertas = new WeakMap(); // .modal__caixa -> { trocas, buscando, falhouEm, el, desenho, caixas }
 
@@ -2971,7 +2975,19 @@
       const img = b.querySelector('img');
       return { id: codigoDaCopia(b), foto: img && arquivoDe(img.src), minha: i === 0 };
     }));
-  const ehACarta = (e, c) => (e.id ? c.id === e.id
+  // "Quem quer" é de um personagem, não de uma cópia. O código dele está na carta que o React do jogo passou à janela;
+  // na "Quem quer" de uma obra inteira não há personagem, e o painel não aparece.
+  const personagemDeQuemQuer = (caixa) => {
+    if (!/^\s*Quem quer/.test(caixa.textContent)) return [];
+    const nome = Object.keys(caixa).find((n) => n.startsWith('__reactFiber$'));
+    for (let f = nome && caixa[nome], n = 0; f && n < 15; f = f.return, n++) {
+      const p = f.memoizedProps;
+      const carta = p && typeof p === 'object' && Object.values(p).find((v) => v && typeof v === 'object' && v.nome && (v.characterId || v.id));
+      if (carta) return carta.obraInteira ? [] : [{ cid: carta.characterId || carta.id, minha: true }];
+    }
+    return [];
+  };
+  const ehACarta = (e, c) => (e.cid ? c.character_id === e.cid : e.id ? c.id === e.id
     : !!e.foto && [c.image, c.image_thumb, c.special_image_2, c.special_image_2_thumb].some((u) => u && arquivoDe(u) === e.foto));
   const haQuanto = (data) => {
     const min = Math.max(0, Math.floor((Date.now() - Date.parse(data)) / 60000));
@@ -3031,20 +3047,18 @@
 
   const propostaAberta = (t, escolhidas) => {
     const caixa = document.createElement('div'), topo = document.createElement('p'), lados = document.createElement('div');
-    caixa.className = 'clk-abertas__proposta';
+    caixa.className = 'clk-abertas__proposta' + (t.minha ? ' clk-minha' : '');
     const pessoa = (t.minha ? t.receiver : t.initiator) || {};
     const [quem, quando] = spans('', haQuanto(t.moved_at || t.created_at));
     const nome = document.createElement('b');
     nome.textContent = pessoa.display_name || pessoa.nickname || 'alguém';
-    if (t.minha) quem.append('Você propôs a ', nome);
-    else quem.append(nome, t.counter_only ? ' pediu' : ' te propôs');
+    if (t.minha) quem.append('Você propôs a ', nome); else quem.append(nome, ' te propôs');
     topo.append(quem, quando);
     // as cartas escolhidas vêm primeiro, para não caírem no "+3"
     const escolhida = (c, minha) => escolhidas.some((e) => e.minha === minha && ehACarta(e, c));
     const naFrente = (cs, minha) => [...cs].sort((a, b) => escolhida(b, minha) - escolhida(a, minha));
     lados.className = 'clk-troca';
-    lados.append(ladoAberto(t, 'Você dá', naFrente(t.dou, true)));
-    if (!t.counter_only) lados.append(ladoAberto(t, 'Você recebe', naFrente(t.recebo, false)));
+    lados.append(ladoAberto(t, 'Você dá', naFrente(t.dou, true)), ladoAberto(t, 'Você recebe', naFrente(t.recebo, false)));
     caixa.append(topo, lados);
     return caixa;
   };
@@ -3065,11 +3079,10 @@
   const tirarAbertas = () => { for (const el of document.querySelectorAll('.clk-abertas')) el.remove(); };
   const examinarAbertas = () => {
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
-      if (!caixa.querySelector('.resumo-troca')) continue;
-      const escolhidas = cartasEscolhidas(caixa);
+      const escolhidas = caixa.querySelector('.resumo-troca') ? cartasEscolhidas(caixa) : personagemDeQuemQuer(caixa);
+      if (!escolhidas.length && !abertas.has(caixa)) continue;
       let a = abertas.get(caixa);
       if (!a) {
-        if (!escolhidas.length) continue;
         abertas.set(caixa, a = { trocas: null, buscando: false, falhouEm: 0, el: null, desenho: '', caixas: new Map() });
         tamanhoDaJanela.observe(caixa);
       }
@@ -3082,7 +3095,8 @@
           a.trocas = [
             ...(d.sent || []).map((t) => ({ ...t, minha: true, dou: t.offered_cards || [], recebo: t.wanted_cards || [] })),
             ...(d.received || []).map((t) => ({ ...t, minha: false, dou: t.wanted_cards || [], recebo: t.offered_cards || [] })),
-          ].sort((x, y) => Date.parse(y.moved_at || y.created_at) - Date.parse(x.moved_at || x.created_at));
+          ].filter((t) => !t.counter_only)
+            .sort((x, y) => Date.parse(y.moved_at || y.created_at) - Date.parse(x.moved_at || x.created_at));
         }).catch((e) => { console.warn(e); a.falhouEm = Date.now(); setTimeout(agendar, 10500); })
           .finally(() => { a.buscando = false; if (a.trocas) agendar(); });
         continue;
