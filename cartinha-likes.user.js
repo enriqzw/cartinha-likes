@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.81
-// @novidade     Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
+// @version      3.82
+// @novidade     Ícone amarelo nas cartas que estão numa troca em aberto. Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2326,6 +2326,11 @@
     .clk-historico>header>button:hover{color:var(--tinta);background:var(--painel-2)}
     .clk-media--historico{gap:10px;font-size:12px}
     .clk-etiqueta .moeda{flex:none;width:13px;height:13px;margin:0}
+    /* carta numa proposta em aberto: embaixo à esquerda; onde o jogo põe o coração ali, em cima */
+    .vaga>.clk-em-troca{position:absolute;z-index:4;bottom:-6px;left:-6px;display:grid;place-items:center;box-sizing:border-box;width:28px;height:28px;
+      border:1.5px solid #e8930c;border-radius:50%;background:rgba(0,0,0,.85);color:#e8930c;cursor:pointer}
+    .vaga:has(.vaga__canto--coracao)>.clk-em-troca{bottom:auto;top:-6px}
+    .clk-em-troca .icone{width:15px;height:15px}
     .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
     @keyframes clk-lendo{to{opacity:.3}}
     .sentinela.clk-chamar{position:fixed;top:0;left:0;width:1px}
@@ -3488,6 +3493,53 @@
     ...(d.received || []).map((t) => ({ ...t, minha: false, dou: t.wanted_cards || [], recebo: t.offered_cards || [] })),
   ].filter((t) => !t.counter_only)
     .sort((x, y) => Date.parse(y.moved_at || y.created_at) - Date.parse(x.moved_at || x.created_at));
+  // ---------- marca de troca nas cartas ----------
+  // O ícone amarelo que a tela de Trocas usa, nas cartas das outras telas que estão numa proposta em aberto (as rápidas também).
+  // Nas suas cartas, só a versão que você dá; no Catálogo, nos desejos e na coleção dos outros, o personagem, dos dois lados.
+  // Sai da lista que o próprio jogo baixa e atualiza: nenhuma busca.
+  const ICONE_TROCA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"></path></svg>';
+  const AS_MINHAS = /^\/(colecao|troca-3|desmontar)/;
+  let emTroca = { d: null, dou: new Map(), recebo: new Map(), minhas: new Map() }; // personagem (ou personagem|versão) -> quantas propostas
+  const versaoSolta = (acabamento, nivel, foil) => {
+    const comum = !acabamento || acabamento === 'standard' || acabamento === 'normal';
+    return [comum ? 'normal' : acabamento, comum ? nivel || 1 : 0, foil ? 'foil' : ''].join('|');
+  };
+  const lerEmTroca = () => {
+    const d = pendentesDoJogo.d;
+    if (emTroca.d === d) return;
+    emTroca = { d, dou: new Map(), recebo: new Map(), minhas: new Map() };
+    const somar = (mapa, chaves) => { for (const k of new Set(chaves)) mapa.set(k, (mapa.get(k) || 0) + 1); };
+    const contar = (dou, recebo) => {
+      somar(emTroca.dou, dou.map((c) => c.character_id));
+      somar(emTroca.recebo, recebo.map((c) => c.character_id));
+      somar(emTroca.minhas, dou.map((c) => c.character_id + '|' + versaoSolta(c.finish, c.level, c.foil)));
+    };
+    for (const t of d.sent || []) contar(t.offered_cards || [], t.wanted_cards || []);
+    for (const t of d.received || []) contar(t.wanted_cards || [], t.offered_cards || []);
+  };
+  const tirarEmTroca = () => { for (const el of document.querySelectorAll('.clk-em-troca')) el.remove(); };
+  const examinarEmTroca = () => {
+    if (!pendentesDoJogo.d) return;
+    lerEmTroca();
+    const minhas = AS_MINHAS.test(location.pathname);
+    for (const vaga of document.querySelectorAll('.vaga:not(:has(>.leilao-vaga))')) {
+      const carta = cartaDaVaga(vaga), cid = carta && carta.characterId;
+      const dou = (cid && (minhas ? emTroca.minhas.get(cid + '|' + versaoSolta(carta.variant, carta.level, carta.foil)) : emTroca.dou.get(cid))) || 0;
+      const recebo = (cid && !minhas && emTroca.recebo.get(cid)) || 0;
+      const frase = [dou && 'você dá em ' + plural(dou, 'proposta', 'propostas'), recebo && 'você recebe em ' + plural(recebo, 'proposta', 'propostas')].filter(Boolean).join(' e ');
+      let el = vaga.querySelector(':scope > .clk-em-troca');
+      if (!frase || vaga.querySelector('.vaga__em-troca')) { if (el) el.remove(); continue; } // o jogo já marcou
+      if (!el) {
+        el = document.createElement('span');
+        el.className = 'clk-em-troca';
+        el.innerHTML = ICONE_TROCA;
+        el.addEventListener('click', () => vaga.querySelector('.vaga__abrir')?.click()); // é como clicar na carta
+        vaga.append(el);
+      }
+      const titulo = 'Em troca: ' + frase;
+      if (el.title !== titulo) el.title = titulo;
+    }
+  };
   const examinarAbertas = () => {
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
       const escolhidas = caixa.querySelector('.resumo-troca') ? cartasEscolhidas(caixa) : personagemDaJanela(caixa);
@@ -3986,7 +4038,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarOrdem(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarEmTroca(); tirarOrdem(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -4004,6 +4056,7 @@
     alargarQuemQuer();
     examinarAbertas();
     examinarLado();
+    examinarEmTroca();
     examinarOrdem();
     for (const img of document.querySelectorAll(seletor)) {
       const k = chave(img.currentSrc || img.src);
