@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.79
-// @novidade     Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela.
+// @version      3.80
+// @novidade     Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2306,13 +2306,24 @@
     .catalogo-filtros>.clk-ordem[hidden]{display:none}
     /* ordem por mediana: "850 (12)" é a mediana e o número de vendas */
     /* embaixo da carta: as fileiras se afastam para caber, só enquanto a ordem está ligada */
-    .grade-cartas[data-clk-mediana]{row-gap:72px;padding-bottom:60px}
-    .vaga>.clk-etiqueta{display:grid;justify-items:center;gap:3px;position:absolute;z-index:6;top:calc(100% + 12px);left:50%;transform:translateX(-50%);pointer-events:none}
-    .clk-etiqueta>span{display:flex;align-items:center;gap:4px;padding:2px 7px;border-radius:99px;background:rgba(0,0,0,.85);color:#ffd76a;
+    .grade-cartas[data-clk-mediana]{row-gap:80px;padding-bottom:68px}
+    .vaga>.clk-etiqueta{display:grid;gap:3px;position:absolute;z-index:6;top:calc(100% + 12px);left:0;right:0}
+    .clk-etiqueta>button{display:flex;align-items:center;justify-content:center;gap:4px;box-sizing:border-box;width:100%;min-width:0;height:24px;margin:0;padding:0 6px;
+      border:1px solid var(--linha-forte);border-radius:99px;background:rgba(0,0,0,.85);color:#ffd76a;cursor:pointer;overflow:hidden;
       font:700 12px/1.3 var(--fonte,"Outfit",system-ui,sans-serif);font-variant-numeric:tabular-nums;white-space:nowrap}
+    .clk-etiqueta>button:hover{border-color:currentColor}
     /* a do nível 1, embaixo da mediana da própria carta */
     .clk-etiqueta>.clk-do-nivel1{color:#fff;font-size:11px}
-    .clk-etiqueta>.clk-sem-vendas{padding:2px 6px;color:#c9c9c9;font-size:10px;font-weight:600}
+    .clk-etiqueta>.clk-sem-vendas{color:#c9c9c9;font-size:10px;font-weight:600}
+    .clk-historico{box-sizing:border-box;width:min(440px,calc(100vw - 24px));max-height:calc(100vh - 48px);margin:auto;padding:18px;overflow-y:auto;
+      border:1px solid var(--linha-forte);border-radius:20px;background:var(--painel);color:var(--tinta);font-size:13px}
+    .clk-historico::backdrop{background:rgba(0,0,0,.7)}
+    .clk-historico>header{display:flex;justify-content:space-between;align-items:start;gap:10px;margin-bottom:12px}
+    .clk-historico h3{margin:0;font-size:19px;font-weight:800;line-height:1.2}
+    .clk-historico h3>small{display:block;margin-top:2px;font-size:13px;font-weight:600;color:var(--tinta-2)}
+    .clk-historico>header>button{flex:none;width:32px;height:32px;border:0;border-radius:8px;background:none;color:var(--tinta-2);font-size:22px;line-height:1;cursor:pointer}
+    .clk-historico>header>button:hover{color:var(--tinta);background:var(--painel-2)}
+    .clk-media--historico{gap:10px;font-size:12px}
     .clk-etiqueta .moeda{flex:none;width:13px;height:13px;margin:0}
     .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
     @keyframes clk-lendo{to{opacity:.3}}
@@ -2978,6 +2989,47 @@
     }
     return null;
   };
+  // Histórico de vendas de uma versão, ao clicar na etiqueta. O arquivo do dia só traz a mediana, então as vendas vêm do que o
+  // script já guardou (até 2 h) ou de uma busca no Leilão, a mesma da janela "Leiloar", só enquanto o histórico está aberto.
+  let historico = null; // { el, corpo, l }
+  const nomeDaVersao = (versao) => {
+    const [acabamento, nivel, foil] = versao.split('|');
+    const rara = Object.keys(RARAS).find((n) => RARAS[n][0] === acabamento);
+    return (acabamento === 'normal' ? 'Nível ' + nivel : rara || acabamento) + (foil ? ' foil' : '');
+  };
+  const htmlDoHistorico = (l) => {
+    const r = resumoDe(l), lendoMais = vendasP.has(l.cid);
+    if (!r) return `<small>Vendas nos últimos ${DIAS_VENDAS} dias: ${semMedia(l)}</small>`;
+    return `<small>${r.n === 1 ? '1 venda' : `${r.n} vendas`} nos últimos ${DIAS_VENDAS} dias${lendoMais ? ' (atualizando…)' : ''}</small>` + htmlDaJanela(l)
+      + '<small class="clk-hist">Vendas (1 é a mais recente)</small>' + htmlDasVendas(daVersao(l.cid, l.versao));
+  };
+  const examinarHistorico = () => {
+    const h = historico;
+    if (h) mostrarMedia(h.corpo, 'clk-media--historico', h.l, htmlDoHistorico, () => historico === h, () => 10);
+  };
+  const abrirHistorico = (carta, versao) => {
+    if (historico) historico.el.close();
+    const el = document.createElement('dialog'), topo = document.createElement('header'), titulo = document.createElement('h3');
+    const qual = document.createElement('small'), fechar = document.createElement('button'), corpo = document.createElement('div');
+    el.className = 'clk-historico';
+    el.setAttribute('aria-label', 'Histórico de vendas de ' + carta.nome);
+    titulo.textContent = carta.nome;
+    qual.textContent = nomeDaVersao(versao);
+    titulo.append(qual);
+    fechar.type = 'button';
+    fechar.textContent = '×';
+    fechar.setAttribute('aria-label', 'Fechar');
+    fechar.addEventListener('click', () => el.close());
+    topo.append(titulo, fechar);
+    el.append(topo, corpo);
+    el.addEventListener('click', (ev) => { if (ev.target === el) el.close(); }); // fora do quadro
+    const h = { el, corpo, l: { cid: carta.characterId, nome: carta.nome, wid: carta.obraId, aberto: false, lance: 0, versao } };
+    el.addEventListener('close', () => { el.remove(); if (historico === h) historico = null; medianasEm = 0; }); // a etiqueta relê as vendas novas
+    historico = h;
+    document.body.append(el);
+    el.showModal();
+    examinarHistorico();
+  };
   const MINIMO_VENDAS = 5; // com menos vendas que isso, a mediana não aparece nem conta na ordem
   const etiquetar = (vaga, html) => {
     let el = vaga.querySelector(':scope > .clk-etiqueta');
@@ -2986,6 +3038,12 @@
     if (!el) {
       el = document.createElement('span');
       el.className = 'clk-etiqueta';
+      // o clique abre o histórico, e não a carta
+      for (const tipo of ['pointerdown', 'mousedown', 'keydown', 'click']) el.addEventListener(tipo, (ev) => ev.stopPropagation());
+      el.addEventListener('click', (ev) => {
+        const b = ev.target.closest('button'), carta = b && cartaDaVaga(vaga);
+        if (carta) abrirHistorico(carta, b.dataset.versao);
+      });
       vaga.append(el);
     }
     el.dataset.html = html;
@@ -2999,8 +3057,9 @@
     const daVez = (versao) => { const r = medianas.get(carta.characterId + '|' + versao); return r && r.n >= MINIMO_VENDAS ? r : null; };
     const valor = (r) => `<i class="moeda" aria-hidden="true"></i>${num(r.mediana)} (${r.n})`;
     const versao = versaoNaTela(carta), r = daVez(versao), r1 = daVez(NIVEL_1);
-    etiquetar(vaga, (r ? `<span>${valor(r)}</span>` : '<span class="clk-sem-vendas">sem vendas suficientes</span>')
-      + (versao === NIVEL_1 ? '' : r1 ? `<span class="clk-do-nivel1">nv. 1 ${valor(r1)}</span>` : '<span class="clk-sem-vendas">nv. 1 insuficiente</span>'));
+    const etiqueta1 = (qual, classe, dentro) => `<button type="button" class="${classe}" data-versao="${qual}" title="Ver o histórico de vendas">${dentro}</button>`;
+    etiquetar(vaga, etiqueta1(versao, r ? '' : 'clk-sem-vendas', r ? valor(r) : 'sem vendas suficientes')
+      + (versao === NIVEL_1 ? '' : etiqueta1(NIVEL_1, r1 ? 'clk-do-nivel1' : 'clk-sem-vendas', r1 ? 'nv. 1 ' + valor(r1) : 'nv. 1 insuficiente')));
     return r ? r.mediana : null;
   };
   const ordenarLista = (o) => {
@@ -3107,7 +3166,7 @@
     }
     ligarLista('tela', mediana);
   };
-  const tirarOrdem = () => { desligarTudo(); for (const b of document.querySelectorAll('.clk-ordem, .clk-ordens')) b.remove(); };
+  const tirarOrdem = () => { desligarTudo(); if (historico) historico.el.close(); for (const b of document.querySelectorAll('.clk-ordem, .clk-ordens')) b.remove(); };
   // O botão da coleção fica dentro do cabeçalho dela, que já é um botão: o clique não pode chegar nele, senão ela fecha.
   const botaoDaPasta = (rotulo, icone, aoClicar) => {
     const b = document.createElement('span');
@@ -3938,6 +3997,7 @@
     espelharAvisos();
     examinarLeilao();
     examinarLeiloar();
+    examinarHistorico();
     examinarMemoria();
     examinarFiltro();
     alargarQuemQuer();
