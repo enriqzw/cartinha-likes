@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.64
-// @novidade     Quem quer: a carta aparece grande do lado esquerdo, com a faixa de números dela.
+// @version      3.65
+// @novidade     Propostas em aberto: o painel conta também as cartas escondidas no "+6" da troca.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2976,11 +2976,39 @@
     return /^[0-9a-f-]{36}$/i.test(codigo || '') ? codigo : null;
   };
   const arquivoDe = (url) => { try { return new URL(url, location.href).pathname; } catch { return null; } };
-  const cartasEscolhidas = (caixa) => [...caixa.querySelectorAll('.resumo-troca__lado')].slice(0, 2).flatMap((lado, i) =>
-    [...lado.querySelectorAll('.resumo-troca__carta')].map((b) => {
+  // Com muitas cartas o jogo mostra só 7 e um "+6". A lista inteira daquele lado está guardada no React da janela:
+  // é a que tem todas as cartas à vista e o tamanho certo. Se não der para achar, valem só as que estão à vista.
+  const ladoInteiro = (lado, ids, total) => {
+    const nome = Object.keys(lado).find((n) => n.startsWith('__reactFiber$'));
+    for (let f = nome && lado[nome], n = 0; f && n < 15; f = f.return, n++) {
+      if (typeof f.type === 'string') continue;
+      for (const versao of [f, f.alternate]) { // o React guarda duas versões, e a do elemento pode ser a antiga
+        for (let h = versao && versao.memoizedState, i = 0; h && typeof h === 'object' && 'next' in h && i < 80; h = h.next, i++) {
+          const m = h.memoizedState;
+          if (Object.prototype.toString.call(m) === '[object Map]' && m.size === total && ids.every((id) => m.has(id))) return [...m.keys()];
+        }
+      }
+    }
+    return null;
+  };
+  const cartasEscolhidas = (caixa) => [...caixa.querySelectorAll('.resumo-troca__lado')].slice(0, 2).flatMap((lado, i) => {
+    const vistas = [...lado.querySelectorAll('.resumo-troca__carta')].map((b) => {
       const img = b.querySelector('img');
       return { id: codigoDaCopia(b), foto: img && arquivoDe(img.src), minha: i === 0 };
-    }));
+    });
+    const mais = lado.querySelector('.resumo-troca__mais');
+    const escondidas = mais ? Number((/^\s*\+\s*(\d+)/.exec(mais.textContent) || [])[1]) : 0;
+    const ids = vistas.map((v) => v.id);
+    const todas = escondidas && ids.every(Boolean) && ladoInteiro(lado, ids, ids.length + escondidas);
+    return todas ? todas.map((id) => ({ id, foto: null, minha: i === 0 })) : vistas;
+  });
+  // Carta que vai direto para trás do "+6" só muda o número do botão, e o observador da página não vê texto mudando.
+  for (const tipo of ['click', 'keyup']) {
+    document.addEventListener(tipo, (ev) => {
+      const caixa = ev.target.closest && ev.target.closest('.modal__caixa');
+      if (caixa && caixa.querySelector('.resumo-troca')) agendar();
+    }, true);
+  }
   // "Quem quer" é de um personagem, não de uma cópia. O código dele está na carta que o React do jogo passou à janela;
   // na "Quem quer" de uma obra inteira não há personagem, e o painel não aparece.
   const cartaDeQuemQuer = (caixa) => {
