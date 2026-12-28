@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.82
-// @novidade     Ícone amarelo nas cartas que estão numa troca em aberto. Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
+// @version      3.83
+// @novidade     Ícone amarelo nas cartas que estão numa troca em aberto (as Trocas rápidas não contam). Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -3494,7 +3494,7 @@
   ].filter((t) => !t.counter_only)
     .sort((x, y) => Date.parse(y.moved_at || y.created_at) - Date.parse(x.moved_at || x.created_at));
   // ---------- marca de troca nas cartas ----------
-  // O ícone amarelo que a tela de Trocas usa, nas cartas das outras telas que estão numa proposta em aberto (as rápidas também).
+  // O ícone amarelo que a tela de Trocas usa, nas cartas das outras telas que estão numa proposta em aberto (as Trocas rápidas não contam).
   // Nas suas cartas, só a versão que você dá; no Catálogo, nos desejos e na coleção dos outros, o personagem, dos dois lados.
   // Sai da lista que o próprio jogo baixa e atualiza: nenhuma busca.
   const ICONE_TROCA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"></path></svg>';
@@ -3514,8 +3514,8 @@
       somar(emTroca.recebo, recebo.map((c) => c.character_id));
       somar(emTroca.minhas, dou.map((c) => c.character_id + '|' + versaoSolta(c.finish, c.level, c.foil)));
     };
-    for (const t of d.sent || []) contar(t.offered_cards || [], t.wanted_cards || []);
-    for (const t of d.received || []) contar(t.wanted_cards || [], t.offered_cards || []);
+    for (const t of d.sent || []) if (!t.counter_only) contar(t.offered_cards || [], t.wanted_cards || []);
+    for (const t of d.received || []) if (!t.counter_only) contar(t.wanted_cards || [], t.offered_cards || []);
   };
   const tirarEmTroca = () => { for (const el of document.querySelectorAll('.clk-em-troca')) el.remove(); };
   const examinarEmTroca = () => {
