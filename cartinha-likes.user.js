@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.60
-// @novidade     Quem quer e Quem tem: abrir muitos perfis trava bem menos.
+// @version      3.61
+// @novidade     Mais ou menos: o número azul agora conta as cópias, como o jogo, e não mais as pessoas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -380,6 +380,7 @@
     const caminho = new URL(url).pathname.replace(/^\/v1/, '');
     if (caminho === '/works') { obrasP = Promise.resolve(mapaDasObras(j)); return; }
     if (caminho === '/me/trades/pending') guardarPendentes(j);
+    if (/^\/me\/minigames\/mais-ou-menos(\/|$)/.test(caminho)) lerMaisOuMenos(j);
     // Os leilões entram na hora, antes de a tela ser examinada: assim a lista não é pedida de novo.
     if (caminho === '/auctions') (j.items || []).forEach((a) => { if (a && a.status === 'open') anotarLeilao(a); });
     else if (/^\/auctions\/[0-9a-f-]{36}$/i.test(caminho)) anotarLeilao(j);
@@ -492,8 +493,10 @@
     try { localStorage.setItem('clk-ultima-busca', String(Date.now())); } catch {}
   };
 
-  const api = async (caminho) => {
-    await esperarVez();
+  // "jaVai": sem o intervalo entre buscas (o Mais ou menos dá 10 s por palpite), mas nunca durante uma pausa.
+  const api = async (caminho, jaVai = false) => {
+    if (!jaVai) await esperarVez();
+    else if (pausaAte() > Date.now()) throw new Error('cartinha-likes: buscas em pausa');
     // a pessoa pode ter desligado a tela enquanto a busca esperava a vez
     if (desligadaAqui()) throw new Error('cartinha-likes: tela desligada, busca cancelada');
     const chaveApi = await comPrazo(pegarToken(), 15000, 'token');
@@ -693,6 +696,67 @@
     }
     if (ref && ref.wid) await buscarObra(ref.wid, k);
     return stats.get(k) || null;
+  };
+
+  // ---------- minijogo "Mais ou menos": cópias em vez de pessoas ----------
+  // O jogo pergunta pelo total de cópias, e o "owners" da API conta pessoas. As cópias vêm da lista de quem tem
+  // (100 pessoas por busca). Essa soma fica de 3 a 5% abaixo do número do jogo (3 cartas conferidas); então
+  // a carta com total já revelado mostra o do jogo, e a outra é corrigida pela mesma proporção ("~").
+  const DONOS_POR_PAGINA = 100;
+  const MAX_PAGINAS_DONOS = 10;        // acima de 1000 donos, calcula o resto pela média
+  const TTL_COPIAS = 10 * 60 * 1000;
+  const copias = new Map();            // character_id -> {em, n (null enquanto conta), erro}
+  let disputa = null;                  // {cids: [a, b], reveladas: Map(character_id -> total do jogo)}
+  const redesenharDisputa = () => {
+    for (const selo of document.querySelectorAll('.mj-mm__lado .clk-selo')) {
+      const img = selo.parentElement.querySelector(':scope > img'), k = selo.dataset.k;
+      if (img && k) desenhar(img, k, stats.get(k));
+    }
+  };
+  const contarCopias = async (cid) => {
+    const c = copias.get(cid);
+    if (c && !c.erro && Date.now() - c.em < TTL_COPIAS) return;
+    const estado = { em: Date.now(), n: null, erro: false };
+    copias.set(cid, estado);
+    try {
+      const pessoas = new Map(); // user_id -> cópias: quem mudar de página no meio não conta duas vezes
+      const ler = async (pag) => {
+        const d = await api(`/catalog/${encodeURIComponent(cid)}/owners?offset=${pag * DONOS_POR_PAGINA}`, true);
+        for (const o of d.owners || []) pessoas.set(o.user_id, o.copies || 0);
+        return d;
+      };
+      const total = (await ler(0)).total || 0;
+      const paginas = Math.min(Math.ceil(total / DONOS_POR_PAGINA), MAX_PAGINAS_DONOS);
+      for (let pag = 1; pag < paginas; pag += 3) { // de 3 em 3, para não despejar tudo de uma vez no site
+        await Promise.all([pag, pag + 1, pag + 2].filter((p) => p < paginas).map(ler));
+      }
+      const soma = [...pessoas.values()].reduce((t, n) => t + n, 0);
+      estado.n = total > MAX_PAGINAS_DONOS * DONOS_POR_PAGINA ? Math.round(soma * total / pessoas.size) : soma;
+    } catch (e) { estado.erro = true; console.warn(e); }
+    redesenharDisputa();
+  };
+  function lerMaisOuMenos(j) {
+    const lados = j && j.game ? [j.game.first, j.game.second].filter((c) => c && c.character_id) : [];
+    if (!lados.length) { disputa = null; return; }
+    disputa = {
+      cids: lados.map((c) => c.character_id),
+      reveladas: new Map(lados.filter((c) => typeof c.cards === 'number').map((c) => [c.character_id, c.cards])),
+    };
+    // com os dois totais à vista (fim de jogo) não falta contar nada
+    if (disputa.reveladas.size < disputa.cids.length && !desligadaAqui()) disputa.cids.forEach(contarCopias);
+    redesenharDisputa();
+  }
+  // O que vai no número azul: {texto, title}
+  const copiasDaDisputa = (k) => {
+    const { cid } = refs.get(k) || {};
+    if (!disputa || !disputa.cids.includes(cid)) return { texto: '…', title: 'Contando as cópias' };
+    if (disputa.reveladas.has(cid)) return { texto: String(disputa.reveladas.get(cid)), title: 'cópias no jogo' };
+    const c = copias.get(cid), outra = disputa.cids.find((x) => x !== cid), ref = copias.get(outra);
+    if (!c || c.erro) return { texto: '?', title: 'Não consegui contar as cópias' };
+    if (c.n === null || (ref && ref.n === null && !ref.erro)) return { texto: '…', title: 'Contando as cópias' };
+    const real = disputa.reveladas.get(outra);
+    const n = real && ref && ref.n ? Math.round(c.n * real / ref.n) : c.n;
+    return { texto: '~' + n, title: 'cópias no jogo, aproximado' };
   };
 
   // ---------- média de preço no Leilão (só leilões por selinhos) ----------
@@ -2305,7 +2369,11 @@
     if (foil.style.getPropertyValue('--clk-foil') !== v) foil.style.setProperty('--clk-foil', v);
   };
 
-  const textoDoSelo = (k, s, resumo, abrevia = resumo) => {
+  const textoDoSelo = (k, s, resumo, abrevia = resumo, disputada = null) => {
+    // Mais ou menos: as cópias não esperam os outros números
+    if (disputada && (!s || typeof s !== 'object')) {
+      return { html: `<span class="clk-t">${estilo === 'antigo' ? '👥 ' : ICONE_TEM}${disputada.texto}</span>`, title: disputada.title, carregando: false };
+    }
     if (s === undefined) return { html: '<span>…</span>', title: '', carregando: true };
     if (s === 'pausa') return { html: htmlDaPausa(), title: 'O site pediu calma; as buscas voltam sozinhas quando este tempo acabar', carregando: true };
     if (!s) return { html: '<span>?</span>', title: 'Não achei os números desta carta', carregando: false };
@@ -2320,10 +2388,10 @@
       html: `<span class="clk-q">${quer}${n(s.quer)}</span>`
         + (semObra ? '' : `<span class="clk-o">${obra}${n(s.obra)}</span>`)
         // no resumo da troca, quem tem só aparece quando não há número da obra: assim os dois ficam maiores
-        + (resumo && !semObra ? '' : `<span class="clk-t">${tem}${n(s.tem)}</span>`),
+        + (resumo && !semObra ? '' : `<span class="clk-t">${tem}${disputada ? disputada.texto : n(s.tem)}</span>`),
       title: `${s.nome || ''}\n♥ ${s.quer} querem este personagem`
         + (semObra ? '' : `\n📚 ${s.obra} querem a obra inteira`)
-        + `\n👥 ${s.tem} têm`,
+        + `\n👥 ${s.tem} têm` + (disputada ? `\n${disputada.texto} ${disputada.title}` : ''),
     };
   };
 
@@ -2400,11 +2468,12 @@
       const bottom = naTroca ? '0px' : m.bottom;
       if (selo.style.bottom !== bottom) selo.style.bottom = bottom;
       const dados = s === 'manter' ? stats.get(k) : s;
-      const letra = letraDoSelo(dados, obraSemSentido(k), m.largura, { compacto, mini, resumo, naTroca }).toFixed(1) + 'px';
+      const disputada = pai.closest('.mj-mm__lado') ? copiasDaDisputa(k) : null;
+      const letra = letraDoSelo(disputada && dados ? { ...dados, tem: disputada.texto } : dados, obraSemSentido(k), m.largura, { compacto, mini, resumo, naTroca }).toFixed(1) + 'px';
       if (selo.style.getPropertyValue('--clk-f') !== letra) selo.style.setProperty('--clk-f', letra);
       etiquetaFoil(pai, m, bottom, parseFloat(letra), { compacto, resumo, desejos });
       if (s === 'manter' && selo.innerHTML && !mudouTexto) continue;
-      const t = textoDoSelo(k, dados, resumo, naTroca && (resumo || estilo === 'antigo')); // no antigo a letra não encolhe
+      const t = textoDoSelo(k, dados, resumo, naTroca && (resumo || estilo === 'antigo'), disputada); // no antigo a letra não encolhe
       selo.classList.toggle('clk-carregando', t.carregando);
       selo.classList.toggle('clk-semobra', !!t.semObra);
       // só mexe no texto se mudou (cada mudança faz o navegador trabalhar)

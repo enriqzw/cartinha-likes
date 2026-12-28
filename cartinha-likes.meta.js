@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.60
-// @novidade     Quem quer e Quem tem: abrir muitos perfis trava bem menos.
+// @version      3.61
+// @novidade     Mais ou menos: o número azul agora conta as cópias, como o jogo, e não mais as pessoas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
