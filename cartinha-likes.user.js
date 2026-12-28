@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.90
-// @novidade     Ícones nas cartas em troca: setas para propostas, raio para Trocas rápidas (verde enviadas, amarelo recebidas).
+// @version      3.91
+// @novidade     Recusas de Troca rápida não geram mais aviso; dá para ligar no menu do Tampermonkey.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -33,6 +33,7 @@
   // 8) "Quem quer" larga, com 2 pessoas por linha; começa desligada
   // 9) os estilos da carta à esquerda da carta aberta e da "Quem tem"; desligada, a "Quem tem" mostra só o do filtro ligado
   // 10) os previews: tudo o que aparece à esquerda da carta aberta, da "Quem tem" e da "Quem quer"; desligada, a 9 nem aparece
+  // 11) aviso de Troca rápida recusada; começa desligada (o aviso não aparece)
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
@@ -62,6 +63,7 @@
   // A marca no <html> liga o CSS que leva os avisos do jogo para o topo.
   const avisosNoTopo = () => gmLer('avisosNoTopo', false) === true;
   const avisosEnxutos = () => gmLer('avisosEnxutos', false) === true;
+  const recusasRapidas = () => gmLer('recusasRapidas', false) === true;
   const aplicarAvisosNoTopo = () => {
     document.documentElement.toggleAttribute('data-clk-avisos-topo', avisosNoTopo());
     document.documentElement.toggleAttribute('data-clk-enxuta', avisosEnxutos());
@@ -187,6 +189,12 @@
       montarMenu();
     }));
     grupo('AVISOS');
+    menuIds.push(GM_registerMenuCommand(recusasRapidas()
+      ? 'Aviso de Troca rápida recusada ✓  (desligar)'
+      : 'Aviso de Troca rápida recusada — desligado  (ligar)', () => {
+      gmGravar('recusasRapidas', !recusasRapidas());
+      montarMenu();
+    }));
     menuIds.push(GM_registerMenuCommand(avisosEnxutos()
       ? 'Avisos enxutos, em duas linhas ✓  (voltar aos completos)'
       : 'Avisos enxutos, em duas linhas — desligado  (ligar)', () => {
@@ -433,7 +441,12 @@
   const daExtensao = new WeakSet(); // respostas das buscas do script: api() já cuida delas
   let pendentesDoJogo = { em: 0, d: null }; // as propostas em aberto, da última vez que o jogo as baixou
   // Depois da lista inteira, o jogo pede só o que mudou (?since=): sozinha, essa resposta não é a lista. Junta como ele faz.
+  const enviadas = new Map(); // id -> { rapida, nomes }: as propostas suas já vistas, para saber depois o que foi recusado
   const guardarPendentes = (j) => {
+    for (const t of j.sent || []) {
+      const q = t.receiver;
+      if (q) enviadas.set(t.id, { rapida: !!t.counter_only, nomes: [q.display_name, q.nickname, '@' + q.nickname].map((n) => String(n || '').replace(/\s+/g, ' ').trim()) });
+    }
     if (!j.delta) { pendentesDoJogo = { em: Date.now(), d: j }; return; }
     const antes = pendentesDoJogo.d;
     if (!antes) return; // sem a lista inteira não há em que juntar: o painel pede a dele
@@ -1677,11 +1690,23 @@
     }
     return lado;
   };
+  // Recusa de Troca rápida não aparece (opção do menu). O aviso do jogo não diz que tipo era: se tudo o que você mandou à pessoa
+  // é rápido, já se sabe na hora, sem busca; se é tudo normal, também; na dúvida, ele espera o histórico, que já era pedido.
+  const ESPERA_RECUSA = 4000; // sem resposta até aqui, aparece: melhor um aviso a mais do que perder uma recusa de verdade
+  const foiRapida = (t) => !(t.initiator_cards || []).length && t.quick !== false;
+  const tipoDaRecusa = (nome) => {
+    const tipos = new Set([...enviadas.values()].filter((t) => t.nomes.includes(nome)).map((t) => t.rapida));
+    return tipos.size !== 1 ? 'duvida' : tipos.has(true) ? 'rapida' : 'normal';
+  };
   const mostrarTroca = async (el, titulo, texto) => {
     const tipo = AVISO_DE_TROCA[titulo];
     el.dataset.clkTroca = tipo.tom; // a cor do título não espera a busca
     const nome = semEspacos(texto.split(tipo.frase)[0]);
     const precisa = () => el.isConnected;
+    const esconder = titulo === 'Proposta recusada' && !recusasRapidas(), qual = esconder && tipoDaRecusa(nome);
+    if (qual === 'rapida') { el.setAttribute('data-clk-espera', ''); return; }
+    const soltar = () => { if (!('clkRapida' in el.dataset)) el.removeAttribute('data-clk-espera'); };
+    if (qual === 'duvida') { el.setAttribute('data-clk-espera', ''); setTimeout(soltar, ESPERA_RECUSA); }
     // o histórico pode atrasar um instante, ou a busca falhar: tenta mais uma vez
     for (let vez = 0; vez < 2 && precisa(); vez++) {
       try {
@@ -1690,15 +1715,23 @@
         const t = acharTroca(d, eu, nome, tipo.status);
         if (!t) continue;
         trocasUsadas.add(t.id);
+        if (esconder && foiRapida(t)) { // se já tinha aparecido, sai
+          el.setAttribute('data-clk-espera', '');
+          el.dataset.clkRapida = '';
+          pilha.tirar((x) => x.origem === el);
+          return;
+        }
         const corpo = el.querySelector('.aviso__corpo');
         if (!corpo || !precisa()) return;
         const bloco = document.createElement('span');
         bloco.className = 'clk-troca';
         bloco.append(ladoDaTroca(tipo.deu, t.initiator_cards || []), ladoDaTroca(tipo.recebeu, t.receiver_cards || []));
         corpo.appendChild(bloco); // no fim, para não atrapalhar o React
+        soltar();
         return;
       } catch (e) { console.warn(e); } // sem resposta: fica o texto do jogo
     }
+    soltar();
   };
   // Trocas que chegaram: as cartas vêm da lista de pendentes (1 busca). Quem mandou é sempre o "initiator".
   const AVISO_DE_RECEBIDA = {
