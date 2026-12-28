@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.91
-// @novidade     Recusas de Troca rápida não geram mais aviso; dá para ligar no menu do Tampermonkey.
+// @version      3.92
+// @novidade     Na janela de troca, um botão ordena as cartas pelos corações do personagem.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2328,6 +2328,7 @@
     /* Coleção em ordem de corações do personagem: ligada, a ordem do jogo fica apagada na barra */
     .lista-acoes__modo:has(>.clk-ordem[aria-pressed="true"])>button[aria-pressed="true"]:not(.clk-ordem,.lista-acoes__inverter){background:none;color:var(--tinta-3)}
     .lista-acoes__modo>.clk-ordem.clk-ordem{color:var(--marca)}
+    .lista-acoes__modo[data-clk-inversa]>.lista-acoes__inverter{background:var(--marca-fraca);color:var(--marca)}
     /* cor do tema parecida demais com a barra: fundo claro no modo escuro, escuro no modo claro */
     .lista-acoes__modo>.clk-ordem.clk-ordem.com-fundo{background:var(--tinta)}
     .lista-acoes__modo>.clk-ordem.com-fundo[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--marca)}
@@ -2740,6 +2741,10 @@
   const PAGINAS_FILTRO = 10;     // o que já vem escrito no campo "Páginas"
   const PAGINAS_POR_BUSCA = 5;   // 60 cartas, o máximo que o site aceita por busca
   const INTERVALO_FILTRO = 3000; // tempo mínimo desde a última busca do script
+  // O botão de ordem por corações do personagem, na barra do jogo: o site só ordena pela soma com a obra, então lê a lista toda.
+  const PAGINAS_ORDEM = 150;     // até aqui de uma vez: 30 buscas, uns 90 s; depois disso, "Buscar mais"
+  const MOSTRAR_ORDEM = 240;     // cartas desenhadas de uma vez
+  const ROTULO_ORDEM_TROCA = 'Os personagens que mais gente quer primeiro (lê a lista toda, aos poucos)';
   const filtros = new Map();     // .escolha__lado -> estado do filtro daquela lista
   const pedidosDaLista = {};     // 'me' (Você dá) ou 'outra' (Você pede) -> último pedido que o jogo fez
 
@@ -2764,7 +2769,8 @@
     if (f.base && f.clicada && nova.q === f.clicada && mesmaLista({ ...nova, q: f.base.q }, f.base)) return;
     const tinha = f.buscas || f.rodando;
     zerarFiltro(f, nova);
-    if (tinha) f.erro = 'A lista mudou. Clique em Buscar de novo.';
+    if (tinha) f.erro = f.ordem ? 'A lista mudou. Ligue a ordem de novo.' : 'A lista mudou. Clique em Buscar de novo.';
+    f.ordem = null;
     mostrarFiltro(f);
   };
   // As buscas do jogo não passam pelo script; o endereço delas aparece no registro de desempenho do navegador.
@@ -2783,8 +2789,10 @@
   const plural = (n, um, varios) => `${num(n)} ${n === 1 ? um : varios}`;
 
   function mostrarFiltro(f) {
-    const minimo = inteiro(f.coracoes);
-    const achadas = minimo === null ? [] : [...f.cartas.values()].filter((c) => c.quer >= minimo).sort((a, b) => b.quer - a.quer);
+    const escrito = inteiro(f.coracoes), minimo = escrito === null && f.ordem ? 0 : escrito;
+    const sinal = f.ordem && f.ordem.inverso ? -1 : 1;
+    const todas = minimo === null ? [] : [...f.cartas.values()].filter((c) => c.quer >= minimo).sort((a, b) => sinal * (b.quer - a.quer));
+    const achadas = f.ordem ? todas.slice(0, MOSTRAR_ORDEM) : todas;
     const totalPaginas = Math.ceil(f.total / 12);
     const paginas = Math.min(f.buscas * PAGINAS_POR_BUSCA, totalPaginas);
     const falta = f.buscas > 0 && f.lidas < f.total;
@@ -2795,7 +2803,8 @@
     if (f.erro) partes.push(f.erro);
     if (f.buscas) {
       partes.push(f.total ? `Li ${num(paginas)} de ${plural(totalPaginas, 'página', 'páginas')}` : 'Nenhuma carta nesta lista');
-      if (minimo !== null && f.total) partes.push(achadas.length ? `achei ${plural(achadas.length, 'carta', 'cartas')}` : 'nenhuma carta com esse número');
+      if (minimo !== null && f.total) partes.push(todas.length ? `achei ${plural(todas.length, 'carta', 'cartas')}` : 'nenhuma carta com esse número');
+      if (achadas.length < todas.length) partes.push(`as ${achadas.length} primeiras`);
     }
     f.texto.textContent = partes.join(' · ');
     f.espera.innerHTML = !f.rodando ? '' : pausaAte() > Date.now() ? `O site pediu calma, volto em ${htmlDaPausa()}` : 'buscando…';
@@ -2819,7 +2828,54 @@
       return b;
     }));
     f.grade.hidden = !achadas.length;
+    botaoNaTroca(f);
   }
+  // O botão na barra de ordem do jogo. O inverter do jogo vale para a nossa ordem enquanto ela estiver ligada.
+  function botaoNaTroca(f) {
+    const barra = f.dono.querySelector('.lista-acoes__modo');
+    if (!barra) return;
+    let b = barra.querySelector('.clk-ordem');
+    if (!b) {
+      const coracao = [...barra.children].find((x) => DO_CORACAO.test(x.title));
+      if (!coracao) return;
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'clk-ordem';
+      b.title = ROTULO_ORDEM_TROCA;
+      b.setAttribute('aria-label', ROTULO_ORDEM_TROCA);
+      b.innerHTML = ICONE_ORDEM;
+      coracao.after(b);
+      corDoIcone();
+    }
+    const ligada = String(!!f.ordem), inversa = !!f.ordem && f.ordem.inverso;
+    if (b.getAttribute('aria-pressed') !== ligada) b.setAttribute('aria-pressed', ligada);
+    b.classList.toggle('is-lendo', !!f.ordem && f.rodando);
+    barra.toggleAttribute('data-clk-inversa', inversa);
+  }
+  const desligarOrdemDaTroca = (f) => {
+    f.ordem = null;
+    f.vez++;
+    f.rodando = false;
+    f.erro = '';
+    mostrarFiltro(f);
+  };
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest && ev.target.closest('.escolha__lado .lista-acoes__modo > button');
+    const f = b && filtros.get(b.closest('.escolha__lado'));
+    if (!f) return;
+    if (b.matches('.clk-ordem')) {
+      ev.stopPropagation();
+      if (f.ordem) { desligarOrdemDaTroca(f); return; }
+      f.ordem = { inverso: false };
+      f.grade.scrollTop = 0;
+      rodarFiltro(f, f.buscas > 0, PAGINAS_ORDEM); // o que já foi lido não é pedido de novo
+    } else if (f.ordem && b.matches('.lista-acoes__inverter')) {
+      ev.stopPropagation(); // só a nossa ordem inverte; o jogo não precisa buscar nada
+      f.ordem.inverso = !f.ordem.inverso;
+      f.grade.scrollTop = 0;
+      mostrarFiltro(f);
+    } else if (f.ordem) { zerarFiltro(f, f.base); desligarOrdemDaTroca(f); } // a lista vai mudar: sai sem deixar recado
+  }, true);
 
   // Escreve o nome na busca do próprio jogo; quem escolhe a carta é a pessoa.
   const acharNoJogo = (f, nome) => {
@@ -2832,11 +2888,12 @@
     if (grade) grade.scrollIntoView({ block: 'nearest' });
   };
 
-  const rodarFiltro = async (f, continuar) => {
+  const rodarFiltro = async (f, continuar, quantas = 0) => {
     const aviso = (texto, campo) => { f.erro = texto; mostrarFiltro(f); if (campo) campo.focus(); };
-    if (inteiro(f.coracoes) === null) return aviso('Escreva o mínimo de corações.', f.coracoes);
-    const paginas = inteiro(f.paginas);
+    if (inteiro(f.coracoes) === null && !f.ordem) return aviso('Escreva o mínimo de corações.', f.coracoes);
+    const paginas = quantas || inteiro(f.paginas);
     if (!paginas) return aviso('Escreva quantas páginas ler.', f.paginas);
+    if (!f.base) f.ordem = null;
     if (!f.base) return aviso('A lista do jogo ainda não carregou. Tente de novo.');
     if (!continuar) zerarFiltro(f, f.base);
     const vez = ++f.vez;
@@ -2890,7 +2947,7 @@
     const [coracoes, paginas] = el.querySelectorAll('input');
     const [buscar, mais] = el.querySelectorAll('button');
     const rodape = el.children[1];
-    const f = { el, dono, lado, coracoes, paginas, buscar, mais, rodape, texto: rodape.children[0], espera: rodape.children[1], grade: el.children[2], vez: 0 };
+    const f = { el, dono, lado, coracoes, paginas, buscar, mais, rodape, texto: rodape.children[0], espera: rodape.children[1], grade: el.children[2], vez: 0, ordem: null };
     zerarFiltro(f, pedidosDaLista[lado] || null);
     buscar.addEventListener('click', () => {
       if (!f.rodando) { rodarFiltro(f, false); return; }
@@ -2906,7 +2963,7 @@
     mostrarFiltro(f);
     return f;
   };
-  const tirarFiltros = () => { for (const f of filtros.values()) { f.vez++; f.el.remove(); } filtros.clear(); };
+  const tirarFiltros = () => { for (const f of filtros.values()) { f.vez++; f.el.remove(); f.dono.querySelector('.clk-ordem')?.remove(); f.dono.querySelector('[data-clk-inversa]')?.removeAttribute('data-clk-inversa'); } filtros.clear(); };
   const examinarFiltro = () => {
     for (const [dono, f] of filtros) if (!dono.isConnected) { f.vez++; filtros.delete(dono); }
     for (const dono of document.querySelectorAll('.modal__caixa .escolha__lado')) {
@@ -2922,6 +2979,7 @@
         filtros.set(dono, f = criarFiltro(dono, lado));
       }
       if (f.el.previousElementSibling !== barra) barra.after(f.el);
+      botaoNaTroca(f);
     }
   };
 
@@ -3333,7 +3391,7 @@
   // Escolher outra ordem do jogo desliga a nossa; inverter reordena na hora.
   document.addEventListener('click', (ev) => {
     const b = ordens.has('tela') && ev.target.closest && ev.target.closest('.lista-acoes__modo > button');
-    if (!b || b.matches('.clk-ordem')) return;
+    if (!b || b.matches('.clk-ordem') || b.closest('.modal')) return;
     if (b.matches('.lista-acoes__inverter')) setTimeout(ordenarCartas, 50); else desligarLista('tela');
   }, true);
 

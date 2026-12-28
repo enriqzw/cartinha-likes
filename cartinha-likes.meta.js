@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.91
-// @novidade     Recusas de Troca rápida não geram mais aviso; dá para ligar no menu do Tampermonkey.
+// @version      3.92
+// @novidade     Na janela de troca, um botão ordena as cartas pelos corações do personagem.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
