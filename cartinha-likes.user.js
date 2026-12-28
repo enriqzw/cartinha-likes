@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.66
-// @novidade     Propostas em aberto também ao abrir uma carta, botão de quem quer o personagem em Girar cartas, e menu da extensão separado por assunto, com a opção de 2 perfis por linha em Quem quer.
+// @version      3.67
+// @novidade     Quem tem: a carta aparece do lado esquerdo, e também no estilo do filtro escolhido (nível, estilhaçada, Natal...). Desmontar: botão para ver primeiro os personagens que mais gente quer.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2196,8 +2196,8 @@
     .clk-abertas__mais:hover>b{box-shadow:0 0 0 1px var(--tinta-2)}
     .clk-abertas .clk-abertas__menos{justify-self:start;padding:4px 0;font-size:12px;font-weight:600;color:var(--tinta-2)}
     .clk-abertas__menos:hover{color:var(--tinta)!important}
-    /* A carta de "Quem quer", grande, à esquerda da janela */
-    .clk-lado{position:fixed;width:250px;transform-origin:0 0;cursor:default}
+    /* A carta de "Quem quer" e "Quem tem", grande, à esquerda da janela */
+    .clk-lado{position:fixed;display:grid;gap:16px;width:250px;transform-origin:0 0;cursor:default}
     .clk-lado[hidden]{display:none}
     .clk-lado__foto{position:relative;overflow:hidden;border-radius:12px;box-shadow:0 0 0 1px var(--linha-forte)}
     .clk-lado__foto>img{display:block;width:100%;aspect-ratio:5/7;object-fit:cover}
@@ -2775,14 +2775,14 @@
   // "Inverter a ordem", do jogo, vale aqui também. Cada coleção aberta tem o seu botão, ao lado do nome, e o seu inverter.
   // No Catálogo o botão fica junto dos filtros do jogo, e para nas primeiras MAXIMO_CATALOGO cartas: um formato inteiro tem milhares.
   const NA_COLECAO = /^\/colecao/, NO_CATALOGO = /^\/catalogo/;
-  const COM_BARRA = /^\/(colecao|troca-3)/; // Coleção e "Girar cartas (3 por 1)": a mesma barra de ordem
+  const COM_BARRA = /^\/(colecao|troca-3|desmontar)/; // Coleção, "Girar cartas (3 por 1)" e Desmontar: a mesma barra de ordem
   const MAXIMO_CATALOGO = 1000;
   const INTERVALO_ORDEM = 1500;  // entre um pedido de mais cartas e outro
   const ROTULO_ORDEM = 'Todas juntas, os personagens que mais gente quer primeiro';
   const ICONE_ORDEM = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
     + '<path d="M9.5 11a3.6 3.6 0 1 0 0-7.2 3.6 3.6 0 0 0 0 7.2z"></path><path d="M2.5 20a7 7 0 0 1 8-6.4"></path>'
     + '<path d="M17 21s-4.8-2.8-4.8-6.2a2.6 2.6 0 0 1 4.8-1.4 2.6 2.6 0 0 1 4.8 1.4C21.8 18.2 17 21 17 21z"></path></svg>';
-  const DO_CORACAO = /mais gente quer|mais procuradas/; // o botão do coração do jogo, na Coleção e no Girar
+  const DO_CORACAO = /mais gente quer|mais procuradas/; // o botão do coração do jogo, na Coleção, no Girar e no Desmontar
   const ROTULO_PASTA = 'Os personagens que mais gente quer primeiro';
   const ICONE_INVERTER = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
     + '<path d="M7 20V4M3.5 7.5L7 4l3.5 3.5M17 4v16M13.5 16.5L17 20l3.5-3.5"></path></svg>';
@@ -3031,7 +3031,7 @@
   for (const tipo of ['click', 'keyup']) {
     document.addEventListener(tipo, (ev) => {
       const caixa = ev.target.closest && ev.target.closest('.modal__caixa');
-      if (caixa && caixa.querySelector('.resumo-troca')) agendar();
+      if (caixa && caixa.querySelector('.resumo-troca, .donos__filtros')) agendar();
     }, true);
   }
   // "Quem quer" é de um personagem, não de uma cópia. O código dele está na carta que o React do jogo passou à janela;
@@ -3045,6 +3045,7 @@
     }
     return null;
   };
+  const cartaDoLado = (caixa) => /^\s*Quem (quer|tem)/.test(caixa.textContent) ? cartaNoReact(caixa) : null;
   const cartaDeQuemQuer = (caixa) => /^\s*Quem quer/.test(caixa.textContent) ? cartaNoReact(caixa) : null;
   function alargarQuemQuer() {
     const ligada = quemQuerLarga() && !desligadaAqui();
@@ -3147,15 +3148,18 @@
       el.hidden = cabe < MINIMO_ABERTAS; // janela estreita: sem lugar ao lado
       el.style.cssText = `left:${r.right + FOLGA_ABERTAS}px;top:${r.top}px;width:${Math.min(cabe, LARGURA_ABERTAS)}px;max-height:${r.height}px`;
     }
-    // A carta de "Quem quer" fica à esquerda da janela. Com pouco lugar ela encolhe; sem lugar, some.
+    // A carta de "Quem quer" e "Quem tem" fica à esquerda da janela. Com pouco lugar ela encolhe; sem lugar, some.
     for (const el of document.querySelectorAll('.clk-lado')) {
       const caixa = el.parentElement.querySelector(':scope > .modal__caixa');
       if (!caixa) continue;
       const r = caixa.getBoundingClientRect();
       const cabe = r.left - FOLGA_ABERTAS * 2;
-      const escala = Math.min(1, cabe / LARGURA_LADO);
+      el.hidden = false; // escondida mede 0
+      const altura = el.offsetHeight, alto = innerHeight - FOLGA_ABERTAS * 2; // duas cartas têm de caber na altura da tela
+      const escala = Math.min(1, cabe / LARGURA_LADO, alto / (altura || 1));
+      const topo = Math.max(FOLGA_ABERTAS, Math.min(r.top, innerHeight - FOLGA_ABERTAS - altura * escala));
       el.hidden = cabe < MINIMO_LADO;
-      el.style.cssText = `left:${r.left - FOLGA_ABERTAS - LARGURA_LADO * escala}px;top:${r.top}px;transform:scale(${escala.toFixed(3)})`;
+      el.style.cssText = `left:${r.left - FOLGA_ABERTAS - LARGURA_LADO * escala}px;top:${topo}px;transform:scale(${escala.toFixed(3)})`;
     }
   };
   addEventListener('resize', posicionarAbertas);
@@ -3212,7 +3216,7 @@
     }
   };
 
-  // ---------- a carta de "Quem quer", grande, do lado esquerdo ----------
+  // ---------- a carta de "Quem quer" e "Quem tem", grande, do lado esquerdo ----------
   // Cópia da carta que está na janela de trás, com moldura e nível; sem ela, só a foto. A faixa de números entra
   // sozinha, como nas outras cartas (ver o seletor em examinar).
   const cartaGrande = (carta) => {
@@ -3233,26 +3237,79 @@
     caixa.append(img);
     return caixa;
   };
+  // Estilos do filtro da "Quem tem". O jogo desenha todos com as mesmas peças: mudam as classes, a marca do nível e,
+  // em dois deles, uma peça a mais. A foto é a da carta escolhida: a do dono pode ser outra foto do personagem.
+  const RACHADURAS = 'M16.59 13.74L17.9 0M0 0L16.59 13.74M0 21.78L16.59 13.74M47.06 14.66L57.01 0M17.9 0L47.06 14.66M16.59 13.74L47.06 14.66M47.06 14.66L66.94 0M66.94 0L72.28 14.5M47.06 14.66L72.28 14.5M72.28 14.5L100 0M72.28 14.5L100 22.39M16.59 13.74L33.57 35.11M0 21.78L33.57 35.11M0 34.85L33.57 35.11M47.06 14.66L51.02 29.26M16.59 13.74L51.02 29.26M33.57 35.11L51.02 29.26M67.64 32.19L72.28 14.5M47.06 14.66L67.64 32.19M51.02 29.26L67.64 32.19M72.28 14.5L100 32.68M67.64 32.19L100 32.68M0 49.84L33.57 35.11M32.88 52.39L33.57 35.11M0 49.84L32.88 52.39M32.88 52.39L51.02 29.26M46.18 51.62L51.02 29.26M32.88 52.39L46.18 51.62M67.64 32.19L68.59 45.02M51.02 29.26L68.59 45.02M46.18 51.62L68.59 45.02M67.64 32.19L100 52.85M68.59 45.02L100 52.85M32.29 71.33L32.88 52.39M0 49.84L32.29 71.33M0 71.27L32.29 71.33M32.29 71.33L46.18 51.62M46.18 51.62L53.87 70.39M32.29 71.33L53.87 70.39M53.87 70.39L68.59 45.02M68.59 45.02L77.52 66.71M53.87 70.39L77.52 66.71M68.59 45.02L100 61.29M77.52 66.71L100 61.29M24.04 84.67L32.29 71.33M0 71.27L24.04 84.67M0 80.3L24.04 84.67M24.04 84.67L53.87 70.39M53.87 70.39L58.46 86.11M24.04 84.67L58.46 86.11M71.81 88.78L77.52 66.71M53.87 70.39L71.81 88.78M58.46 86.11L71.81 88.78M77.52 66.71L100 81.12M71.81 88.78L100 81.12M19.58 100L24.04 84.67M0 80.3L19.58 100M43.58 100L58.46 86.11M24.04 84.67L43.58 100M43.58 100L71.81 88.78M71.81 88.78L76.35 100M76.35 100L100 81.12';
+  const RARAS = {
+    'Estilhaçada': ['shattered', 'shard', 'SHARD', 'fotoCorrompida'],
+    'Holográfica': ['holographic', 'holo', 'HOLO', 'fotoHolo'],
+    'Lenticular': ['lenticular', 'lent', 'LENT', null],
+    'Natal': ['christmas', 'nat', 'NAT', 'fotoNatal'],
+  };
+  const ROMANOS = ['I', 'II', 'III', 'IV', 'V', 'VI'];
+  const estiloDoFiltro = (caixa) => {
+    const ligada = [...caixa.querySelectorAll('.donos__filtros .ficha[aria-pressed="true"]')].map((b) => b.textContent.trim())
+      .find((t) => RARAS[t] || ROMANOS.includes(t.replace(/^Nível /, '')));
+    return ligada || '';
+  };
+  const noEstilo = (grande, estiloDela, carta) => {
+    const rara = RARAS[estiloDela], nivel = ROMANOS.indexOf(estiloDela.replace(/^Nível /, '')) + 1;
+    const modelo = grande.querySelector('.tcg-card');
+    if (!modelo || modelo.classList.contains('tcg-lvl-' + (rara ? rara[1] : nivel))) return null; // já é a carta escolhida
+    const copia = grande.cloneNode(true), c = copia.querySelector('.tcg-card');
+    for (const x of copia.querySelectorAll('.clk-selo, .tcg-card__shards, .tcg-card__pisca, .tcg-card__foil, .tcg-badge--foil, .tcg-badge--id, .tcg-badge--novo')) x.remove();
+    const fx = [];
+    for (let i = 2; i <= (rara ? 5 : nivel); i++) fx.push('tcg-fx-' + i);
+    if (rara) fx.push('tcg-fx-' + rara[1]);
+    c.className = ['tcg-card', 'tcg-card--' + (rara ? rara[0] : 'standard'), 'tcg-lvl-' + (rara ? rara[1] : nivel), ...fx, 'tcg-card--leve'].join(' ');
+    const marca = c.querySelector('.tcg-badge--level');
+    if (marca) {
+      marca.className = 'tcg-badge tcg-badge--level' + (rara ? ' tcg-badge--rara' : '');
+      marca.title = estiloDela;
+      marca.innerHTML = rara ? `<span class="tcg-badge__sigla">${rara[2]}</span>`
+        : `<small>LVL</small><b data-len="${ROMANOS[nivel - 1].length}">${ROMANOS[nivel - 1]}</b>`;
+    }
+    const arte = c.querySelector('.tcg-card__art'), anel = c.querySelector('.tcg-card__ring');
+    if (estiloDela === 'Estilhaçada' && arte) {
+      arte.insertAdjacentHTML('beforeend', '<div class="tcg-card__shards"><span class="tcg-card__cracks"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'
+        + `<path d="${RACHADURAS}"></path><path d="${RACHADURAS}"></path></svg></span></div>`);
+    }
+    if (estiloDela === 'Natal' && anel) {
+      anel.insertAdjacentHTML('afterend', '<div class="tcg-card__pisca"><i class="tcg-card__luzes tcg-card__luzes--a"></i><i class="tcg-card__luzes tcg-card__luzes--b"></i></div>');
+    }
+    const foto = rara && rara[3] && carta[rara[3]], img = c.querySelector('img[src*="/images/"]');
+    if (foto && img) img.src = foto;
+    return copia;
+  };
   function examinarLado() {
     if (desligadaAqui()) return;
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
-      const el = caixa.parentElement.querySelector(':scope > .clk-lado');
-      const carta = cartaDeQuemQuer(caixa);
+      let lado = caixa.parentElement.querySelector(':scope > .clk-lado');
+      const carta = cartaDoLado(caixa);
       const id = carta && String(carta.id || carta.characterId);
-      if (el && el.dataset.carta === id) continue;
-      if (el) el.remove();
+      if (lado && lado.dataset.carta !== id) { lado.remove(); lado = null; }
       if (!carta) continue;
-      const grande = cartaGrande(carta);
-      if (!grande) continue;
-      const lado = document.createElement('aside');
-      lado.className = 'clk-lado';
-      lado.dataset.carta = id;
-      lado.setAttribute('aria-label', carta.nome);
-      for (const tipo of ['pointerdown', 'mousedown', 'click']) lado.addEventListener(tipo, (ev) => ev.stopPropagation());
-      lado.append(grande);
-      caixa.parentElement.appendChild(lado);
-      tamanhoDaJanela.observe(caixa);
-      caixa.addEventListener('animationend', posicionarAbertas); // a janela entra com animação
+      if (!lado) {
+        const grande = cartaGrande(carta);
+        if (!grande) continue;
+        lado = document.createElement('aside');
+        lado.className = 'clk-lado';
+        lado.dataset.carta = id;
+        lado.dataset.estilo = '';
+        lado.setAttribute('aria-label', carta.nome);
+        for (const tipo of ['pointerdown', 'mousedown', 'click']) lado.addEventListener(tipo, (ev) => ev.stopPropagation());
+        lado.append(grande);
+        caixa.parentElement.appendChild(lado);
+        tamanhoDaJanela.observe(caixa);
+        caixa.addEventListener('animationend', posicionarAbertas); // a janela entra com animação
+      }
+      // embaixo da carta escolhida, a mesma no estilo do filtro ligado
+      const estiloDela = estiloDoFiltro(caixa);
+      if (lado.dataset.estilo === estiloDela) continue;
+      lado.dataset.estilo = estiloDela;
+      if (lado.children[1]) lado.children[1].remove();
+      const outra = estiloDela && noEstilo(lado.firstElementChild, estiloDela, carta);
+      if (outra) lado.append(outra);
     }
     if (document.querySelector('.clk-lado')) posicionarAbertas();
   }
