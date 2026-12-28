@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.83
-// @novidade     Ícone amarelo nas cartas que estão numa troca em aberto (as Trocas rápidas não contam). Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
+// @version      3.84
+// @novidade     Os previews da carta aberta ficam escondidos: o botão em cima da carta mostra. Ícone amarelo nas cartas que estão numa troca em aberto (as Trocas rápidas não contam). Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2255,6 +2255,10 @@
     /* A carta de "Quem quer" e "Quem tem", grande, à esquerda da janela */
     .clk-lado{--clk-e:.44;position:fixed;display:grid;gap:16px;width:250px;transform-origin:0 0;cursor:default}
     .clk-lado[hidden],.clk-lado>[hidden]{display:none!important}
+    /* botão dos previews: no vão em cima da carta aberta, sem empurrar nada */
+    .detalhe__carta>.clk-ver-previews{position:absolute;bottom:calc(100% + 14px);left:5px;right:5px;justify-content:center}
+    .detalhe__carta>.clk-ver-previews.clk-na-linha{position:static;order:-1;margin:0 5px}
+    .clk-ver-previews[hidden]{display:none!important}
     /* todos os estilos, pequenos, 3 por linha: a carta de 250 x 390 encolhida para 78 de largura */
     .clk-estilos{display:grid;grid-template-columns:repeat(3,78px);gap:8px}
     .clk-estilos>button{position:relative;width:78px;height:122px;padding:0;border:0;border-radius:6px;background:none;cursor:pointer}
@@ -3459,6 +3463,16 @@
       el.hidden = cabe < MINIMO_ABERTAS; // janela estreita: sem lugar ao lado
       el.style.cssText = `left:${r.right + FOLGA_ABERTAS}px;top:${r.top}px;width:${Math.min(cabe, LARGURA_ABERTAS)}px;max-height:${r.height}px`;
     }
+    for (const b of document.querySelectorAll('.clk-ver-previews')) { // sem lugar à esquerda, o botão não teria o que mostrar
+      const caixa = b.closest('.modal__caixa');
+      if (!caixa || !caixa.offsetWidth) continue;
+      b.hidden = lugarDaJanela(caixa).left - FOLGA_ABERTAS * 2 < MINIMO_LADO;
+      // janela baixa (Catálogo): sem vão em cima da carta, o botão ganha uma linha só dele
+      b.classList.remove('clk-na-linha');
+      let vao = 0;
+      for (let el = b.parentElement; el && el !== caixa; el = el.offsetParent) vao += el.offsetTop;
+      b.classList.toggle('clk-na-linha', !b.hidden && vao < 60);
+    }
     // A carta de "Quem quer" e "Quem tem" fica à esquerda da janela. Com pouco lugar ela encolhe; sem lugar, some.
     for (const el of document.querySelectorAll('.clk-lado')) {
       const caixa = el.parentElement.querySelector(':scope > .modal__caixa');
@@ -3487,7 +3501,7 @@
   addEventListener('resize', posicionarAbertas);
   const tamanhoDaJanela = new ResizeObserver(posicionarAbertas);
 
-  const tirarAbertas = () => { for (const el of document.querySelectorAll('.clk-abertas, .clk-lado')) el.remove(); };
+  const tirarAbertas = () => { for (const el of document.querySelectorAll('.clk-abertas, .clk-lado, .clk-ver-previews')) el.remove(); };
   const trocasDaLista = (d) => [
     ...(d.sent || []).map((t) => ({ ...t, minha: true, dou: t.offered_cards || [], recebo: t.wanted_cards || [] })),
     ...(d.received || []).map((t) => ({ ...t, minha: false, dou: t.wanted_cards || [], recebo: t.offered_cards || [] })),
@@ -3909,14 +3923,39 @@
   };
   // Carta aberta: a escolhida já está grande na janela, então aqui vão os estilos do jogo, pequenos, e o clicado em cima.
   const TODOS_OS_NOMES = [...ROMANOS.map((r) => 'Nível ' + r), ...Object.keys(RARAS)];
+  // Os previews começam escondidos em cada carta aberta; o botão em cima da carta mostra e esconde. Escondidos, nem as fotos são pedidas.
+  const comPreviews = new WeakSet(); // janelas em que a pessoa clicou para ver
+  const ICONE_PREVIEWS = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h7v16H4zM15 4h5v7h-5zM15 15h5v5h-5z"></path></svg>';
+  const botaoDosPreviews = (caixa, grande) => {
+    let b = caixa.querySelector('.clk-ver-previews');
+    if (!grande) { if (b) b.remove(); return; }
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'botao botao--fantasma botao--p clk-ver-previews';
+      b.addEventListener('click', () => {
+        if (!comPreviews.delete(caixa)) comPreviews.add(caixa);
+        examinarLado();
+      });
+      grande.parentElement.append(b);
+      tamanhoDaJanela.observe(caixa);
+      posicionarAbertas();
+    }
+    const aberto = String(comPreviews.has(caixa));
+    if (b.getAttribute('aria-expanded') !== aberto) {
+      b.setAttribute('aria-expanded', aberto);
+      b.innerHTML = ICONE_PREVIEWS + (aberto === 'true' ? 'Esconder previews' : 'Ver previews');
+    }
+  };
   const examinarEstilos = (caixa) => {
     let lado = caixa.parentElement.querySelector(':scope > .clk-lado');
     const carta = todosOsEstilos() && cartaNoReact(caixa);
     const grande = carta && caixa.querySelector('.carta--destaque');
     const foto = grande && grande.querySelector('.tcg-card__img--a');
     const id = foto && String(carta.id || carta.characterId) + '|' + chave(foto.src);
-    if (lado && lado.dataset.carta !== id) { lado.remove(); lado = null; }
-    if (!id) return;
+    botaoDosPreviews(caixa, id && grande);
+    if (lado && (lado.dataset.carta !== id || !comPreviews.has(caixa))) { lado.remove(); lado = null; }
+    if (!id || !comPreviews.has(caixa)) return;
     const personagem = fotosDoPersonagem(carta.characterId, () => caixa.isConnected);
     const temFotos = typeof personagem === 'object', situacao = temFotos ? 'fotos' : personagem;
     if (lado && lado.dataset.fotos === situacao) return;
@@ -3945,7 +3984,7 @@
   };
   function examinarLado() {
     if (desligadaAqui()) return;
-    if (!previews()) { for (const el of document.querySelectorAll('.clk-lado')) el.remove(); return; }
+    if (!previews()) { for (const el of document.querySelectorAll('.clk-lado, .clk-ver-previews')) el.remove(); return; }
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
       if (caixa.parentElement.matches('.detalhe')) { examinarEstilos(caixa); continue; }
       let lado = caixa.parentElement.querySelector(':scope > .clk-lado');
