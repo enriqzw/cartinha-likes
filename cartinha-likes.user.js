@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.84
-// @novidade     Os previews da carta aberta ficam escondidos: o botão em cima da carta mostra. Ícone amarelo nas cartas que estão numa troca em aberto (as Trocas rápidas não contam). Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
+// @version      3.85
+// @novidade     Quem quer com 2 perfis por linha: abrir um perfil não afasta mais os da outra coluna. Os previews da carta aberta ficam escondidos: o botão em cima da carta mostra. Ícone amarelo nas cartas que estão numa troca em aberto (as Trocas rápidas não contam). Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2039,6 +2039,9 @@
       .modal__caixa[data-clk-larga]{--largura:clamp(660px,100vw - 560px,820px)!important}
       .modal__caixa[data-clk-larga] .donos{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
       .modal__caixa[data-clk-larga] .donos>:not(.donos__item){grid-column:1/-1}
+      .modal__caixa[data-clk-larga] .donos[data-clk-colunas]{position:relative}
+      .modal__caixa[data-clk-larga] .donos[data-clk-colunas]>*{position:absolute;box-sizing:border-box;width:calc(50% - 2px)}
+      .modal__caixa[data-clk-larga] .donos[data-clk-colunas]>:not(.donos__item){width:100%}
     }
     /* Selos do jogo no canto da carta, com fundo colorido: ✓ de "Você tem este personagem" e coração da lista de desejos */
     :is(.mini-selos__tenho,.vaga__voce-tem){background:#1b8f5a;border-color:#ffffff59;color:#fff}
@@ -3355,11 +3358,55 @@
   };
   const cartaDoLado = (caixa) => /^\s*Quem (quer|tem)/.test(caixa.textContent) ? cartaNoReact(caixa) : null;
   const cartaDeQuemQuer = (caixa) => /^\s*Quem quer/.test(caixa.textContent) ? cartaNoReact(caixa) : null;
+  // Com 2 perfis por linha, cada coluna anda sozinha: abrir um perfil só empurra os de baixo dele. Numa grade, a outra coluna
+  // ganharia um buraco do mesmo tamanho; por isso os perfis são postos à mão, sempre na mesma coluna (1o à esquerda, 2o à direita...).
+  const listasDeQuemQuer = new Set(), seguidosDaLista = new WeakSet();
+  const porEstilo = (el, nome, valor) => { if (el.style.getPropertyValue(nome) !== valor) el.style.setProperty(nome, valor); };
+  const arrumarColunas = (lista) => {
+    const caixa = lista.closest('.modal__caixa[data-clk-larga]');
+    const duas = !!caixa && getComputedStyle(lista).gridTemplateColumns.split(' ').length === 2; // janela estreita: uma coluna só
+    if (!duas) {
+      if (!lista.hasAttribute('data-clk-colunas')) return;
+      lista.removeAttribute('data-clk-colunas');
+      lista.style.removeProperty('height');
+      for (const el of lista.children) { el.style.removeProperty('top'); el.style.removeProperty('left'); }
+      return;
+    }
+    if (!lista.hasAttribute('data-clk-colunas')) lista.setAttribute('data-clk-colunas', '');
+    const itens = [...lista.children], alturas = itens.map((el) => el.getBoundingClientRect().height / (lista.getBoundingClientRect().width / lista.offsetWidth || 1));
+    const y = [0, 0];
+    let col = 0;
+    itens.forEach((el, i) => {
+      if (!seguidosDaLista.has(el)) { seguidosDaLista.add(el); tamanhoDosPerfis.observe(el); }
+      if (!alturas[i]) return;
+      const inteiro = !el.matches('.donos__item'); // "ver mais gente": a largura toda, embaixo das duas
+      if (inteiro) { y[0] = y[1] = Math.max(y[0], y[1]); col = 0; }
+      porEstilo(el, 'top', y[col].toFixed(2) + 'px');
+      porEstilo(el, 'left', col ? 'calc(50% + 2px)' : '0px');
+      y[col] += alturas[i] + 4;
+      if (inteiro) y[1] = y[0]; else col = 1 - col;
+    });
+    porEstilo(lista, 'height', Math.max(0, Math.max(y[0], y[1]) - 4).toFixed(2) + 'px');
+  };
+  const arrumarListas = () => { for (const l of listasDeQuemQuer) if (l.isConnected) arrumarColunas(l); else listasDeQuemQuer.delete(l); };
+  const tamanhoDosPerfis = new ResizeObserver(arrumarListas);
+  const perfisNovos = new MutationObserver(arrumarListas); // perfis que entram, saem ou mudam de ordem
+  const colunasDeQuemQuer = (caixa, larga) => {
+    for (const lista of caixa.querySelectorAll('.donos')) {
+      if (larga && !listasDeQuemQuer.has(lista)) {
+        listasDeQuemQuer.add(lista);
+        tamanhoDosPerfis.observe(lista);
+        perfisNovos.observe(lista, { childList: true });
+      }
+      if (listasDeQuemQuer.has(lista)) arrumarColunas(lista);
+    }
+  };
   function alargarQuemQuer() {
     const ligada = quemQuerLarga() && !desligadaAqui();
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
       const larga = ligada && /^\s*Quem quer/.test(caixa.textContent);
       if (caixa.hasAttribute('data-clk-larga') !== larga) caixa.toggleAttribute('data-clk-larga', larga);
+      colunasDeQuemQuer(caixa, larga);
     }
   }
   const personagemDaJanela = (caixa) => {
