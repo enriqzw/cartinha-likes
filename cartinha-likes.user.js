@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.61
-// @novidade     Mais ou menos: o número azul agora conta as cópias, como o jogo, e não mais as pessoas.
+// @version      3.62
+// @novidade     Mais ou menos: o número azul conta as cópias, como o jogo, com menos buscas ao site.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -700,12 +700,14 @@
 
   // ---------- minijogo "Mais ou menos": cópias em vez de pessoas ----------
   // O jogo pergunta pelo total de cópias, e o "owners" da API conta pessoas. As cópias vêm da lista de quem tem
-  // (100 pessoas por busca). Essa soma fica de 3 a 5% abaixo do número do jogo (3 cartas conferidas); então
-  // a carta com total já revelado mostra o do jogo, e a outra é corrigida pela mesma proporção ("~").
+  // (100 pessoas por busca), só da carta com o total escondido. Essa soma ficou de 3 a 5% abaixo do número do jogo
+  // nas 3 cartas conferidas: CORRECAO compensa ("~"). Se só os donos já passam do total da outra carta, a resposta
+  // é "mais" com certeza: para na primeira busca e mostra "300+".
+  const CORRECAO = 1.043;
   const DONOS_POR_PAGINA = 100;
   const MAX_PAGINAS_DONOS = 10;        // acima de 1000 donos, calcula o resto pela média
   const TTL_COPIAS = 10 * 60 * 1000;
-  const copias = new Map();            // character_id -> {em, n (null enquanto conta), erro}
+  const copias = new Map();            // character_id -> {em, n (null enquanto conta), minimo (parou nos donos), erro}
   let disputa = null;                  // {cids: [a, b], reveladas: Map(character_id -> total do jogo)}
   const redesenharDisputa = () => {
     for (const selo of document.querySelectorAll('.mj-mm__lado .clk-selo')) {
@@ -713,10 +715,10 @@
       if (img && k) desenhar(img, k, stats.get(k));
     }
   };
-  const contarCopias = async (cid) => {
+  const contarCopias = async (cid, outra = Infinity) => { // outra = total já revelado da outra carta
     const c = copias.get(cid);
-    if (c && !c.erro && Date.now() - c.em < TTL_COPIAS) return;
-    const estado = { em: Date.now(), n: null, erro: false };
+    if (c && !c.erro && Date.now() - c.em < TTL_COPIAS && !(c.minimo && c.minimo <= outra)) return;
+    const estado = { em: Date.now(), n: null, minimo: 0, erro: false };
     copias.set(cid, estado);
     try {
       const pessoas = new Map(); // user_id -> cópias: quem mudar de página no meio não conta duas vezes
@@ -726,6 +728,7 @@
         return d;
       };
       const total = (await ler(0)).total || 0;
+      if (total > outra) { estado.minimo = total; redesenharDisputa(); return; }
       const paginas = Math.min(Math.ceil(total / DONOS_POR_PAGINA), MAX_PAGINAS_DONOS);
       for (let pag = 1; pag < paginas; pag += 3) { // de 3 em 3, para não despejar tudo de uma vez no site
         await Promise.all([pag, pag + 1, pag + 2].filter((p) => p < paginas).map(ler));
@@ -742,8 +745,11 @@
       cids: lados.map((c) => c.character_id),
       reveladas: new Map(lados.filter((c) => typeof c.cards === 'number').map((c) => [c.character_id, c.cards])),
     };
-    // com os dois totais à vista (fim de jogo) não falta contar nada
-    if (disputa.reveladas.size < disputa.cids.length && !desligadaAqui()) disputa.cids.forEach(contarCopias);
+    if (!desligadaAqui()) {
+      for (const cid of disputa.cids) {
+        if (!disputa.reveladas.has(cid)) contarCopias(cid, disputa.reveladas.get(disputa.cids.find((x) => x !== cid)));
+      }
+    }
     redesenharDisputa();
   }
   // O que vai no número azul: {texto, title}
@@ -751,12 +757,11 @@
     const { cid } = refs.get(k) || {};
     if (!disputa || !disputa.cids.includes(cid)) return { texto: '…', title: 'Contando as cópias' };
     if (disputa.reveladas.has(cid)) return { texto: String(disputa.reveladas.get(cid)), title: 'cópias no jogo' };
-    const c = copias.get(cid), outra = disputa.cids.find((x) => x !== cid), ref = copias.get(outra);
+    const c = copias.get(cid);
     if (!c || c.erro) return { texto: '?', title: 'Não consegui contar as cópias' };
-    if (c.n === null || (ref && ref.n === null && !ref.erro)) return { texto: '…', title: 'Contando as cópias' };
-    const real = disputa.reveladas.get(outra);
-    const n = real && ref && ref.n ? Math.round(c.n * real / ref.n) : c.n;
-    return { texto: '~' + n, title: 'cópias no jogo, aproximado' };
+    if (c.minimo) return { texto: c.minimo + '+', title: 'cópias no jogo, no mínimo: já passa da outra carta' };
+    if (c.n === null) return { texto: '…', title: 'Contando as cópias' };
+    return { texto: '~' + Math.round(c.n * CORRECAO), title: 'cópias no jogo, aproximado' };
   };
 
   // ---------- média de preço no Leilão (só leilões por selinhos) ----------
