@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.78
-// @novidade     O botão de maior mediana no Leilão agora aparece também em cada coleção aberta, ao lado do nome. Embaixo da carta ficam a mediana da versão dela e a do nível 1, com 5 vendas ou mais.
+// @version      3.79
+// @novidade     Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -3378,11 +3378,18 @@
     return caixa;
   };
 
+  // Onde a janela fica parada: ela entra subindo e crescendo, e os painéis, que abrem junto, já vão para o lugar final.
+  const lugarDaJanela = (caixa) => {
+    const pai = caixa.offsetParent;
+    if (!pai || pai !== caixa.parentElement) return caixa.getBoundingClientRect();
+    const r = pai.getBoundingClientRect(), left = r.left + pai.clientLeft + caixa.offsetLeft - pai.scrollLeft, top = r.top + pai.clientTop + caixa.offsetTop - pai.scrollTop;
+    return { left, top, right: left + caixa.offsetWidth, width: caixa.offsetWidth, height: caixa.offsetHeight };
+  };
   const posicionarAbertas = () => {
     for (const el of document.querySelectorAll('.clk-abertas')) {
       const caixa = el.parentElement.querySelector(':scope > .modal__caixa');
       if (!caixa) continue;
-      const r = caixa.getBoundingClientRect();
+      const r = lugarDaJanela(caixa);
       const cabe = document.documentElement.clientWidth - r.right - FOLGA_ABERTAS * 2;
       el.hidden = cabe < MINIMO_ABERTAS; // janela estreita: sem lugar ao lado
       el.style.cssText = `left:${r.right + FOLGA_ABERTAS}px;top:${r.top}px;width:${Math.min(cabe, LARGURA_ABERTAS)}px;max-height:${r.height}px`;
@@ -3391,7 +3398,7 @@
     for (const el of document.querySelectorAll('.clk-lado')) {
       const caixa = el.parentElement.querySelector(':scope > .modal__caixa');
       if (!caixa) continue;
-      const r = caixa.getBoundingClientRect();
+      const r = lugarDaJanela(caixa);
       const cabe = r.left - FOLGA_ABERTAS * 2;
       el.hidden = false; // escondida mede 0
       if (!el.offsetWidth) continue; // outra janela por cima: a conta sairia errada; ao voltar, tamanhoDaJanela chama de novo
@@ -3416,31 +3423,36 @@
   const tamanhoDaJanela = new ResizeObserver(posicionarAbertas);
 
   const tirarAbertas = () => { for (const el of document.querySelectorAll('.clk-abertas, .clk-lado')) el.remove(); };
+  const trocasDaLista = (d) => [
+    ...(d.sent || []).map((t) => ({ ...t, minha: true, dou: t.offered_cards || [], recebo: t.wanted_cards || [] })),
+    ...(d.received || []).map((t) => ({ ...t, minha: false, dou: t.wanted_cards || [], recebo: t.offered_cards || [] })),
+  ].filter((t) => !t.counter_only)
+    .sort((x, y) => Date.parse(y.moved_at || y.created_at) - Date.parse(x.moved_at || x.created_at));
   const examinarAbertas = () => {
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
       const escolhidas = caixa.querySelector('.resumo-troca') ? cartasEscolhidas(caixa) : personagemDaJanela(caixa);
       if (!escolhidas.length && !abertas.has(caixa)) continue;
       let a = abertas.get(caixa);
       if (!a) {
-        abertas.set(caixa, a = { trocas: null, buscando: false, falhouEm: 0, el: null, desenho: '', caixas: new Map() });
+        abertas.set(caixa, a = { trocas: null, velha: false, buscando: false, falhouEm: 0, el: null, desenho: '', caixas: new Map() });
         tamanhoDaJanela.observe(caixa);
       }
-      if (!a.trocas) {
-        if (!escolhidas.length || a.buscando || Date.now() - a.falhouEm < 10000) continue;
+      // A última lista conhecida aparece na hora; com mais de 2 min, a nova é pedida por trás, uma vez por janela.
+      if (!a.trocas && pendentesDoJogo.d) {
+        a.trocas = trocasDaLista(pendentesDoJogo.d);
+        a.velha = Date.now() - pendentesDoJogo.em > 2 * 60 * 1000;
+      }
+      if ((!a.trocas || a.velha) && escolhidas.length && !a.buscando && Date.now() - a.falhouEm >= 10000) {
         a.buscando = true;
-        const doJogo = Date.now() - pendentesDoJogo.em < 2 * 60 * 1000 && pendentesDoJogo.d;
-        (doJogo ? Promise.resolve(doJogo) : pedirPendentes(caixa)).then((d) => {
+        pedirPendentes(caixa).then((d) => {
           if (d === 'pulado' || !d) return;
-          if (!doJogo) guardarPendentes(d); // abrir várias cartas seguidas não pede a lista de novo
-          a.trocas = [
-            ...(d.sent || []).map((t) => ({ ...t, minha: true, dou: t.offered_cards || [], recebo: t.wanted_cards || [] })),
-            ...(d.received || []).map((t) => ({ ...t, minha: false, dou: t.wanted_cards || [], recebo: t.offered_cards || [] })),
-          ].filter((t) => !t.counter_only)
-            .sort((x, y) => Date.parse(y.moved_at || y.created_at) - Date.parse(x.moved_at || x.created_at));
+          guardarPendentes(d); // abrir várias cartas seguidas não pede a lista de novo
+          a.trocas = trocasDaLista(d);
+          a.velha = false;
         }).catch((e) => { console.warn(e); a.falhouEm = Date.now(); setTimeout(agendar, 10500); })
           .finally(() => { a.buscando = false; if (a.trocas) agendar(); });
-        continue;
       }
+      if (!a.trocas) continue;
       // Cada proposta aparece uma vez só, mesmo com várias das cartas dela escolhidas.
       const trocas = a.trocas.filter((t) => escolhidas.some((e) => (e.minha ? t.dou : t.recebo).some((c) => ehACarta(e, c))));
       const desenho = trocas.map((t) => t.id).join('|');
@@ -3633,9 +3645,16 @@
       }
       if (fotosEmDia(fotosPorPersonagem.get(cid))) { pedidosDeFotos.delete(cid); fotosSemBanco.delete(cid); }
       else pedidosDeFotos.set(cid, { falhouEm: Date.now() });
-    })().catch((e) => { console.warn(e); pedidosDeFotos.set(cid, { falhouEm: Date.now() }); }).finally(() => agendar());
+    })().catch((e) => { console.warn(e); pedidosDeFotos.set(cid, { falhouEm: Date.now() }); }).finally(() => { examinarLado(); agendar(); });
     return 'buscando';
   };
+  // Ao apertar o botão do mouse numa carta, as fotos já guardadas vêm do banco: quando a janela abre, estão na mão. Sem busca.
+  document.addEventListener('pointerdown', (ev) => {
+    const vaga = !desligadaAqui() && previews() && ev.target.closest && ev.target.closest('.vaga');
+    const cid = vaga && (cartaDaVaga(vaga) || {}).characterId;
+    if (!cid || fotosEmDia(fotosPorPersonagem.get(cid)) || fotosSemBanco.has(cid)) return;
+    doBanco('#fotos:' + cid).then((p) => { if (fotosEmDia(p) && !fotosEmDia(fotosPorPersonagem.get(cid))) fotosPorPersonagem.set(cid, p); });
+  }, true);
   // A foto guardada não abriu: pede de novo ao site. Se acabou de vir de lá, o problema é outro e não adianta insistir.
   const fotosVencidas = (p) => {
     if (fotosPorPersonagem.get(p.cid) !== p || Date.now() - p.em < 3600 * 1000) return;
@@ -3974,6 +3993,8 @@
       if (ms.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && (n.matches('.modal') || n.querySelector('.modal'))))) {
         porCss();
         alargarQuemQuer();
+        // os painéis dos lados entram junto com a janela, na mesma imagem da tela
+        if (!desligadaAqui()) try { examinarAbertas(); examinarLado(); } catch (e) { console.warn(e); }
       }
       let novo = false;
       for (const m of ms) {
