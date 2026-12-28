@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.75
-// @novidade     Na Coleção, botão novo para pôr as cartas de maior mediana no Leilão primeiro. E, ao fechar a janela de leiloar, o preview não fica mais por cima da carta.
+// @version      3.76
+// @novidade     O botão de maior mediana no Leilão agora aparece também em cada coleção aberta, ao lado do nome. A mediana só conta com 5 vendas ou mais.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2305,8 +2305,10 @@
     .catalogo-filtros>.clk-ordem{color:var(--marca)}
     .catalogo-filtros>.clk-ordem[hidden]{display:none}
     /* ordem por mediana: "850 (2)" é a mediana e o número de vendas */
-    .vaga[data-clk-mediana]::after{content:attr(data-clk-mediana);position:absolute;z-index:6;top:30px;left:6px;padding:2px 7px;border-radius:99px;
+    .vaga>.clk-etiqueta{display:flex;align-items:center;gap:4px;position:absolute;z-index:6;top:30px;left:6px;padding:2px 7px;border-radius:99px;
       background:rgba(0,0,0,.85);color:#ffd76a;font:700 12px/1.3 var(--fonte,"Outfit",system-ui,sans-serif);font-variant-numeric:tabular-nums;pointer-events:none}
+    .vaga>.clk-etiqueta.clk-sem-vendas{padding:2px 6px;color:#c9c9c9;font-size:10px;font-weight:600;white-space:nowrap}
+    .clk-etiqueta>.moeda{flex:none;width:13px;height:13px;margin:0}
     .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
     @keyframes clk-lendo{to{opacity:.3}}
     .sentinela.clk-chamar{position:fixed;top:0;left:0;width:1px}
@@ -2895,6 +2897,7 @@
   const MEDIANAS_VELHAS = 24 * 3600 * 1000;    // com o arquivo mais velho que isso, procura um novo...
   const ESPERA_MEDIANAS = 3600 * 1000;         // ...no máximo de hora em hora
   const ROTULO_MEDIANA = 'Todas juntas, as de maior mediana no Leilão primeiro';
+  const ROTULO_PASTA_MEDIANA = 'As cartas de maior mediana no Leilão primeiro';
   const ICONE_MEDIANA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
     + '<path d="M4 20V13M10 20V9M16 20V4"></path><path d="M2.5 20h19"></path></svg>';
   const RELER_MEDIANAS = 5 * 60 * 1000;
@@ -2970,11 +2973,25 @@
     }
     return null;
   };
-  // Põe na carta a mediana e o número de vendas (o CSS mostra); sem venda, devolve null.
+  const MINIMO_VENDAS = 5; // com menos vendas que isso, a mediana não aparece nem conta na ordem
+  const etiquetar = (vaga, texto, r) => {
+    let el = vaga.querySelector(':scope > .clk-etiqueta');
+    if ((el ? el.dataset.texto : '') === texto) return;
+    if (!texto) { el.remove(); return; }
+    if (!el) {
+      el = document.createElement('span');
+      vaga.append(el);
+    }
+    el.className = 'clk-etiqueta' + (r ? '' : ' clk-sem-vendas');
+    el.dataset.texto = texto;
+    el.innerHTML = (r ? '<i class="moeda" aria-hidden="true"></i>' : '') + texto;
+  };
+  // Põe na carta a mediana e o número de vendas; sem vendas que bastem, diz isso e devolve null.
   const medianaDaVaga = (vaga) => {
-    const carta = cartaDaVaga(vaga), r = carta && medianas.get(carta.characterId + '|' + versaoNaTela(carta));
-    const texto = r ? `${num(r.mediana)} (${r.n})` : '';
-    if ((vaga.dataset.clkMediana || '') !== texto) { if (texto) vaga.dataset.clkMediana = texto; else delete vaga.dataset.clkMediana; }
+    const carta = medianas.size ? cartaDaVaga(vaga) : null; // as medianas ainda não chegaram: não diz nada
+    const achada = carta && medianas.get(carta.characterId + '|' + versaoNaTela(carta));
+    const r = achada && achada.n >= MINIMO_VENDAS ? achada : null;
+    etiquetar(vaga, r ? `${num(r.mediana)} (${r.n})` : carta ? 'sem vendas suficientes' : '', r);
     return r ? r.mediana : null;
   };
   const ordenarLista = (o) => {
@@ -3034,7 +3051,7 @@
   const desligarLista = (dono) => {
     const { grade } = partesDaLista(dono), b = botaoDaOrdem(dono);
     ordens.delete(dono);
-    if (grade) for (const el of grade.children) { el.style.order = ''; delete el.dataset.clkMediana; }
+    if (grade) for (const el of grade.children) { el.style.order = ''; etiquetar(el, ''); }
     if (b) b.classList.remove('is-lendo');
     if (relogioDaOrdem) baterOrdem(); // passa a vez, ou para o relógio
     examinarOrdem();
@@ -3110,9 +3127,16 @@
       if (!caixa) {
         caixa = document.createElement('span');
         caixa.className = 'clk-ordens';
-        const b = botaoDaPasta(ROTULO_PASTA, ICONE_ORDEM, () => { if (ordens.has(dono)) desligarLista(dono); else ligarLista(dono); });
+        const alternar = (mediana) => { // no ligado, desliga; no outro, troca de ordem
+          const o = ordens.get(dono);
+          if (o) desligarLista(dono);
+          if (!o || o.mediana !== mediana) ligarLista(dono, mediana);
+        };
+        const b = botaoDaPasta(ROTULO_PASTA, ICONE_ORDEM, () => alternar(false));
+        const m = botaoDaPasta(ROTULO_PASTA_MEDIANA, ICONE_MEDIANA, () => alternar(true));
         b.classList.add('clk-ordem');
-        caixa.append(b, botaoDaPasta('Inverter a ordem', ICONE_INVERTER, () => {
+        m.classList.add('clk-ordem', 'clk-por-mediana');
+        caixa.append(b, m, botaoDaPasta('Inverter a ordem', ICONE_INVERTER, () => {
           const o = ordens.get(dono);
           if (!o) return;
           o.inverso = !o.inverso;
@@ -3121,8 +3145,9 @@
         }));
         nome.after(caixa);
       }
-      const o = ordens.get(dono), [b, inverter] = caixa.children;
-      b.setAttribute('aria-pressed', String(!!o));
+      const o = ordens.get(dono), [b, m, inverter] = caixa.children;
+      b.setAttribute('aria-pressed', String(!!o && !o.mediana));
+      m.setAttribute('aria-pressed', String(!!o && o.mediana));
       inverter.hidden = !o;
       inverter.setAttribute('aria-pressed', String(!!o && o.inverso));
     }
