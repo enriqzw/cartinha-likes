@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.80
+// @version      3.81
 // @novidade     Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*

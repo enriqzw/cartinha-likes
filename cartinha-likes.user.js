@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.80
+// @version      3.81
 // @novidade     Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
@@ -2304,7 +2304,7 @@
     .obra:has(.sentinela.clk-chamar){content-visibility:visible!important;contain:none!important}
     .catalogo-filtros>.clk-ordem{color:var(--marca)}
     .catalogo-filtros>.clk-ordem[hidden]{display:none}
-    /* ordem por mediana: "850 (12)" é a mediana e o número de vendas */
+    /* ordem por mediana: "850 (12 vendas)" é a mediana e o número de vendas */
     /* embaixo da carta: as fileiras se afastam para caber, só enquanto a ordem está ligada */
     .grade-cartas[data-clk-mediana]{row-gap:80px;padding-bottom:68px}
     .vaga>.clk-etiqueta{display:grid;gap:3px;position:absolute;z-index:6;top:calc(100% + 12px);left:0;right:0}
@@ -2314,6 +2314,7 @@
     .clk-etiqueta>button:hover{border-color:currentColor}
     /* a do nível 1, embaixo da mediana da própria carta */
     .clk-etiqueta>.clk-do-nivel1{color:#fff;font-size:11px}
+    .clk-etiqueta small{font-size:10px;font-weight:600;color:#c9c9c9}
     .clk-etiqueta>.clk-sem-vendas{color:#c9c9c9;font-size:10px;font-weight:600}
     .clk-historico{box-sizing:border-box;width:min(440px,calc(100vw - 24px));max-height:calc(100vh - 48px);margin:auto;padding:18px;overflow-y:auto;
       border:1px solid var(--linha-forte);border-radius:20px;background:var(--painel);color:var(--tinta);font-size:13px}
@@ -3055,7 +3056,7 @@
     const carta = medianas.size ? cartaDaVaga(vaga) : null; // as medianas ainda não chegaram: não diz nada
     if (!carta) { etiquetar(vaga, ''); return null; }
     const daVez = (versao) => { const r = medianas.get(carta.characterId + '|' + versao); return r && r.n >= MINIMO_VENDAS ? r : null; };
-    const valor = (r) => `<i class="moeda" aria-hidden="true"></i>${num(r.mediana)} (${r.n})`;
+    const valor = (r) => `<i class="moeda" aria-hidden="true"></i>${num(r.mediana)} <small>(${r.n} vendas)</small>`;
     const versao = versaoNaTela(carta), r = daVez(versao), r1 = daVez(NIVEL_1);
     const etiqueta1 = (qual, classe, dentro) => `<button type="button" class="${classe}" data-versao="${qual}" title="Ver o histórico de vendas">${dentro}</button>`;
     etiquetar(vaga, etiqueta1(versao, r ? '' : 'clk-sem-vendas', r ? valor(r) : 'sem vendas suficientes')
