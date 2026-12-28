@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.59
-// @novidade     Avisos: arrastar para o lado não seleciona mais o texto da página.
+// @version      3.60
+// @novidade     Quem quer e Quem tem: abrir muitos perfis trava bem menos.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -1891,6 +1891,9 @@
       .escolha__lateral .resumo-troca__carta :is(.mini,.mini-selos){width:64px!important}
       .escolha__lateral .resumo-troca__mais{width:64px;font-size:16px}
     }
+    /* "Quem quer" e "Quem tem": pessoa aberta fora da tela não é desenhada nem recalculada. Sem isto, com muitas
+       abertas, cada selo ou imagem nova refazia a conta da janela inteira. O "auto" guarda a altura de quem já apareceu. */
+    .donos__item.is-aberto{content-visibility:auto;contain-intrinsic-height:auto 460px}
     /* Selos do jogo no canto da carta, com fundo colorido: ✓ de "Você tem este personagem" e coração da lista de desejos */
     :is(.mini-selos__tenho,.vaga__voce-tem){background:#1b8f5a;border-color:#ffffff59;color:#fff}
     .mini-selos__desejo{background:#ff5c8a;border-color:#ffffff59;color:#a3123f}
@@ -1966,7 +1969,7 @@
       border:1px solid currentColor;background:transparent;color:inherit}
     .clk-aviso>.clk-aviso__sim{background:#111;color:#fff;border-color:#111}
     .aviso__icone:has(>.clk-carta-aviso){width:auto;height:auto;border-radius:6px;background:none}
-    .aviso__icone:has(>.clk-carta-aviso)>:not(.clk-carta-aviso,.clk-selo){display:none}
+    .aviso__icone:has(>.clk-carta-aviso)>.icone{display:none}
     /* faixa de curtidas embaixo da carta, e não por cima, porque a miniatura é pequena */
     .aviso__icone>.clk-selo.clk-selo.clk-selo{position:static;width:64px;box-sizing:border-box;margin-top:3px;justify-content:space-evenly}
     .clk-carta-aviso{display:block;width:64px;height:90px;object-fit:cover;border-radius:6px;box-shadow:0 0 0 1px var(--linha-forte)}
@@ -2127,6 +2130,38 @@
     st.id = 'clk-css';
     st.textContent = css;
     (document.head || document.documentElement).appendChild(st);
+  };
+
+  // ---------- regras do jogo que travam a página ----------
+  // Uma regra ".tela:has(...) > *" pode valer para qualquer elemento: enquanto ela existe, cada elemento novo ou
+  // mudança de style faz o navegador reconferir a página inteira (~30 ms com muitos perfis abertos em "Quem quer").
+  // São 3, das telas de Configurações, Perfil e Memória. Ficam dormindo e só acordam com a tela delas na página.
+  // Por isso o CSS deste script também não pode ter :has(...) terminando em "> *" ou "> :not(...)".
+  const REGRA_PESADA = /^\.([\w-]+):has\([^,]*\) > (?:\*|:not\([^,()]*\))$/;
+  const folhasVistas = new WeakSet();
+  const pesadas = []; // {regra, seletor, telas (lista viva), ligada}
+  const acertarPesadas = () => {
+    for (const p of pesadas) {
+      const ligar = p.telas.length > 0;
+      if (ligar === p.ligada) continue;
+      p.ligada = ligar;
+      p.regra.selectorText = ligar ? p.seletor : '.clk-dormindo';
+    }
+  };
+  const procurarPesadas = () => {
+    const olhar = (regras) => {
+      for (const r of regras) {
+        const m = r.selectorText && REGRA_PESADA.exec(r.selectorText);
+        if (m) pesadas.push({ regra: r, seletor: r.selectorText, telas: document.getElementsByClassName(m[1]), ligada: true });
+        if (r.cssRules && r.cssRules.length) olhar(r.cssRules);
+      }
+    };
+    for (const folha of document.styleSheets) { // as telas trazem folhas novas quando abrem
+      if (folhasVistas.has(folha)) continue;
+      folhasVistas.add(folha);
+      try { olhar(folha.cssRules); } catch { /* folha de outro site (fontes): não dá para ler */ }
+    }
+    acertarPesadas();
   };
 
   const ignorar = () => IGNORAR.some((r) => r.test(location.pathname));
@@ -3054,6 +3089,7 @@
       montarMenu();
       if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarOrdem(); }
     }
+    procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
     // No Catálogo/Coleção a grade já tem os números: lá só as janelas (ex. "Propor troca") ganham selo.
     const seletor = ignorar() ? ':is(.modal__caixa,.avisos) img[src*="/images/"]' : 'img[src*="/images/"]';
@@ -3107,6 +3143,7 @@
     const ehAviso = (n) => n.nodeType === 1 && (n.matches('.aviso--notificacao') || n.querySelector('.aviso--notificacao'));
     const ehDoJogo = (n) => n.nodeType === 1 && (n.matches('.avisos, .avisos > .aviso'));
     const relevante = (ms) => {
+      acertarPesadas(); // aqui, antes de a tela ser desenhada: a tela que usa a regra já aparece certa
       // já aqui, antes de a tela ser desenhada: um aviso segurado não chega a piscar
       if (!desligadaAqui() && ms.some((m) => [...m.addedNodes].some(ehAviso))) { porCss(); examinarAvisos(true); }
       if (!desligadaAqui() && ms.some((m) => [...m.addedNodes].some(ehDoJogo))) espelharAvisos();
