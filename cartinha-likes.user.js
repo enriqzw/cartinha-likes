@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.89
-// @novidade     Raio verde nas cartas das Trocas rápidas que você enviou e raio amarelo nas que pedem a você, com o número de pessoas. O ícone amarelo de troca mostra em quantas propostas a carta está, sempre no topo dela. Quem quer com 2 perfis por linha: abrir um perfil não afasta mais os da outra coluna. Os previews da carta aberta ficam escondidos: o botão em cima da carta mostra. Ícone amarelo nas cartas que estão numa troca em aberto (as Trocas rápidas não contam). Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
+// @version      3.90
+// @novidade     Raio verde nas cartas das Trocas rápidas que você enviou e raio amarelo nas que pedem a você, com o número de pessoas; passe o mouse para ver a versão pedida. O ícone amarelo de troca mostra em quantas propostas a carta está, sempre no topo dela. Quem quer com 2 perfis por linha: abrir um perfil não afasta mais os da outra coluna. Os previews da carta aberta ficam escondidos: o botão em cima da carta mostra. Ícone amarelo nas cartas que estão numa troca em aberto (as Trocas rápidas não contam). Os painéis dos lados abrem junto com a janela da carta. Na Coleção, o botão de maior mediana aparece também em cada coleção, e as medianas (da versão da carta e do nível 1) ficam embaixo dela: clique para ver o histórico de vendas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -3569,7 +3569,7 @@
   const ICONE_TROCA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"></path></svg>';
   const ICONE_RAPIDA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 3 5 13.500h6L10 21l8-10.500h-6z"></path></svg>';
   const AS_MINHAS = /^\/(colecao|troca-3|desmontar)/;
-  let emTroca = { d: null, dou: new Map(), recebo: new Map(), minhas: new Map(), todas: new Map(), rapidas: new Map(), pedidas: new Map() }; // personagem (ou personagem|versão) -> quantas propostas
+  let emTroca = { d: null, dou: new Map(), recebo: new Map(), minhas: new Map(), todas: new Map(), rapidas: new Map(), pedidas: new Map(), versoes: new Map() }; // personagem (ou personagem|versão) -> quantas propostas
   const versaoSolta = (acabamento, nivel, foil) => {
     const comum = !acabamento || acabamento === 'standard' || acabamento === 'normal';
     return [comum ? 'normal' : acabamento, comum ? nivel || 1 : 0, foil ? 'foil' : ''].join('|');
@@ -3577,23 +3577,42 @@
   const lerEmTroca = () => {
     const d = pendentesDoJogo.d;
     if (emTroca.d === d) return;
-    emTroca = { d, dou: new Map(), recebo: new Map(), minhas: new Map(), todas: new Map(), rapidas: new Map(), pedidas: new Map() };
+    emTroca = { d, dou: new Map(), recebo: new Map(), minhas: new Map(), todas: new Map(), rapidas: new Map(), pedidas: new Map(), versoes: new Map() };
     const somar = (mapa, chaves) => { for (const k of new Set(chaves)) mapa.set(k, (mapa.get(k) || 0) + 1); };
+    // 'lista|personagem' -> versão -> quantas propostas: é o que a frase do ícone diz entre parênteses
+    const anotarVersoes = (lista, cartas) => {
+      for (const k of new Set(cartas.map((c) => c.character_id + ' ' + versaoSolta(c.finish, c.level, c.foil)))) {
+        const [cid, versao] = k.split(' '), onde = lista + '|' + cid;
+        if (!emTroca.versoes.has(onde)) emTroca.versoes.set(onde, new Map());
+        somar(emTroca.versoes.get(onde), [versao]);
+      }
+    };
     const contar = (dou, recebo) => {
+      anotarVersoes('dou', dou);
+      anotarVersoes('recebo', recebo);
       somar(emTroca.dou, dou.map((c) => c.character_id));
       somar(emTroca.recebo, recebo.map((c) => c.character_id));
       somar(emTroca.todas, [...dou, ...recebo].map((c) => c.character_id)); // o mesmo personagem dos dois lados é uma proposta só
       somar(emTroca.minhas, dou.map((c) => c.character_id + '|' + versaoSolta(c.finish, c.level, c.foil)));
     };
     for (const t of d.sent || []) {
-      if (t.counter_only) somar(emTroca.rapidas, (t.wanted_cards || []).map((c) => c.character_id)); // uma por pessoa
-      else contar(t.offered_cards || [], t.wanted_cards || []);
+      if (t.counter_only) {
+        somar(emTroca.rapidas, (t.wanted_cards || []).map((c) => c.character_id)); // uma por pessoa
+        anotarVersoes('rapidas', t.wanted_cards || []);
+      } else contar(t.offered_cards || [], t.wanted_cards || []);
     }
     for (const t of d.received || []) {
       // guarda pelo personagem e pela versão: as suas cartas usam a versão; as outras telas, o personagem
-      if (t.counter_only) somar(emTroca.pedidas, (t.wanted_cards || []).flatMap((c) => [c.character_id, c.character_id + '|' + versaoSolta(c.finish, c.level, c.foil)]));
-      else contar(t.wanted_cards || [], t.offered_cards || []);
+      if (t.counter_only) {
+        somar(emTroca.pedidas, (t.wanted_cards || []).flatMap((c) => [c.character_id, c.character_id + '|' + versaoSolta(c.finish, c.level, c.foil)]));
+        anotarVersoes('pedidas', t.wanted_cards || []);
+      } else contar(t.wanted_cards || [], t.offered_cards || []);
     }
+  };
+  // " (Natal)" ou, com mais de uma, " (3 Nível 1, 1 Natal)"
+  const quaisVersoes = (lista, cid) => {
+    const v = [...(emTroca.versoes.get(lista + '|' + cid) || [])].sort((x, y) => y[1] - x[1]);
+    return v.length ? ` (${v.map(([versao, n]) => (v.length > 1 ? num(n) + ' ' : '') + nomeDaVersao(versao)).join(', ')})` : '';
   };
   const tirarEmTroca = () => { for (const el of document.querySelectorAll('.clk-em-troca')) el.remove(); };
   const porSinal = (el, classe, icone, quantas, titulo) => {
@@ -3619,7 +3638,8 @@
       const dou = (cid && (minhas ? emTroca.minhas.get(versao) : emTroca.dou.get(cid))) || 0;
       const pedidas = (cid && emTroca.pedidas.get(minhas ? versao : cid)) || 0;
       const recebo = (cid && !minhas && emTroca.recebo.get(cid)) || 0;
-      const frase = [dou && 'você dá em ' + plural(dou, 'proposta', 'propostas'), recebo && 'você recebe em ' + plural(recebo, 'proposta', 'propostas')].filter(Boolean).join(' e ');
+      const frase = [dou && 'você dá em ' + plural(dou, 'proposta', 'propostas') + (minhas ? '' : quaisVersoes('dou', cid)),
+        recebo && 'você recebe em ' + plural(recebo, 'proposta', 'propostas') + quaisVersoes('recebo', cid)].filter(Boolean).join(' e ');
       const rapidas = (cid && emTroca.rapidas.get(cid)) || 0;
       let el = vaga.querySelector(':scope > .clk-em-troca');
       const normal = frase && !vaga.querySelector('.vaga__em-troca'); // o jogo já marcou
@@ -3631,8 +3651,8 @@
         vaga.append(el);
       }
       porSinal(el, 'clk-sinal-troca', ICONE_TROCA, normal && (minhas ? dou : emTroca.todas.get(cid)), 'Em troca: ' + frase);
-      porSinal(el, 'clk-sinal-rapida', ICONE_RAPIDA, rapidas, `Troca rápida enviada: ${plural(rapidas, 'pessoa ainda não respondeu', 'pessoas ainda não responderam')}`);
-      porSinal(el, 'clk-sinal-pedida', ICONE_RAPIDA, pedidas, `Troca rápida recebida: ${plural(pedidas, 'pessoa pede', 'pessoas pedem')} esta carta a você`);
+      porSinal(el, 'clk-sinal-rapida', ICONE_RAPIDA, rapidas, `Troca rápida enviada: ${plural(rapidas, 'pessoa ainda não respondeu', 'pessoas ainda não responderam')}${quaisVersoes('rapidas', cid)}`);
+      porSinal(el, 'clk-sinal-pedida', ICONE_RAPIDA, pedidas, `Troca rápida recebida: ${plural(pedidas, 'pessoa pede', 'pessoas pedem')} esta carta a você${minhas ? '' : quaisVersoes('pedidas', cid)}`);
     }
   };
   const examinarAbertas = () => {
