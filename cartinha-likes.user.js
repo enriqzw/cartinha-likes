@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.93
-// @novidade     Botão "vsf" recusa uma Troca rápida na hora, sem abrir janela.
+// @version      3.94
+// @novidade     O botão "vsf" das Trocas rápidas agora é vermelho.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2248,6 +2248,8 @@
     /* Filtro de corações na janela de troca */
     .modal[data-clk-escondida]{display:none!important}
     .proposta__rodape>.clk-vsf{flex:none;margin-right:auto}
+    .proposta__rodape>.clk-vsf.clk-vsf{background:#c62828;border-color:#c62828;color:#fff}
+    .proposta__rodape>.clk-vsf.clk-vsf:hover{background:#a81f1f;border-color:#a81f1f}
     .clk-filtro{display:grid;gap:10px;min-width:0;font-size:13px;color:var(--tinta-2)}
     .clk-filtro [hidden]{display:none!important}
     .clk-filtro__linha,.clk-filtro__rodape{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
