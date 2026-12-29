@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.00
-// @novidade     Ordem por corações na troca bem mais rápida e sem piscar.
+// @version      4.01
+// @novidade     Digitar o recado da troca e no chat não trava mais.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2367,6 +2367,7 @@
     .clk-etiqueta>.clk-sem-vendas{color:#c9c9c9;font-size:10px;font-weight:600}
     .clk-historico{box-sizing:border-box;width:min(440px,calc(100vw - 24px));max-height:calc(100vh - 48px);margin:auto;padding:18px;overflow-y:auto;
       border:1px solid var(--linha-forte);border-radius:20px;background:var(--painel);color:var(--tinta);font-size:13px}
+    .chat-msg[data-clk-longe]{content-visibility:auto;contain-intrinsic-height:var(--clk-altura)}
     .clk-historico::backdrop{background:rgba(0,0,0,.7)}
     .clk-historico>header{display:flex;justify-content:space-between;align-items:start;gap:10px;margin-bottom:12px}
     .clk-historico h3{margin:0;font-size:19px;font-weight:800;line-height:1.2}
@@ -2415,9 +2416,9 @@
     .vaga:has(>.vaga__cadeado):has(>.vaga__conta)>.clk-em-troca{--clk-tira:52px}
     .clk-em-troca .icone{width:15px;height:15px}
     /* três ou mais: menores, para caberem lado a lado */
-    .clk-em-troca:has(>:nth-child(3)){gap:2px}
-    .clk-em-troca:has(>:nth-child(3))>span{height:24px;gap:2px;padding:0 5px 0 4px;font-size:11px}
-    .clk-em-troca:has(>:nth-child(3)) .icone{width:12px;height:12px}
+    .clk-em-troca[data-muitos]{gap:2px}
+    .clk-em-troca[data-muitos]>span{height:24px;gap:2px;padding:0 5px 0 4px;font-size:11px}
+    .clk-em-troca[data-muitos] .icone{width:12px;height:12px}
     .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
     @keyframes clk-lendo{to{opacity:.3}}
     .sentinela.clk-chamar{position:fixed;top:0;left:0;width:1px}
@@ -2435,6 +2436,7 @@
   // mudança de style faz o navegador reconferir a página inteira (~30 ms com muitos perfis abertos em "Quem quer").
   // São 3, das telas de Configurações, Perfil e Memória. Ficam dormindo e só acordam com a tela delas na página.
   // Por isso o CSS deste script também não pode ter :has(...) terminando em "> *" ou "> :not(...)".
+  // Nem :has(...) com "qualquer elemento" dentro (":nth-child(3)", "*"): aí cada letra digitada percorre a página inteira.
   const REGRA_PESADA = /^\.([\w-]+):has\([^,]*\) > (?:\*|:not\([^,()]*\))$/;
   const folhasVistas = new WeakSet();
   const pesadas = []; // {regra, seletor, telas (lista viva), ligada}
@@ -4115,6 +4117,7 @@
       if (!trocas.length) for (const x of el.querySelectorAll('.clk-sinal-troca')) x.remove();
       porSinal(el, 'clk-sinal-rapida', ICONE_RAPIDA, rapidas, `Troca rápida enviada: ${plural(rapidas, 'pessoa ainda não respondeu', 'pessoas ainda não responderam')}${quaisVersoes('rapidas', cid)}`);
       porSinal(el, 'clk-sinal-pedida', ICONE_RAPIDA, pedidas, `Troca rápida recebida: ${plural(pedidas, 'pessoa pede', 'pessoas pedem')} esta carta a você${minhas ? '' : quaisVersoes('pedidas', cid)}`);
+      el.toggleAttribute('data-muitos', el.children.length > 2); // 3 ícones ou mais: menores
     }
   };
   const examinarAbertas = () => {
@@ -4640,7 +4643,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarOrdem(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarChat(); tirarOrdem(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -4662,6 +4665,7 @@
     examinarLado();
     examinarEmTroca();
     examinarVsf();
+    examinarChat();
     examinarOrdem();
     for (const img of document.querySelectorAll(seletor)) {
       const k = chave(img.currentSrc || img.src);
@@ -4745,6 +4749,56 @@
     setInterval(procurarMedianas, 5 * 60 * 1000);
     document.addEventListener('visibilitychange', procurarMedianas);
   };
+  // ---------- chat sem travar ----------
+  // O site deixa todas as mensagens na página e, a cada mensagem que chega e a cada rolagem, o navegador recalcula o visual de
+  // todas elas: com 400 passa de 100 ms, e a digitação engasga. As que estão longe da parte visível ficam marcadas para o
+  // navegador pular (content-visibility), guardando a altura exata: a rolagem não muda. Perto da tela a marca sai.
+  const LONGE_NO_CHAT = 1000; // px acima e abaixo do que aparece
+  const chats = new Map();    // .chat__lista -> { olho, tamanho, vistas }
+  const acordarMensagem = (m) => { m.removeAttribute('data-clk-longe'); m.style.removeProperty('--clk-altura'); };
+  const vigiarChat = (lista) => {
+    const olho = new IntersectionObserver((itens) => {
+      const medidas = [];
+      for (const { target: m, isIntersecting, boundingClientRect: r } of itens) {
+        if (isIntersecting) { if (m.hasAttribute('data-clk-longe')) medidas.push([m]); continue; }
+        if (!r.height || m.hasAttribute('data-clk-longe') || m.contains(document.activeElement)) continue; // sem altura: chat fechado
+        const e = getComputedStyle(m);
+        medidas.push([m, r.height - ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((t, x) => t + parseFloat(e[x]), 0)]);
+      }
+      // primeiro mede tudo, depois marca: marcar no meio faria o navegador recalcular a cada mensagem
+      for (const [m, altura] of medidas) {
+        if (altura === undefined) { acordarMensagem(m); continue; }
+        m.style.setProperty('--clk-altura', altura + 'px');
+        m.setAttribute('data-clk-longe', '');
+      }
+    }, { root: lista, rootMargin: LONGE_NO_CHAT + 'px 0px' });
+    const chat = { olho, vistas: new WeakSet(), largura: lista.clientWidth };
+    // com outra largura o texto quebra diferente: mede tudo de novo
+    chat.tamanho = new ResizeObserver(() => {
+      if (lista.clientWidth === chat.largura) return;
+      chat.largura = lista.clientWidth;
+      for (const m of lista.querySelectorAll('.chat-msg')) { acordarMensagem(m); olho.unobserve(m); olho.observe(m); }
+    });
+    chat.tamanho.observe(lista);
+    return chat;
+  };
+  const largarChat = (lista, chat) => { chat.olho.disconnect(); chat.tamanho.disconnect(); chats.delete(lista); };
+  const tirarChat = () => {
+    for (const [lista, chat] of chats) { largarChat(lista, chat); lista.querySelectorAll('[data-clk-longe]').forEach(acordarMensagem); }
+  };
+  const examinarChat = () => {
+    for (const [lista, chat] of chats) if (!lista.isConnected) largarChat(lista, chat);
+    for (const lista of document.querySelectorAll('.chat__lista')) {
+      let chat = chats.get(lista);
+      if (!chat) chats.set(lista, chat = vigiarChat(lista));
+      for (const m of lista.querySelectorAll('.chat-msg')) {
+        if (chat.vistas.has(m)) continue;
+        chat.vistas.add(m);
+        chat.olho.observe(m);
+      }
+    }
+  };
+
   // ---------- "vsf": recusar uma proposta recebida sem abrir a janela ----------
   // Aciona o "Recusar" do próprio jogo e confirma na janela dele, que fica escondida e sem recado. Uma recusa por vez.
   // Se a janela não aparecer ou o site não responder, ela volta a ser mostrada e a pessoa resolve por ali.
