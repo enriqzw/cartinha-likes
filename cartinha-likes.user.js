@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      3.99
-// @novidade     Botão "vSF" também nas trocas normais, para recusar na hora.
+// @version      4.00
+// @novidade     Ordem por corações na troca bem mais rápida e sem piscar.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2782,6 +2782,7 @@
   const PAGINAS_POR_BUSCA = 5;   // 60 cartas, o máximo que o site aceita por busca
   const INTERVALO_FILTRO = 3000; // tempo mínimo desde a última busca do script
   const filtros = new Map();     // .escolha__lado -> estado do filtro daquela lista
+  const lotesDaOrdem = new Map(); // pedido que a ordem por corações faz -> o pedido do jogo que ele substitui
   const pedidosDaLista = {};     // 'me' (Você dá) ou 'outra' (Você pede) -> último pedido que o jogo fez
 
   // O que define a lista: o pedido do jogo, sem a página nem o tamanho dela.
@@ -2789,6 +2790,9 @@
     // /me/cards, /users/<id>/cards ou, em "Pedir outra carta", /trades/<id>/counter-options
     const u = new URL(url), caminho = u.pathname.replace(/^\/v1/, '');
     if (!u.searchParams.has('untradeable_last')) return null; // sem isto é outra tela (Coleção, perfil)
+    const nossa = u.searchParams.get('per_page') === '60' && lotesDaOrdem.get(nomeDaLista(u.search)); // lote da ordem por corações:
+    if (nossa) u.search = nossa;                                                                     // vale a ordem que está no jogo
+    u.searchParams.sort();
     for (const nome of ['page', 'per_page', 'include_summary']) u.searchParams.delete(nome);
     const q = u.searchParams.get('q') || '';
     u.searchParams.delete('q');
@@ -2862,7 +2866,9 @@
     f.grade.hidden = !achadas.length;
   }
   // ---------- ordem por corações do personagem nas páginas da própria troca ----------
-  // O site só ordena pela soma de personagem e obra. Com o botão ligado, o script lê a lista de 60 em 60, põe em ordem e entrega
+  // O site ordena por personagem + 5% da obra, com as da lista de desejos na frente. Com o botão ligado, o script lê essa ordem de
+  // 60 em 60 e acerta a posição pelo personagem. Como quem ainda não foi lido não passa da nota da última carta lida, dá para saber
+  // quais posições já são definitivas: a leitura para quando a página aberta e a seguinte estão certas. O script entrega
   // ao jogo cada página de 12 já arrumada: as cartas, a escolha e os números de página são os dele. As três listas da troca
   // (Você dá, Você pede e contraproposta) passam por paginaDaEscolha(), do jogo; o script só responde no lugar dela com a ordem ligada.
   const POR_PAGINA_TROCA = 12;
@@ -2895,15 +2901,44 @@
     u.sort();
     return u.toString();
   };
-  const listaDe = (f, nome, buscar) => {
+  const listaDe = (f, original, buscar) => {
+    const inverso = !!(f.ordem && f.ordem.inverso), u = new URLSearchParams(original);
+    u.set('sort', 'wanted');
+    if (inverso) u.set('reverse', 'true'); else u.delete('reverse');
+    const nome = nomeDaLista(u);
+    lotesDaOrdem.set(nome, original);
     let l = f.listas.get(nome);
     if (!l) {
-      f.listas.set(nome, l = { nome, slots: [], vistos: new Set(), buscas: 0, paginas: 1, total: 0, resumo: undefined, lendo: false, primeira: null });
+      f.listas.set(nome, l = { nome, inverso, slots: [], vistos: new Set(), buscas: 0, paginas: 1, total: 0, teto: Infinity, resumo: undefined, lendo: false, primeira: null });
       if (f.listas.size > 6) f.listas.delete(f.listas.keys().next().value);
     }
+    l.original = original;
     if (buscar) l.buscar = buscar;
     return l;
   };
+  const PESO_OBRA = 0.05, FOLGA_NOTA = 2; // a nota do site: personagem + 5% da obra; os números dele variam um pouco
+  const querPersonagem = (c) => c.wanters_character || 0;
+  const notaDoSite = (c) => querPersonagem(c) + PESO_OBRA * (c.wanters_work || 0);
+  // O máximo de corações que uma carta ainda não lida pode ter. Infinity: não dá para saber.
+  const tetoDoLote = (l, slots) => {
+    const ultima = slots[slots.length - 1];
+    // vêm antes as da lista de desejos e, sem o filtro "Só os destravados", as travadas ficam no fim: só o último trecho serve
+    if (!ultima || ultima.wanted || !(ultima.locked || new URLSearchParams(l.nome).get('unlocked_only') === 'true')) return Infinity;
+    const trecho = slots.filter((c) => !c.wanted && !!c.locked === !!ultima.locked);
+    // se um dia o site mudar a conta, a ordem não bate mais: aí lê a lista inteira
+    if (trecho.some((c, i) => i && notaDoSite(c) > notaDoSite(trecho[i - 1]) + FOLGA_NOTA)) return Infinity;
+    return notaDoSite(ultima) + FOLGA_NOTA;
+  };
+  const leuTudo = (l) => l.buscas > 0 && l.buscas >= Math.min(l.paginas, MAXIMO_ORDEM_TROCA);
+  // Quantas cartas do começo da ordem já são definitivas.
+  const certas = (l) => leuTudo(l) ? l.slots.length : l.slots.filter((c) => (l.inverso ? querPersonagem(c) === 0 : querPersonagem(c) >= l.teto)).length;
+  const prontas = (l, n) => leuTudo(l) || certas(l) >= n;
+  const ordenadas = (l) => {
+    const sinal = l.inverso ? -1 : 1;
+    return [...l.slots].sort((a, b) => sinal * (querPersonagem(b) - querPersonagem(a)));
+  };
+  const fatia = (todas, pagina) => todas.slice((pagina - 1) * POR_PAGINA_TROCA, pagina * POR_PAGINA_TROCA);
+  const idDaVaga = (c) => c.id || [c.character_id, versaoDe(c)].join('|');
   const pedirLote = async (l) => {
     const u = new URLSearchParams(l.nome);
     u.set('page', String(l.buscas + 1));
@@ -2911,32 +2946,42 @@
     if (!l.buscas) u.set('include_summary', 'true');
     const d = await comPrazo(l.buscar(u.toString()), 15000, 'lista da troca');
     for (const c of d.slots || []) {
-      const k = c.id || [c.character_id, versaoDe(c)].join('|');
+      const k = idDaVaga(c);
       if (!l.vistos.has(k)) { l.vistos.add(k); l.slots.push(c); }
     }
     if (!l.buscas) l.resumo = d.summary;
     l.buscas++;
     l.paginas = d.total_pages || 1;
     l.total = d.total || 0;
+    l.teto = tetoDoLote(l, d.slots || []);
+  };
+  // Troca as cartas na tela só se a página aberta mudou de verdade: as fotos não piscam a cada lote.
+  const acertarTela = async (f, l) => {
+    const o = f.ordem;
+    if (!o || o.lista !== l || paginaAtual(f) !== o.pagina) return;
+    if (fatia(ordenadas(l), o.pagina).map(idDaVaga).join() !== o.mostrada) await aplicarOrdem(f);
   };
   // A primeira busca sai na hora, no lugar da que o jogo faria; as outras esperam a vez, com folga entre elas.
   const lerLista = async (f, l) => {
     const o = f.ordem, vale = () => f.ordem === o && o.lista === l && f.dono.isConnected && !desligadaAqui();
-    if (l.lendo) return;
+    // a página aberta e a seguinte
+    const falta = () => !leuTudo(l) && !prontas(l, (o.pagina + 1) * POR_PAGINA_TROCA);
+    if (l.lendo || !falta()) return;
     l.lendo = true;
     let erros = 0;
     botaoNaTroca(f);
     try {
-      while (vale() && l.buscas < Math.min(l.paginas, MAXIMO_ORDEM_TROCA)) {
+      while (vale() && falta()) {
         try {
           const feito = await naFila([], async () => {
-            await sono(Math.max(0, ultimaBusca() + INTERVALO_FILTRO - Date.now()));
+            // os primeiros lotes vão no ritmo normal do script; lista comprida, mais devagar
+            if (l.buscas >= 5) await sono(Math.max(0, ultimaBusca() + INTERVALO_FILTRO - Date.now()));
             await esperarVez();
             return vale() ? pedirLote(l) : 'pulado';
           }, { precisa: vale, nota: () => 6 });
           if (feito === 'pulado' || !vale()) break;
           erros = 0;
-          await aplicarOrdem(f);
+          if (prontas(l, o.pagina * POR_PAGINA_TROCA)) await acertarTela(f, l);
         } catch (e) {
           console.warn(e);
           if (++erros > 2) break;
@@ -2947,21 +2992,30 @@
       l.lendo = false;
       botaoNaTroca(f);
     }
-    if (f.ordem === o && o.lista === l && !erros && l.buscas < Math.min(l.paginas, MAXIMO_ORDEM_TROCA) && vale()) lerLista(f, l); // saiu e voltou no meio
+    if (f.ordem === o && o.lista === l && !erros && falta() && vale()) lerLista(f, l); // saiu e voltou no meio
   };
   const paginaOrdenada = async (f, l, pagina) => {
     const o = f.ordem;
     o.lista = l;
+    o.pagina = pagina;
     if (!l.buscas) {
       try { localStorage.setItem('clk-ultima-busca', String(Date.now())); } catch {}
       await (l.primeira = l.primeira || pedirLote(l).finally(() => { l.primeira = null; }));
     }
     if (f.ordem === o && o.lista === l) lerLista(f, l);
-    const sinal = o.inverso ? -1 : 1;
-    const quer = (c) => c.wanters_character || 0;
-    const todas = [...l.slots].sort((a, b) => sinal * (quer(b) - quer(a)));
-    const paginas = Math.max(1, Math.ceil(todas.length / POR_PAGINA_TROCA)), qual = Math.min(pagina, paginas);
-    return { slots: todas.slice((qual - 1) * POR_PAGINA_TROCA, qual * POR_PAGINA_TROCA), page: qual, total_pages: paginas, total: l.total, summary: l.resumo };
+    // página que a leitura ainda não alcançou: o jogo mostra que está carregando, em vez de cartas que mudariam de lugar.
+    // Na página 1 (o clique tem de responder na hora) e quando não dá para saber o que é definitivo (travadas junto, invertida), mostra o que já leu e acerta uma vez, no fim.
+    const daParaSaber = () => !l.inverso && l.teto < Infinity;
+    const chegou = () => (pagina > 1 && daParaSaber() ? prontas(l, pagina * POR_PAGINA_TROCA) : l.slots.length >= pagina * POR_PAGINA_TROCA);
+    while (l.lendo && f.ordem === o && o.lista === l && o.pagina === pagina && !chegou() && pausaAte() <= Date.now()) await sono(100);
+    const todas = ordenadas(l);
+    const lidas = Math.max(1, Math.ceil(todas.length / POR_PAGINA_TROCA)), qual = Math.min(pagina, lidas);
+    // os números de página vão até um pouco depois do que já está certo, e crescem conforme a pessoa avança: assim nenhuma página
+    // clicada obriga a ler a lista inteira de uma vez, que demora e faz o site reclamar de excesso
+    const paginas = leuTudo(l) ? lidas : Math.max(qual, Math.min((daParaSaber() ? Math.floor(certas(l) / POR_PAGINA_TROCA) : lidas) + 2, Math.ceil(l.total / POR_PAGINA_TROCA)));
+    const slots = fatia(todas, qual);
+    if (f.ordem === o && o.lista === l && o.pagina === pagina) o.mostrada = slots.map(idDaVaga).join();
+    return { slots, page: qual, total_pages: paginas, total: l.total, summary: l.resumo };
   };
   const envolverCliente = (c) => {
     if (envolvidos.has(c)) return;
@@ -3024,7 +3078,7 @@
     if (f.ordem !== o || !f.dono.isConnected || paginaAtual(f) !== pedido.pagina) return; // já mudou
     h.queue.dispatch({ carregando: false, opcoes: d.opcoes || [], totalPages: d.totalPages || 1, resumo: d.resumo || null });
   };
-  const aplicarOrdem = (f) => (f.ordem && f.ordem.lista ? porNaLista(f, { pagina: paginaAtual(f), nome: f.ordem.lista.nome }) : null);
+  const aplicarOrdem = (f) => (f.ordem && f.ordem.lista ? porNaLista(f, { pagina: paginaAtual(f), nome: f.ordem.lista.original }) : null);
   const daPrimeiraPagina = (f) => {
     const primeira = paginaAtual(f) > 1 && [...f.dono.querySelectorAll('.paginacao button')].find((b) => b.textContent.trim() === '1');
     if (primeira) { primeira.click(); return null; } // o jogo pede a página 1, e a resposta já vem em ordem
@@ -3036,7 +3090,7 @@
     envolverCliente(cliente);
     const u = new URLSearchParams(f.base.resto);
     if (f.base.q) u.set('q', f.base.q);
-    const o = f.ordem = { inverso: false, lista: null };
+    const o = f.ordem = { inverso: false, lista: null, pagina: 1, mostrada: '' };
     f.nomeOriginal = nomeDaLista(u);
     botaoNaTroca(f);
     try {
@@ -3054,7 +3108,7 @@
   };
   // recarregar: o jogo não vai pedir a lista por conta própria, então pede a página dele de volta (1 busca)
   const desligarOrdemDaTroca = (f, recarregar) => {
-    const nome = f.ordem && f.ordem.lista && f.ordem.lista.nome;
+    const nome = f.ordem && f.ordem.lista && f.ordem.lista.original;
     f.ordem = null;
     botaoNaTroca(f);
     if (!recarregar || !nome) return;
