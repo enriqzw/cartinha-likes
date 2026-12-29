@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.01
-// @novidade     Digitar o recado da troca e no chat não trava mais.
+// @version      4.02
+// @novidade     Ordem por corações e por mediana também no perfil das outras pessoas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2976,8 +2976,8 @@
       while (vale() && falta()) {
         try {
           const feito = await naFila([], async () => {
-            // os primeiros lotes vão no ritmo normal do script; lista comprida, mais devagar
-            if (l.buscas >= 5) await sono(Math.max(0, ultimaBusca() + INTERVALO_FILTRO - Date.now()));
+            // os primeiros lotes vão no ritmo normal do script; lista comprida, mais devagar. Com a pessoa esperando a página, demora mais a frear
+            if (l.buscas >= (prontas(l, o.pagina * POR_PAGINA_TROCA) ? 5 : 20)) await sono(Math.max(0, ultimaBusca() + INTERVALO_FILTRO - Date.now()));
             await esperarVez();
             return vale() ? pedirLote(l) : 'pulado';
           }, { precisa: vale, nota: () => 6 });
@@ -3008,13 +3008,13 @@
     // página que a leitura ainda não alcançou: o jogo mostra que está carregando, em vez de cartas que mudariam de lugar.
     // Na página 1 (o clique tem de responder na hora) e quando não dá para saber o que é definitivo (travadas junto, invertida), mostra o que já leu e acerta uma vez, no fim.
     const daParaSaber = () => !l.inverso && l.teto < Infinity;
-    const chegou = () => (pagina > 1 && daParaSaber() ? prontas(l, pagina * POR_PAGINA_TROCA) : l.slots.length >= pagina * POR_PAGINA_TROCA);
+    // Lista toda lida: não há mais o que esperar, mesmo que a última página não encha.
+    const chegou = () => leuTudo(l) || (pagina > 1 && daParaSaber() ? prontas(l, pagina * POR_PAGINA_TROCA) : l.slots.length >= pagina * POR_PAGINA_TROCA);
     while (l.lendo && f.ordem === o && o.lista === l && o.pagina === pagina && !chegou() && pausaAte() <= Date.now()) await sono(100);
     const todas = ordenadas(l);
     const lidas = Math.max(1, Math.ceil(todas.length / POR_PAGINA_TROCA)), qual = Math.min(pagina, lidas);
-    // os números de página vão até um pouco depois do que já está certo, e crescem conforme a pessoa avança: assim nenhuma página
-    // clicada obriga a ler a lista inteira de uma vez, que demora e faz o site reclamar de excesso
-    const paginas = leuTudo(l) ? lidas : Math.max(qual, Math.min((daParaSaber() ? Math.floor(certas(l) / POR_PAGINA_TROCA) : lidas) + 2, Math.ceil(l.total / POR_PAGINA_TROCA)));
+    // os números de página são os da lista inteira, como no jogo. Clicar numa página longe lê a lista só até ela, com folga entre as buscas
+    const paginas = leuTudo(l) ? lidas : Math.max(qual, Math.ceil(Math.min(l.total, MAXIMO_ORDEM_TROCA * 60) / POR_PAGINA_TROCA));
     const slots = fatia(todas, qual);
     if (f.ordem === o && o.lista === l && o.pagina === pagina) o.mostrada = slots.map(idDaVaga).join();
     return { slots, page: qual, total_pages: paginas, total: l.total, summary: l.resumo };
@@ -3282,14 +3282,17 @@
     }
   };
 
-  // ---------- Coleção e Catálogo em ordem de corações do personagem ----------
+  // ---------- Coleção, perfil e Catálogo em ordem de corações do personagem ----------
   // O coração do jogo conta também quem quer a obra. Este botão, ao lado dele, só muda a posição das cartas do próprio
   // jogo (CSS "order"), pelo número de corações que cada uma já mostra. Para a ordem valer para a lista inteira, faz o
   // jogo carregar o resto dela: leva para a tela, de tempos em tempos, a marca de fim de lista que o jogo observa.
   // "Inverter a ordem", do jogo, vale aqui também. Cada coleção aberta tem o seu botão, ao lado do nome, e o seu inverter.
   // No Catálogo o botão fica junto dos filtros do jogo, e para nas primeiras MAXIMO_CATALOGO cartas: um formato inteiro tem milhares.
-  const NA_COLECAO = /^\/colecao/, NO_CATALOGO = /^\/catalogo/;
-  const COM_BARRA = /^\/(colecao|troca-3|desmontar)/; // Coleção, "Girar cartas (3 por 1)" e Desmontar: a mesma barra de ordem
+  // O perfil de cada pessoa (/jogadores/<nome>) tem a mesma barra e as mesmas coleções, dentro de .perfil-lado__principal.
+  const NO_PERFIL = /^\/jogadores\/[^/]/;
+  const NA_COLECAO = /^\/(colecao|jogadores\/[^/])/, NO_CATALOGO = /^\/catalogo/;
+  const COM_BARRA = /^\/(colecao|jogadores\/[^/]|troca-3|desmontar)/; // e "Girar cartas (3 por 1)" e Desmontar: a mesma barra de ordem
+  const telaDaOrdem = () => NO_PERFIL.test(location.pathname) ? location.pathname : telaAtual(); // ir a outro perfil desliga a ordem
   const MAXIMO_CATALOGO = 1000;
   const INTERVALO_ORDEM = 1500;  // entre um pedido de mais cartas e outro
   const ROTULO_ORDEM = 'Todas juntas, os personagens que mais gente quer primeiro';
@@ -3307,7 +3310,7 @@
   const barraDaOrdem = () => COM_BARRA.test(location.pathname) ? document.querySelector('.tela .filtros .lista-acoes__modo')
     : NO_CATALOGO.test(location.pathname) && document.querySelector('.tela > .filtros .catalogo-filtros');
   const partesDaLista = (dono) => {
-    const corpo = dono === 'tela' ? document.querySelector('.tela') : dono.querySelector(':scope > .obra__corpo');
+    const corpo = dono === 'tela' ? document.querySelector('.tela .perfil-lado__principal') || document.querySelector('.tela') : dono.querySelector(':scope > .obra__corpo');
     return { grade: corpo && corpo.querySelector(':scope > .grade-cartas'), fim: corpo && corpo.querySelector(':scope > .sentinela') };
   };
   const gradeDaOrdem = () => partesDaLista('tela').grade;
@@ -3562,7 +3565,7 @@
     vigia.observe(grade, { childList: true });
   };
   const baterOrdem = () => {
-    if (desligadaAqui() || [...ordens.values()].some((o) => o.tela !== telaAtual())) { desligarTudo(); return; }
+    if (desligadaAqui() || [...ordens.values()].some((o) => o.tela !== telaDaOrdem())) { desligarTudo(); return; }
     if (document.hidden) return;
     if (Date.now() - medianasEm > RELER_MEDIANAS && [...ordens.values()].some((o) => o.mediana)) lerMedianas().then(ordenarCartas);
     let vez = null; // uma lista carrega por vez
@@ -3584,7 +3587,7 @@
     if (!ordens.size) { clearInterval(relogioDaOrdem); relogioDaOrdem = null; }
   };
   const ligarLista = (dono, mediana = false) => {
-    ordens.set(dono, { dono, mediana, tela: telaAtual(), inverso: false, quantas: -1, paradas: 0, chamada: false });
+    ordens.set(dono, { dono, mediana, tela: telaDaOrdem(), inverso: false, quantas: -1, paradas: 0, chamada: false });
     if (!relogioDaOrdem) relogioDaOrdem = setInterval(baterOrdem, INTERVALO_ORDEM);
     baterOrdem();
     examinarOrdem();
