@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.02
-// @novidade     Ordem por corações e por mediana também no perfil das outras pessoas.
+// @version      4.03
+// @novidade     Notas nos amigos: o lápis na aba Amigos abre a janela para escrever.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2421,6 +2421,25 @@
     .clk-em-troca[data-muitos] .icone{width:12px;height:12px}
     .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
     @keyframes clk-lendo{to{opacity:.3}}
+    /* notas dos amigos */
+    /* solto, na linha do @: não tira espaço do nome */
+    .cartao-pessoa__acoes:has(>.clk-nota-botao){position:relative}
+    .cartao-pessoa__acoes>.clk-nota-botao{position:absolute;right:calc(100% + 2px);bottom:-5px;width:26px;min-height:22px;height:22px;border-radius:7px}
+    .clk-nota-botao svg{width:15px;height:15px}
+    .cartao-pessoa__acoes>.clk-nota-botao.clk-com-nota{color:var(--marca-forte)}
+    .pessoa__apelido:has(>.clk-nota-previa){padding-right:20px}
+    .clk-nota-previa{color:var(--tinta)}
+    /* a nota inteira fica no vão à esquerda do cartão, da altura dele */
+    .cartao-pessoa:has(>.clk-nota-lado){position:relative}
+    .clk-nota-lado{position:absolute;top:-1px;bottom:-1px;right:calc(100% + 8px);box-sizing:border-box;width:max-content;max-width:var(--clk-vao);display:flex;align-items:center;margin:0;padding:6px 11px;
+      border:1px solid var(--linha);border-radius:14px;background:var(--painel);color:var(--tinta);font:500 12.5px/17px var(--fonte,"Outfit",system-ui,sans-serif);text-align:left;cursor:pointer}
+    .clk-nota-lado:hover{border-color:var(--marca)}
+    .clk-nota-lado>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;white-space:pre-line}
+    .clk-nota textarea{display:block;box-sizing:border-box;width:100%;min-height:140px;padding:12px 14px;resize:vertical;border:1px solid var(--linha-forte);border-radius:12px;
+      background:var(--painel-2);color:var(--tinta);font:500 14.5px/1.45 var(--fonte,"Outfit",system-ui,sans-serif)}
+    .clk-nota textarea:focus{outline:none;border-color:var(--marca)}
+    .clk-nota__rodape{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+    .clk-nota__rodape>:first-child{margin-right:auto}
     .sentinela.clk-chamar{position:fixed;top:0;left:0;width:1px}
   `;
   const porCss = () => {
@@ -2753,6 +2772,7 @@
       for (const selo of document.querySelectorAll('.clk-selo')) selo.remove();
       tirarMedias();
       tirarFiltros();
+      tirarNotas();
     } else {
       vistos = new WeakMap(); // reexamina as cartas que já estão na tela
       agendar();
@@ -4646,7 +4666,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarChat(); tirarOrdem(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarNotas(); tirarChat(); tirarOrdem(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -4668,6 +4688,7 @@
     examinarLado();
     examinarEmTroca();
     examinarVsf();
+    examinarNotas();
     examinarChat();
     examinarOrdem();
     for (const img of document.querySelectorAll(seletor)) {
@@ -4855,6 +4876,123 @@
       if (rapida) rodape.prepend(b); else tipo.before(b); // nas normais o rodapé já está cheio: vai no topo, menor
     }
   };
+
+  // ---------- notas dos amigos ----------
+  // Na aba Amigos, o lápis de cada pessoa abre a janela da nota, que aparece à esquerda do cartão (sem espaço ali, ao lado do @). Só a própria pessoa vê: ficam
+  // no Tampermonkey (id -> texto), sem busca no site. O id não muda quando o amigo troca de nome ou de apelido.
+  const LAPIS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19z"></path><path d="M14 6.5l3.5 3.5"></path></svg>';
+  const lerNotas = () => { const n = gmLer('notasDosAmigos', {}); return n && typeof n === 'object' ? n : {}; };
+  const gravarNota = (id, texto) => {
+    const notas = { ...lerNotas() }; // relê na hora: outra aba pode ter gravado
+    if (texto) notas[id] = texto; else delete notas[id];
+    gmGravar('notasDosAmigos', notas);
+  };
+  const abrirNota = (id, nome, apelido) => {
+    if (document.querySelector('.clk-nota')) return;
+    const criar = (tag, classe, texto) => {
+      const e = document.createElement(tag);
+      if (classe) e.className = classe;
+      if (texto) e.textContent = texto;
+      if (tag === 'button') e.type = 'button';
+      return e;
+    };
+    const el = criar('dialog', 'clk-historico clk-nota'), topo = criar('header'), titulo = criar('h3', '', nome);
+    const fechar = criar('button', '', '×'), campo = criar('textarea'), rodape = criar('div', 'clk-nota__rodape');
+    const apagar = criar('button', 'botao botao--fantasma botao--p', 'Apagar nota'), cancelar = criar('button', 'botao botao--p', 'Cancelar');
+    const salvarNota = criar('button', 'botao botao--primario botao--p', 'Salvar');
+    const antes = lerNotas()[id] || '';
+    let guardar = true; // fechar pelo ×, por fora ou com Esc também salva: só o "Cancelar" joga fora o que foi escrito
+    el.setAttribute('aria-label', 'Nota sobre ' + nome);
+    fechar.setAttribute('aria-label', 'Salvar e fechar');
+    titulo.append(criar('small', '', apelido));
+    campo.value = antes;
+    campo.maxLength = 2000;
+    campo.placeholder = 'Escreva uma nota (só você vê)';
+    campo.setAttribute('aria-label', 'Nota');
+    apagar.style.display = antes ? '' : 'none';
+    apagar.addEventListener('click', () => { campo.value = ''; el.close(); });
+    cancelar.addEventListener('click', () => { guardar = false; el.close(); });
+    for (const b of [fechar, salvarNota]) b.addEventListener('click', () => el.close());
+    // mousedown: selecionar o texto e soltar o mouse fora do quadro não fecha
+    el.addEventListener('mousedown', (ev) => {
+      if (ev.target !== el) return;
+      const r = el.getBoundingClientRect(); // a margem interna do quadro também é "el"
+      if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) el.close();
+    });
+    el.addEventListener('keydown', (ev) => ev.stopPropagation()); // os atalhos do jogo não reagem ao que é digitado
+    el.addEventListener('close', () => {
+      const texto = campo.value.trim();
+      if (guardar && texto !== antes) gravarNota(id, texto);
+      el.remove();
+      examinarNotas();
+    });
+    topo.append(titulo, fechar);
+    rodape.append(apagar, cancelar, salvarNota);
+    el.append(topo, campo, rodape);
+    document.body.append(el);
+    el.showModal();
+    campo.focus();
+    campo.setSelectionRange(antes.length, antes.length);
+  };
+  const tirarNotas = () => { for (const e of document.querySelectorAll('.clk-nota-botao, .clk-nota-previa, .clk-nota-lado')) e.remove(); };
+  const examinarNotas = () => {
+    if (telaAtual() !== '/amigos' || desligadaAqui()) return;
+    const notas = lerNotas(), lista = document.querySelectorAll('[data-coluna="amigos"] li.cartao-pessoa');
+    const miolo = lista.length && lista[0].closest('.casca__miolo');
+    // vão entre o menu do jogo e os cartões, menos as folgas dos dois lados
+    const vao = miolo ? Math.min(260, Math.floor(lista[0].getBoundingClientRect().left - miolo.getBoundingClientRect().left) - 16) : 0;
+    const noLado = vao >= 110;
+    for (const li of lista) {
+      const acoes = li.querySelector('.cartao-pessoa__acoes'), apelido = li.querySelector('.pessoa__apelido');
+      const fibra = fibraDe(li), id = fibra && fibra.key;
+      if (!acoes || !apelido || !id) continue;
+      const nota = notas[id] || '';
+      const abrir = () => {
+        const nome = li.querySelector('.pessoa__nome');
+        abrirNota(id, nome ? nome.textContent : '', apelido.firstChild ? apelido.firstChild.textContent : '');
+      };
+      let b = acoes.querySelector('.clk-nota-botao'), previa = apelido.querySelector('.clk-nota-previa'), lado = li.querySelector(':scope > .clk-nota-lado');
+      if (!b) {
+        b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'botao botao--fantasma botao--icone botao--p clk-nota-botao';
+        b.innerHTML = LAPIS;
+        b.addEventListener('click', abrir);
+        acoes.prepend(b);
+      }
+      b.classList.toggle('clk-com-nota', !!nota);
+      b.title = nota || 'Criar nota';
+      b.setAttribute('aria-label', nota ? 'Ver ou mudar a nota' : 'Criar nota');
+      if (lado && !(nota && noLado)) lado.remove();
+      if (previa && (!nota || noLado)) previa.remove();
+      if (!nota) continue;
+      if (noLado) {
+        if (!lado) {
+          lado = document.createElement('button');
+          lado.type = 'button';
+          lado.className = 'clk-nota-lado';
+          lado.append(document.createElement('span'));
+          lado.addEventListener('click', abrir);
+          li.append(lado);
+        }
+        lado.style.setProperty('--clk-vao', vao + 'px');
+        if (lado.firstChild.textContent !== nota) lado.firstChild.textContent = nota;
+        lado.title = nota;
+        continue;
+      }
+      if (!previa) {
+        previa = document.createElement('span');
+        previa.className = 'clk-nota-previa';
+        apelido.append(previa);
+      }
+      const texto = ' · ' + nota.replace(/\s+/g, ' ');
+      if (previa.textContent !== texto) previa.textContent = texto;
+      previa.title = nota;
+    }
+  };
+
+  window.addEventListener('resize', () => { if (telaAtual() === '/amigos') agendar(); }); // o vão muda com a janela
 
   // ---------- atalho: em "Quem tem", clicar na pessoa já abre a tela de propor troca ----------
   // Aciona o próprio "Propor troca" do jogo; nada é enviado. Clicar na seta ("1 cópia") continua
