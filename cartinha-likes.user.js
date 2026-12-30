@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.21
-// @novidade     "Quem tem" mostra quem também quer a carta, e os preços do Leilão aparecem mais rápido.
+// @version      4.22
+// @novidade     Os selos de corações aparecem bem mais rápido nas cartas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -259,7 +259,7 @@
   const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-pilha, .clk-filtro, .clk-abertas, .clk-estilos, .clk-sugestoes, .busca-carta__item';
   const TTL = 12 * 3600 * 1000;  // depois de 12 h, mostra o guardado e atualiza por trás
   const INTERVALO = 1500;        // no mínimo 1,5 s entre uma busca e outra do script
-  const DEVAGAR = 30 * 60 * 1000; // depois de uma pausa, fica este tempo com o dobro do intervalo
+  const DEVAGAR = 5 * 60 * 1000;  // depois de uma pausa, fica este tempo com o dobro do intervalo
   const PAUSA = 60 * 1000;       // se o site reclamar de excesso (429) sem dizer o tempo, o script fica 1 min sem buscar
 
   // chave = pasta da imagem (ex. "/images/games/hollow-knight/pale-king")
@@ -591,7 +591,7 @@
   const ultimaBusca = () => horario('clk-ultima-busca', 0);
   const esperarVez = async () => {
     for (;;) {
-      const devagar = horario('clk-devagar-ate', 60 * 60 * 1000) > Date.now() ? 2 : 1;
+      const devagar = horario('clk-devagar-ate', 20 * 60 * 1000) > Date.now() ? 2 : 1;
       const espera = Math.max(ultimaBusca() + INTERVALO * devagar, pausaAte()) - Date.now();
       if (espera <= 0) break;
       await sono(espera);
@@ -606,7 +606,7 @@
   };
   const anotarGrupo = (n) => { try { localStorage.setItem('clk-pessoas-vistas', JSON.stringify([...gruposDoMinuto(), [Date.now(), n]])); } catch {} };
   const vagasNoMinuto = () => EM_GRUPO_POR_MINUTO - gruposDoMinuto().reduce((t, [, n]) => t + n, 0);
-  const siteReclamou = () => horario('clk-devagar-ate', 60 * 60 * 1000) > Date.now();
+  const siteReclamou = () => horario('clk-devagar-ate', 20 * 60 * 1000) > Date.now();
 
   // "jaVai": sem o intervalo entre buscas (o Mais ou menos dá 10 s por palpite), mas nunca durante uma pausa.
   const api = async (caminho, jaVai = false) => {
@@ -625,7 +625,30 @@
     return d;
   };
 
-  // Fila de uma busca por vez. Antes de buscar, confere se alguma carta que precisa disso
+  // Selos das cartas: até 5 buscas juntas a cada vez. Aparecem em quase toda tela, então a folga é maior que a das outras
+  // leituras em grupo: com 120 buscas no último minuto, ou com o site reclamando, volta a ser uma por vez.
+  const SELOS_POR_VEZ = 5, SELOS_POR_MINUTO = 120;
+  const quantosSelos = () => siteReclamou() ? 1
+    : Math.max(1, Math.min(SELOS_POR_VEZ, SELOS_POR_MINUTO - (EM_GRUPO_POR_MINUTO - vagasNoMinuto())));
+  const selosEsperando = [];
+  let soltandoSelos = false;
+  const soltarSelos = async () => {
+    if (soltandoSelos) return;
+    soltandoSelos = true;
+    while (selosEsperando.length) {
+      await esperarVez();
+      const vao = selosEsperando.splice(0, quantosSelos());
+      anotarGrupo(vao.length);
+      for (const ir of vao) ir();
+    }
+    soltandoSelos = false;
+  };
+  const apiDoSelo = async (caminho) => {
+    await new Promise((ir) => { selosEsperando.push(ir); soltarSelos(); });
+    return api(caminho, true);
+  };
+
+  // Fila de uma busca por vez (os selos, até 5). Antes de buscar, confere se alguma carta que precisa disso
   // ainda está na tela; se a pessoa já saiu dali, a busca é descartada.
   const fila = [];
   let rodando = false;
@@ -639,8 +662,8 @@
     [...document.querySelectorAll(`.clk-selo[data-k="${CSS.escape(k)}"]`)].some((x) => perto(x.parentElement))
     || [...pedidos.values()].some((p) => p.k === k));
   // Quem não é selo de carta (a média do leilão) diz por conta própria se ainda precisa e que prioridade tem.
-  const naFila = (ks, fn, { precisa, nota } = {}) => new Promise((ok, erro) => {
-    fila.push({ ks, fn, ok, erro, precisa, nota });
+  const naFila = (ks, fn, { precisa, nota, obra } = {}) => new Promise((ok, erro) => {
+    fila.push({ ks, fn, ok, erro, precisa, nota, obra });
     rodarFila();
   });
   // Quem passa na frente: carta visível agora e sem número nenhum; depois visível só para atualizar;
@@ -656,9 +679,16 @@
     }
     return melhor;
   };
-  const tirarDaFila = () => {
-    let i = 0, nota = -1;
-    fila.forEach((x, n) => { const p = x.nota ? x.nota() : prioridade(x.ks); if (p > nota) { nota = p; i = n; } });
+  // Selos sendo buscados: obra -> Promise. Um por obra: a mesma busca costuma trazer as outras cartas dela.
+  const selosIndo = new Map();
+  const tirarDaFila = () => { // null: o próximo é um selo que tem de esperar um dos que estão indo
+    let i = -1, nota = -1;
+    fila.forEach((x, n) => {
+      if (x.obra && selosIndo.has(x.obra)) return;
+      const p = x.nota ? x.nota() : prioridade(x.ks);
+      if (i < 0 || p > nota) { nota = p; i = n; } // a nota pode ser -Infinity: preço que ninguém mais espera
+    });
+    if (i < 0 || (fila[i].obra && selosIndo.size >= quantosSelos())) return null;
     return fila.splice(i, 1)[0];
   };
   const falhas = new Set(); // cartas cuja busca deu erro ou foi pulada: não é "não existe", tenta de novo
@@ -672,8 +702,14 @@
         await new Promise((ok) => document.addEventListener('visibilitychange', ok, { once: true }));
         continue;
       }
-      const { ks, fn, ok, erro, precisa } = tirarDaFila();
+      const proximo = tirarDaFila();
+      if (!proximo) { await Promise.race(selosIndo.values()); continue; }
+      const { ks, fn, ok, erro, precisa, obra } = proximo;
       if (desligadaAqui() || !(precisa ? precisa() : naTela(ks))) { for (const k of ks) falhas.add(k); ok('pulado'); continue; }
+      if (obra) {
+        selosIndo.set(obra, (async () => { try { ok(await fn()); } catch (e) { erro(e); } finally { selosIndo.delete(obra); } })());
+        continue;
+      }
       try { ok(await fn()); } catch (e) { erro(e); }
     }
     rodando = false;
@@ -736,13 +772,13 @@
       const filtro = wid ? '&work_id=' + wid : '';
       let pag = 1, total = 1;
       do {
-        const d = await api(`/catalog?q=${encodeURIComponent(nome)}${filtro}&page=${pag}&per_page=60`);
+        const d = await apiDoSelo(`/catalog?q=${encodeURIComponent(nome)}${filtro}&page=${pag}&per_page=60`);
         varrer(d.entries);
         total = d.total_pages || 1;
         pag++;
       } while (!stats.has(k) && pag <= Math.min(total, 3));
       if (wid && !refs.has(k)) refs.set(k, { wid });
-    }).catch(falhou([k])).finally(() => procurados.delete(k));
+    }, { obra: k.split('/')[3] }).catch(falhou([k])).finally(() => procurados.delete(k));
     procurados.set(k, p);
     return p;
   };
@@ -758,7 +794,7 @@
     const nome = (refs.get(k) || {}).nome || k.split('/').pop().replace(/-/g, ' ');
     if (info && (Date.now() - info.em < TTL // acabou de ser lida e a carta não veio
       || (info.total > POR_PAGINA && nome.localeCompare(info.ate, 'pt') > 0))) return false;
-    const d = await api(`/catalog?work_id=${encodeURIComponent(wid)}&page=1&per_page=${POR_PAGINA}`);
+    const d = await apiDoSelo(`/catalog?work_id=${encodeURIComponent(wid)}&page=1&per_page=${POR_PAGINA}`);
     const cartas = d.entries || [], ultima = cartas[cartas.length - 1];
     varrer(cartas);
     const db = await banco;
@@ -777,7 +813,7 @@
   const lerPersonagem = async (cid, k) => {
     const { wid } = refs.get(k) || {};
     if (wid && await lerDaObra(wid, cid, k)) return;
-    const d = await api(`/catalog?character_id=${encodeURIComponent(cid)}&page=1&per_page=60`);
+    const d = await apiDoSelo(`/catalog?character_id=${encodeURIComponent(cid)}&page=1&per_page=60`);
     varrer(d.entries);
     anotarNaChave(d.entries || [], cid, k);
   };
@@ -787,7 +823,7 @@
     const p = naFila([k], async () => {
       if (await jaChegou(k)) return;
       await lerPersonagem(cid, k);
-    }).catch(falhou([k])).finally(() => porPersonagem.delete(cid));
+    }, { obra: k.split('/')[3] }).catch(falhou([k])).finally(() => porPersonagem.delete(cid));
     porPersonagem.set(cid, p);
     return p;
   };
