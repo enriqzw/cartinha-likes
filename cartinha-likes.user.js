@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.07
-// @novidade     Salvar perfil também nas abas de Trocas: é a fita ao lado da pessoa.
+// @version      4.08
+// @novidade     Notas também pela fita das Trocas, com um campo novo só para Obras.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -34,6 +34,7 @@
   // 9) os estilos da carta à esquerda da carta aberta e da "Quem tem"; desligada, a "Quem tem" mostra só o do filtro ligado
   // 10) os previews: tudo o que aparece à esquerda da carta aberta, da "Quem tem" e da "Quem quer"; desligada, a 9 nem aparece
   // 11) aviso de Troca rápida recusada; começa desligada (o aviso não aparece)
+  // 12) a fita das Trocas abre a janela de nota ao salvar; desligada, o clique só salva (ou tira) a pessoa
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
@@ -57,6 +58,8 @@
   const todosOsEstilos = () => gmLer('todosOsEstilos', true) !== false;
 
   const quemQuerLarga = () => gmLer('quemQuerLarga', false) === true;
+
+  const notaAoSalvar = () => gmLer('notaAoSalvar', true) !== false;
 
   const propostasNaCarta = () => gmLer('propostasNaCarta', true) !== false;
 
@@ -153,6 +156,13 @@
     const grupo = (nome) => menuIds.push(GM_registerMenuCommand(`━━  ${nome}  ━━`, () => {}, { autoClose: false }));
     // Em cada grupo, da mais nova para a mais antiga: opção nova entra sempre no topo do grupo dela.
     grupo('TROCAS');
+    menuIds.push(GM_registerMenuCommand(notaAoSalvar()
+      ? 'Fita de salvar: abrir a janela de nota ✓  (só salvar direto)'
+      : 'Fita de salvar: abrir a janela de nota — desligado  (ligar)', () => {
+      gmGravar('notaAoSalvar', !notaAoSalvar());
+      montarMenu();
+      agendar();
+    }));
     menuIds.push(GM_registerMenuCommand(previews()
       ? 'Previews das cartas do lado esquerdo ✓  (desligar)'
       : 'Previews das cartas do lado esquerdo — desligado  (ligar)', () => {
@@ -2441,7 +2451,8 @@
       border:1px solid var(--linha);border-radius:14px;background:var(--painel);color:var(--tinta);font:500 12.5px/17px var(--fonte,"Outfit",system-ui,sans-serif);text-align:left;cursor:pointer}
     .clk-nota-lado:hover{border-color:var(--marca)}
     .clk-nota-lado>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;white-space:pre-line}
-    .clk-nota textarea{display:block;box-sizing:border-box;width:100%;min-height:140px;padding:12px 14px;resize:vertical;border:1px solid var(--linha-forte);border-radius:12px;
+    :is(.clk-nota__campo,.clk-salvo__campo){display:block;margin-top:12px;font-size:13px;font-weight:600;color:var(--tinta-2)}
+    .clk-nota textarea{display:block;box-sizing:border-box;width:100%;min-height:104px;margin-top:6px;padding:12px 14px;resize:vertical;border:1px solid var(--linha-forte);border-radius:12px;
       background:var(--painel-2);color:var(--tinta);font:500 14.5px/1.45 var(--fonte,"Outfit",system-ui,sans-serif)}
     .clk-nota textarea:focus{outline:none;border-color:var(--marca)}
     .clk-nota__rodape{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
@@ -2465,21 +2476,22 @@
     .clk-salvo .botao{flex:none}
     .clk-salvo__marca{color:var(--marca-forte)}
     .clk-salvo__marca svg,.clk-salvar svg{width:18px;height:18px}
-    .clk-salvo textarea{display:block;box-sizing:border-box;width:100%;min-height:44px;max-height:220px;margin-top:12px;padding:10px 12px;resize:none;field-sizing:content;border:1px solid transparent;border-radius:12px;
+    .clk-salvo textarea{display:block;box-sizing:border-box;width:100%;min-height:44px;max-height:220px;margin-top:5px;padding:10px 12px;resize:none;field-sizing:content;border:1px solid transparent;border-radius:12px;
       background:var(--painel-2);color:var(--tinta);font:500 14.5px/1.45 var(--fonte,"Outfit",system-ui,sans-serif)}
     .clk-salvo textarea:focus{outline:none;border-color:var(--marca)}
     .clk-salvo textarea::placeholder{color:var(--tinta-3)}
     .clk-salvo__saiu{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--tinta-2)}
     /* nas abas de Trocas, só o ícone, ao lado do nome; a margem negativa não deixa a linha crescer */
-    .clk-salvar-troca.clk-salvar-troca{flex:none;width:24px;height:24px;min-height:0;margin:-3px 0;padding:0;border-radius:99px}
-    .clk-salvar-troca svg{width:14px;height:14px}
+    .clk-salvar-troca.clk-salvar-troca{flex:none;width:28px;height:28px;min-height:0;margin:-5px 0;padding:0;border:0;background:none;color:var(--tinta-2)}
+    .clk-salvar-troca.clk-salvar-troca:hover{color:var(--tinta)}
+    .clk-salvar-troca svg{width:22px;height:22px}
     .clk-salvar-troca.clk-salvar-troca[aria-pressed=true]{color:var(--marca-forte)}
-    .pessoa__texto:has(>.clk-salvar-troca){display:grid;grid-template-columns:minmax(0,max-content) minmax(24px,1fr);column-gap:6px}
+    .pessoa__texto:has(>.clk-salvar-troca){display:grid;grid-template-columns:minmax(0,max-content) minmax(28px,1fr);column-gap:4px}
     .pessoa__texto:has(>.clk-salvar-troca)>:not(.pessoa__nome,.clk-salvar-troca){grid-column:1/-1}
     /* no Histórico não sobra largura: fica solta no vão do meio, encostada na pessoa, sem encurtar o nome */
     .troca-feita-item a.pessoa:has(>.clk-salvar-troca){position:relative}
-    .troca-feita-item a.pessoa>.clk-salvar-troca{position:absolute;top:50%;left:calc(100% + 4px);margin:-12px 0 0}
-    .troca-feita-item :is(.troca-feita__ponta:last-child,.ida-ao-monte) a.pessoa>.clk-salvar-troca{left:auto;right:calc(100% + 4px)}
+    .troca-feita-item a.pessoa>.clk-salvar-troca{position:absolute;top:50%;left:calc(100% + 2px);margin:-14px 0 0}
+    .troca-feita-item :is(.troca-feita__ponta:last-child,.ida-ao-monte) a.pessoa>.clk-salvar-troca{left:auto;right:calc(100% + 2px)}
     /* os dois textos ocupam o mesmo lugar: o botão não muda de largura e não empurra os vizinhos */
     .clk-salvar{display:inline-grid}
     .clk-salvar>span{grid-area:1/1;display:flex;align-items:center;justify-content:center;gap:8px}
@@ -5000,12 +5012,15 @@
   const LAPIS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
     + '<path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19z"></path><path d="M14 6.5l3.5 3.5"></path></svg>';
   const lerNotas = () => { const n = gmLer('notasDosAmigos', {}); return n && typeof n === 'object' ? n : {}; };
-  const gravarNota = (id, texto) => {
-    const notas = { ...lerNotas() }; // relê na hora: outra aba pode ter gravado
+  const lerObras = () => { const n = gmLer('obrasDosAmigos', {}); return n && typeof n === 'object' ? n : {}; }; // o campo "Obras", separado da nota
+  const gravarEm = (onde, ler) => (id, texto) => {
+    const notas = { ...ler() }; // relê na hora: outra aba pode ter gravado
     if (texto) notas[id] = texto; else delete notas[id];
-    gmGravar('notasDosAmigos', notas);
+    gmGravar(onde, notas);
   };
-  const abrirNota = (id, nome, apelido) => {
+  const gravarNota = gravarEm('notasDosAmigos', lerNotas), gravarObras = gravarEm('obrasDosAmigos', lerObras);
+  // "salvo" (na fita das Trocas): { tirar, desfazer }. O botão da esquerda tira dos salvos, em vez de apagar o que está escrito.
+  const abrirNota = (id, nome, apelido, salvo) => {
     if (document.querySelector('.clk-nota')) return;
     const criar = (tag, classe, texto) => {
       const e = document.createElement(tag);
@@ -5015,21 +5030,27 @@
       return e;
     };
     const el = criar('dialog', 'clk-historico clk-nota'), topo = criar('header'), titulo = criar('h3', '', nome);
-    const fechar = criar('button', '', '×'), campo = criar('textarea'), rodape = criar('div', 'clk-nota__rodape');
-    const apagar = criar('button', 'botao botao--fantasma botao--p', 'Apagar nota'), cancelar = criar('button', 'botao botao--p', 'Cancelar');
+    const fechar = criar('button', '', '×'), rodape = criar('div', 'clk-nota__rodape');
+    const apagar = criar('button', 'botao botao--fantasma botao--p', salvo ? 'Tirar dos salvos' : 'Apagar tudo'), cancelar = criar('button', 'botao botao--p', 'Cancelar');
     const salvarNota = criar('button', 'botao botao--primario botao--p', 'Salvar');
-    const antes = lerNotas()[id] || '';
+    const campos = [['Nota', 'Escreva uma nota (só você vê)', lerNotas, gravarNota], ['Obras', 'Escreva as obras (só você vê)', lerObras, gravarObras]].map(([rotulo, dica, ler, gravar]) => {
+      const caixa = criar('label', 'clk-nota__campo', rotulo), campo = criar('textarea'), antes = ler()[id] || '';
+      campo.value = antes;
+      campo.maxLength = 2000;
+      campo.placeholder = dica;
+      caixa.append(campo);
+      return { caixa, campo, antes, gravar };
+    });
     let guardar = true; // fechar pelo ×, por fora ou com Esc também salva: só o "Cancelar" joga fora o que foi escrito
     el.setAttribute('aria-label', 'Nota sobre ' + nome);
     fechar.setAttribute('aria-label', 'Salvar e fechar');
     titulo.append(criar('small', '', apelido));
-    campo.value = antes;
-    campo.maxLength = 2000;
-    campo.placeholder = 'Escreva uma nota (só você vê)';
-    campo.setAttribute('aria-label', 'Nota');
-    apagar.style.display = antes ? '' : 'none';
-    apagar.addEventListener('click', () => { campo.value = ''; el.close(); });
-    cancelar.addEventListener('click', () => { guardar = false; el.close(); });
+    apagar.style.display = salvo || campos.some((c) => c.antes) ? '' : 'none';
+    apagar.addEventListener('click', () => {
+      if (salvo) salvo.tirar(); else for (const c of campos) c.campo.value = '';
+      el.close();
+    });
+    cancelar.addEventListener('click', () => { guardar = false; if (salvo) salvo.desfazer(); el.close(); });
     for (const b of [fechar, salvarNota]) b.addEventListener('click', () => el.close());
     // mousedown: selecionar o texto e soltar o mouse fora do quadro não fecha
     el.addEventListener('mousedown', (ev) => {
@@ -5039,23 +5060,26 @@
     });
     el.addEventListener('keydown', (ev) => ev.stopPropagation()); // os atalhos do jogo não reagem ao que é digitado
     el.addEventListener('close', () => {
-      const texto = campo.value.trim();
-      if (guardar && texto !== antes) gravarNota(id, texto);
+      if (guardar) for (const { campo, antes, gravar } of campos) {
+        const texto = campo.value.trim();
+        if (texto !== antes) gravar(id, texto);
+      }
       el.remove();
       examinarNotas();
     });
     topo.append(titulo, fechar);
     rodape.append(apagar, cancelar, salvarNota);
-    el.append(topo, campo, rodape);
+    el.append(topo, ...campos.map((c) => c.caixa), rodape);
     document.body.append(el);
     el.showModal();
+    const { campo, antes } = campos[0];
     campo.focus();
     campo.setSelectionRange(antes.length, antes.length);
   };
   const tirarNotas = () => { for (const e of document.querySelectorAll('.clk-nota-botao, .clk-nota-previa, .clk-nota-lado')) e.remove(); };
   const examinarNotas = () => {
     if (telaAtual() !== '/amigos' || desligadaAqui()) return;
-    const notas = lerNotas(), lista = document.querySelectorAll('[data-coluna="amigos"] li.cartao-pessoa');
+    const notas = lerNotas(), obras = lerObras(), lista = document.querySelectorAll('[data-coluna="amigos"] li.cartao-pessoa');
     const miolo = lista.length && lista[0].closest('.casca__miolo');
     // vão entre o menu do jogo e os cartões, menos as folgas dos dois lados
     const vao = miolo ? Math.min(260, Math.floor(lista[0].getBoundingClientRect().left - miolo.getBoundingClientRect().left) - 16) : 0;
@@ -5064,7 +5088,7 @@
       const acoes = li.querySelector('.cartao-pessoa__acoes'), apelido = li.querySelector('.pessoa__apelido');
       const fibra = fibraDe(li), id = fibra && fibra.key;
       if (!acoes || !apelido || !id) continue;
-      const nota = notas[id] || '';
+      const nota = [notas[id], obras[id] && 'Obras: ' + obras[id]].filter(Boolean).join('\n');
       const abrir = () => {
         const nome = li.querySelector('.pessoa__nome');
         abrirNota(id, nome ? nome.textContent : '', apelido.firstChild ? apelido.firstChild.textContent : '');
@@ -5269,7 +5293,7 @@
   }
   const fichaDoSalvo = (id, p) => {
     const el = criarEl('article', 'clk-salvo'), linha = criarEl('div', 'clk-salvo__linha'), link = criarEl('a', 'clk-salvo__pessoa'), textos = criarEl('span');
-    const recados = criarEl('button', 'botao botao--p clk-salvo__recados'), marca = criarEl('button', 'botao botao--fantasma botao--icone botao--p clk-salvo__marca'), nota = criarEl('textarea');
+    const recados = criarEl('button', 'botao botao--p clk-salvo__recados'), marca = criarEl('button', 'botao botao--fantasma botao--icone botao--p clk-salvo__marca');
     link.href = '/jogadores/' + encodeURIComponent(p.apelido);
     link.addEventListener('click', (ev) => {
       if (ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return; // abrir em outra aba continua valendo
@@ -5293,41 +5317,48 @@
     marca.innerHTML = FITA_CHEIA;
     marca.title = 'Tirar dos salvos';
     marca.setAttribute('aria-label', `Tirar ${p.nome} dos salvos`);
-    nota.rows = 1;
-    nota.maxLength = 2000;
-    nota.placeholder = 'Escrever nota';
-    nota.setAttribute('aria-label', 'Nota sobre ' + p.nome);
-    nota.value = lerNotas()[id] || '';
-    let espera = 0;
-    const guardar = () => {
-      clearTimeout(espera);
-      espera = 0;
-      gravarNota(id, nota.value.trim());
-    };
-    nota.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(guardar, 400); });
-    nota.addEventListener('blur', () => { if (espera) guardar(); });
-    nota.addEventListener('keydown', (ev) => ev.stopPropagation()); // os atalhos do jogo não reagem ao que é digitado
+    const campos = [['Nota', 'Escrever nota', lerNotas, gravarNota], ['Obras', 'Escrever obras', lerObras, gravarObras]].map(([rotulo, dica, ler, gravar]) => {
+      const caixa = criarEl('label', 'clk-salvo__campo', rotulo), campo = criarEl('textarea');
+      campo.rows = 1;
+      campo.maxLength = 2000;
+      campo.placeholder = dica;
+      campo.setAttribute('aria-label', `${rotulo} de ${p.nome}`);
+      campo.value = ler()[id] || '';
+      let espera = 0;
+      const guardar = () => {
+        if (!espera) return;
+        clearTimeout(espera);
+        espera = 0;
+        gravar(id, campo.value.trim());
+      };
+      campo.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(guardar, 400); });
+      campo.addEventListener('blur', guardar);
+      campo.addEventListener('keydown', (ev) => ev.stopPropagation()); // os atalhos do jogo não reagem ao que é digitado
+      caixa.append(campo);
+      return { caixa, guardar };
+    });
+    const caixas = campos.map((c) => c.caixa);
     marca.addEventListener('click', () => {
-      if (espera) guardar();
+      for (const c of campos) c.guardar();
       gravarSalvo(id, null);
       const saiu = criarEl('div', 'clk-salvo__linha'), desfazer = criarEl('button', 'botao botao--p', 'Desfazer');
       saiu.append(criarEl('span', 'clk-salvo__saiu', p.nome + ' saiu dos salvos'), desfazer);
-      desfazer.addEventListener('click', () => { gravarSalvo(id, p); el.replaceChildren(linha, nota); marca.focus(); });
+      desfazer.addEventListener('click', () => { gravarSalvo(id, p); el.replaceChildren(linha, ...caixas); marca.focus(); });
       el.replaceChildren(saiu);
       desfazer.focus();
     });
     linha.append(link, recados, marca);
-    el.append(linha, nota);
+    el.append(linha, ...caixas);
     return el;
   };
   const encherSalvos = (grade) => {
-    const salvos = lerSalvos(), notas = lerNotas(), busca = buscaSalvos.trim().toLowerCase();
-    const lista = Object.entries(salvos).filter(([id, p]) => `${p.nome} @${p.apelido} ${notas[id] || ''}`.toLowerCase().includes(busca))
+    const salvos = lerSalvos(), notas = lerNotas(), obras = lerObras(), busca = buscaSalvos.trim().toLowerCase();
+    const lista = Object.entries(salvos).filter(([id, p]) => `${p.nome} @${p.apelido} ${notas[id] || ''} ${obras[id] || ''}`.toLowerCase().includes(busca))
       .sort(([, a], [, b]) => (ordemSalvos === 'az' ? a.nome.localeCompare(b.nome, 'pt-BR') : b.em - a.em));
     if (lista.length) grade.replaceChildren(...lista.map(([id, p]) => fichaDoSalvo(id, p)));
     else {
       const vazio = criarEl('div', 'clk-salvos__vazio');
-      if (busca) vazio.append(criarEl('b', '', 'Ninguém encontrado'), 'Tente outro nome ou uma palavra da nota.');
+      if (busca) vazio.append(criarEl('b', '', 'Ninguém encontrado'), 'Tente outro nome ou uma palavra da nota ou das obras.');
       else vazio.append(criarEl('b', '', 'Nenhum perfil salvo'), 'Abra o perfil de alguém e clique em "Salvar perfil".');
       grade.replaceChildren(vazio);
     }
@@ -5337,7 +5368,7 @@
     const tela = criarEl('div', 'tela clk-salvos'), topo = criarEl('div', 'clk-salvos__topo'), campo = criarEl('input'), grade = criarEl('div', 'clk-salvos__grade');
     campo.type = 'search';
     campo.value = buscaSalvos;
-    campo.placeholder = 'Filtrar por nome ou nota';
+    campo.placeholder = 'Filtrar por nome, nota ou obra';
     campo.setAttribute('aria-label', campo.placeholder);
     campo.addEventListener('input', () => { buscaSalvos = campo.value; encherSalvos(grade); });
     campo.addEventListener('keydown', (ev) => ev.stopPropagation());
@@ -5415,6 +5446,13 @@
     }
     return null;
   };
+  // A fita das Trocas salva a pessoa e abre a nota dela. "Cancelar" desfaz também o salvar, se foi este clique que salvou.
+  const abrirNotaDaTroca = (p) => {
+    const antes = lerSalvos()[p.id];
+    const mudar = (dados) => { gravarSalvo(p.id, dados); examinarSalvos(); };
+    if (!antes) mudar(dadosDoPerfil(p, Date.now()));
+    abrirNota(p.id, p.nome || p.apelido, '@' + p.apelido, { tirar: () => mudar(null), desfazer: () => { if (!antes) mudar(null); } });
+  };
   const examinarSalvarNasTrocas = () => {
     if (telaAtual() !== '/trocas') return;
     const salvos = lerSalvos();
@@ -5432,14 +5470,14 @@
           ev.preventDefault(); // está dentro do link do perfil
           ev.stopPropagation();
           const atual = pessoaDaTroca(cartao); // o jogo reaproveita o cartão para outra troca
-          if (atual) alternarSalvo(atual);
+          if (atual) (notaAoSalvar() ? abrirNotaDaTroca : alternarSalvo)(atual);
         });
         const linha = link.querySelector('.pessoa__linha'), nomeDela = link.querySelector('.pessoa__nome');
         if (cartao.matches('.troca-feita-item') || !nomeDela) link.append(b);
         else if (linha) linha.append(b); // nome com etiquetas: depois delas
         else nomeDela.after(b);
       }
-      const salvo = String(!!salvos[p.id]), nome = (salvo === 'true' ? 'Tirar dos salvos: ' : 'Salvar perfil: ') + (p.nome || p.apelido);
+      const salvo = String(!!salvos[p.id]), nome = (notaAoSalvar() ? (salvo === 'true' ? 'Salvo. Abrir a nota: ' : 'Salvar perfil e escrever nota: ') : salvo === 'true' ? 'Tirar dos salvos: ' : 'Salvar perfil: ') + (p.nome || p.apelido);
       if (b.getAttribute('aria-pressed') !== salvo) { b.setAttribute('aria-pressed', salvo); b.innerHTML = salvo === 'true' ? FITA_CHEIA : FITA; }
       if (b.title !== nome) { b.title = nome; b.setAttribute('aria-label', nome); }
     }
