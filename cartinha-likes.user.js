@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.05
+// @version      4.06
 // @novidade     Na troca, um selo laranja marca as cartas que a outra pessoa também deseja.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
@@ -2428,12 +2428,12 @@
     .clk-ordem.is-lendo svg{animation:clk-lendo 1s ease-in-out infinite alternate}
     @keyframes clk-lendo{to{opacity:.3}}
     /* notas dos amigos */
-    /* solto, na linha do @: não tira espaço do nome */
+    /* solto, no meio da altura do cartão; o texto guarda o lugar dele, para um nome comprido não passar por baixo */
     .cartao-pessoa__acoes:has(>.clk-nota-botao){position:relative}
-    .cartao-pessoa__acoes>.clk-nota-botao{position:absolute;right:calc(100% + 2px);bottom:-5px;width:26px;min-height:22px;height:22px;border-radius:7px}
-    .clk-nota-botao svg{width:15px;height:15px}
+    .cartao-pessoa__acoes>.clk-nota-botao{position:absolute;right:calc(100% + 4px);top:50%;width:34px;min-height:34px;height:34px;margin-top:-17px;border-radius:10px}
+    .cartao-pessoa:has(.clk-nota-botao) .pessoa__texto{padding-right:30px}
+    .clk-nota-botao svg{width:20px;height:20px}
     .cartao-pessoa__acoes>.clk-nota-botao.clk-com-nota{color:var(--marca-forte)}
-    .pessoa__apelido:has(>.clk-nota-previa){padding-right:20px}
     .clk-nota-previa{color:var(--tinta)}
     /* a nota inteira fica no vão à esquerda do cartão, da altura dele */
     .cartao-pessoa:has(>.clk-nota-lado){position:relative}
