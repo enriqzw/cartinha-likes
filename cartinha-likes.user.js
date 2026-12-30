@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.24
-// @novidade     Dá para desligar a animação de fundir cartas no menu do Tampermonkey.
+// @version      4.25
+// @novidade     A nota do perfil agora tem botões de salvar e cancelar.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2706,12 +2706,21 @@
     .clk-salvar[aria-pressed=true]>:first-child,.clk-salvar[aria-pressed=false]>:last-child{visibility:hidden}
     /* a nota do perfil: numa linha só dela, começando embaixo do botão; em tela estreita usa a largura que houver */
     /* a caixa não pede largura nenhuma, e a margem desconta o vão a mais entre os botões: senão a coluna deles cresce e espreme o nome da pessoa */
-    .clk-nota-linha{flex:0 0 auto;width:0;min-width:100%}
+    .clk-nota-linha{position:relative;flex:0 0 auto;width:0;min-width:100%}
+    .clk-nota-linha>*{--clk-recuo:min(var(--clk-x,0px),max(0px,100% - 300px));--clk-larg:min(440px,100% - var(--clk-recuo))}
     @media (min-width:721px){.perfil__acoes:has(>.clk-nota-linha){margin-left:-8px}}
-    .clk-nota-perfil{--clk-recuo:min(var(--clk-x,0px),max(0px,100% - 300px));display:block;box-sizing:border-box;width:min(440px,100% - var(--clk-recuo));margin:0 0 0 var(--clk-recuo);min-height:42px;max-height:180px;padding:9px 13px;resize:none;field-sizing:content;
+    .clk-nota-perfil{display:block;box-sizing:border-box;width:var(--clk-larg);margin:0 0 0 var(--clk-recuo);min-height:42px;max-height:180px;padding:9px 13px;resize:none;field-sizing:content;
       border:1px solid var(--linha-forte);border-radius:12px;background:var(--painel-2);color:var(--tinta);font:500 14.5px/1.45 var(--fonte,"Outfit",system-ui,sans-serif)}
     .clk-nota-perfil:focus{outline:none;border-color:var(--marca)}
     .clk-nota-perfil::placeholder{color:var(--tinta-3)}
+    /* ✓ e ✕ dentro da caixa, no canto de baixo à direita: só o texto abre lugar para eles */
+    .clk-nota-perfil[data-clk-mudou]{padding-right:80px}
+    .clk-nota-acoes{position:absolute;bottom:6px;left:calc(var(--clk-recuo) + var(--clk-larg) - 74px);width:66px;display:flex;justify-content:flex-end;gap:6px}
+    .clk-nota-acoes>button{display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:8px;background:#ffffff14;color:var(--tinta-2);cursor:pointer}
+    .clk-nota-acoes>button[hidden]{display:none}
+    .clk-nota-acoes>button:first-child{color:var(--marca-forte)}
+    .clk-nota-acoes>button:is(:hover,:focus-visible){background:#ffffff2b;color:var(--tinta)}
+    .clk-nota-acoes svg{width:18px;height:18px}
     .clk-salvos__modo{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-left:auto;font-size:13px;font-weight:600;color:var(--tinta-2)}
     /* solto, à esquerda dos botões do jogo no pé da troca: não empurra nada */
     .troca-feita__acoes:has(>.clk-balao){position:relative}
@@ -6571,7 +6580,8 @@
     for (const e of document.querySelectorAll('.clk-nav-salvos, .clk-salvar, .clk-nota-linha, .clk-salvar-troca, .clk-balao')) e.remove();
   };
   // A nota embaixo do "Salvar perfil" (a mesma da aba): o botão guarda as duas coisas. Com o perfil já salvo, o que muda aqui se guarda sozinho.
-  const campoDeNota = ({ id, nome, apelido }) => {
+  // Dentro da caixa, ✓ salva o perfil e a nota, e ✕ volta a nota ao que era antes de a pessoa mexer (mesmo que já tenha se guardado sozinha).
+  const linhaDeNota = ({ id, nome, apelido }) => {
     const campo = criarEl('textarea', 'clk-nota-perfil');
     campo.dataset.id = id;
     campo.dataset.lida = campo.value = lerNotas()[id] || '';
@@ -6579,17 +6589,52 @@
     campo.maxLength = 2000;
     campo.placeholder = 'Escrever nota (só você vê)';
     campo.setAttribute('aria-label', 'Nota sobre ' + (nome || apelido));
-    let espera = 0;
+    const linha = criarEl('div', 'clk-nota-linha'), botoes = criarEl('div', 'clk-nota-acoes');
+    const [salvar, cancelar] = [['Salvar perfil e nota', 'M5 12.5l4.5 4.5L19 7.5'], ['Cancelar o que mudou na nota', 'M6 6l12 12M18 6L6 18']].map(([texto, traco]) => {
+      const b = criarEl('button');
+      b.title = texto;
+      b.setAttribute('aria-label', texto);
+      b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${traco}"></path></svg>`;
+      botoes.append(b);
+      return b;
+    });
+    let antes = campo.value, espera = 0;
+    linha.clkAcertar = () => {
+      const texto = campo.value.trim(), mudou = texto !== antes.trim();
+      cancelar.hidden = !mudou;
+      salvar.hidden = !mudou && !(texto && !lerSalvos()[id]);
+      campo.toggleAttribute('data-clk-mudou', !salvar.hidden);
+    };
+    linha.clkFirmar = () => { antes = campo.value; linha.clkAcertar(); }; // o que está escrito passa a ser o "antes"
+    salvar.addEventListener('click', () => {
+      const atual = perfilAberto();
+      if (!atual || atual.id !== id) return;
+      clearTimeout(espera);
+      espera = 0;
+      gravarNota(id, campo.dataset.lida = campo.value.trim());
+      if (!lerSalvos()[id]) gravarSalvo(id, dadosDoPerfil(atual, Date.now()));
+      linha.clkFirmar();
+      examinarSalvos();
+    });
+    cancelar.addEventListener('click', () => {
+      clearTimeout(espera);
+      espera = 0;
+      campo.value = antes;
+      if ((lerNotas()[id] || '') !== antes.trim()) gravarNota(id, antes.trim());
+      campo.dataset.lida = antes.trim();
+      linha.clkAcertar();
+    });
     const guardar = () => {
       if (!espera) return;
       clearTimeout(espera);
       espera = 0;
       if (lerSalvos()[id]) gravarNota(id, campo.dataset.lida = campo.value.trim());
     };
-    campo.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(guardar, 400); });
+    campo.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(guardar, 400); linha.clkAcertar(); });
     campo.addEventListener('blur', guardar);
     campo.addEventListener('keydown', (ev) => ev.stopPropagation()); // os atalhos do jogo não reagem ao que é digitado
-    return campo;
+    linha.append(campo, botoes);
+    return linha;
   };
   window.addEventListener('resize', () => { if (document.querySelector('.clk-nota-perfil')) agendar(); }); // o botão muda de lugar com a janela
   const examinarSalvos = () => {
@@ -6630,25 +6675,25 @@
         const atual = perfilAberto();
         if (!atual || atual.id !== b.dataset.id) return;
         const nota = document.querySelector('.clk-nota-perfil');
-        if (nota && !lerSalvos()[atual.id]) gravarNota(atual.id, nota.value.trim());
+        if (nota && !lerSalvos()[atual.id]) { gravarNota(atual.id, nota.value.trim()); nota.parentElement.clkFirmar(); }
         alternarSalvo(atual);
       });
       const propor = [...acoes.children].find((x) => x.textContent.trim() === 'Propor troca');
       if (propor) propor.after(b); else acoes.prepend(b);
     }
     if (!campo) {
-      campo = campoDeNota(p);
-      linha = criarEl('div', 'clk-nota-linha');
-      linha.append(campo);
+      linha = linhaDeNota(p);
+      campo = linha.firstChild;
     }
     if (linha.parentElement !== acoes || linha.nextElementSibling) acoes.append(linha);
     const nota = lerNotas()[p.id] || '';
     if (nota !== campo.dataset.lida) { // mudou em outro lugar: não passa por cima do que está sendo escrito aqui
-      if (campo.value.trim() === campo.dataset.lida) campo.value = nota;
+      if (campo.value.trim() === campo.dataset.lida) { campo.value = nota; linha.clkFirmar(); }
       campo.dataset.lida = nota;
     }
     const recuo = (b.getBoundingClientRect().left - acoes.getBoundingClientRect().left).toFixed(1) + 'px';
-    if (campo.style.getPropertyValue('--clk-x') !== recuo) campo.style.setProperty('--clk-x', recuo);
+    if (linha.style.getPropertyValue('--clk-x') !== recuo) linha.style.setProperty('--clk-x', recuo);
+    linha.clkAcertar();
     const salvo = lerSalvos()[p.id];
     if (salvo) { // a pessoa mudou de nome, de @ ou de foto: a ficha acompanha, com o que a tela já tem
       const atual = dadosDoPerfil(p, salvo.em);
