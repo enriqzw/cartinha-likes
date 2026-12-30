@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.10
-// @novidade     Recados: salve os que quiser pelo balão no Histórico, ou deixe guardar todos.
+// @version      4.11
+// @novidade     Os selos de lista de desejos aparecem também nas cartas escolhidas em "Você pede".
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js

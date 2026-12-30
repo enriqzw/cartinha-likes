@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.10
-// @novidade     Recados: salve os que quiser pelo balão no Histórico, ou deixe guardar todos.
+// @version      4.11
+// @novidade     Os selos de lista de desejos aparecem também nas cartas escolhidas em "Você pede".
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2100,6 +2100,7 @@
     .clk-desejo{position:absolute;z-index:3;left:4px;bottom:32px;width:24px;height:24px;box-sizing:border-box;display:grid;place-items:center;
       border-radius:50%;border:1px solid #ffffff59;background:#ff9f1c;color:#4a2500}
     .clk-desejo svg{width:54%;height:54%;fill:currentColor}
+    .clk-desejo.clk-na-minha{background:#ff5c8a;color:#a3123f} /* no resumo da troca: a sua lista, com a cor do selo do jogo */
     .clk-desejo.clk-so-obra{background:#17130dd9;border-color:#ff9f1c8c;color:#ffb44d}
     /* Carta escolhida para a troca: no lugar do contorno e da marca do jogo, uma camada verde leve por cima da carta */
     .opcao.is-ligada{box-shadow:none}
@@ -2654,10 +2655,10 @@
       const rp = pai.getBoundingClientRect(), rc = caixa.getBoundingClientRect();
       selos = { fila, n: fila.children.length, baixo: (rc.bottom - rp.bottom) / escala, esq: (rp.left - rc.left) / escala };
     }
-    // Selo da lista de desejos da outra pessoa: entra na mesma fila, depois dos selos do jogo e do tamanho deles
-    const desejo = pai.querySelector(':scope > .clk-desejo');
-    const lado = desejo && (fila && fila.lastElementChild ? fila.lastElementChild.getBoundingClientRect().width : Math.min(24, Math.max(16, largura / 3))) / escala;
-    return { largura, base: img.offsetWidth, escala, bottom, foilEmbaixo, selos, desejo, lado, src: img.src };
+    // Selos de lista de desejos do script: entram na mesma fila, depois dos selos do jogo e do tamanho deles
+    const desejos = [...pai.querySelectorAll(':scope > .clk-desejo')];
+    const lado = desejos.length && (fila && fila.lastElementChild ? fila.lastElementChild.getBoundingClientRect().width : Math.min(24, Math.max(16, largura / 3))) / escala;
+    return { largura, base: img.offsetWidth, escala, bottom, foilEmbaixo, selos, desejos, lado, src: img.src };
   };
 
   // Ícones do próprio jogo: coracao, livro-coracao e amigos. Escritos como o navegador os devolve no
@@ -2691,7 +2692,7 @@
   // Põe a etiqueta FOIL (e a fila de selos do jogo) logo acima da faixa, para a faixa ficar na mesma altura com ou sem ela.
   const etiquetaFoil = (pai, m, bottom, letra, { compacto, resumo, desejos }) => {
     const foil = m.foilEmbaixo && pai.querySelector(':scope > .mini__foil');
-    if (!foil && !m.selos && !m.desejo) return;
+    if (!foil && !m.selos && !m.desejos.length) return;
     const antigo = estilo === 'antigo';
     const f = antigo && !resumo ? (compacto ? 9 : desejos ? 10 : 12) : letra;
     const faixa = f * 1.2 + (resumo ? 4 : antigo ? (compacto ? 2 : 4) : compacto ? 4 : 6); // letra + respiros do CSS
@@ -2701,13 +2702,11 @@
       m.selos.fila.style.setProperty('--clk-esq', (m.selos.esq + 4).toFixed(1) + 'px');
     }
     const doJogo = m.selos ? m.selos.n : 0;
-    if (m.desejo) {
-      const px = (v) => v.toFixed(1) + 'px';
-      Object.assign(m.desejo.style, { left: px(4 + doJogo * (m.lado + 2)), bottom: px(acima + 1), width: px(m.lado), height: px(m.lado) });
-    }
+    const px = (v) => v.toFixed(1) + 'px';
+    m.desejos.forEach((e, i) => Object.assign(e.style, { left: px(4 + (doJogo + i) * (m.lado + 2)), bottom: px(acima + 1), width: px(m.lado), height: px(m.lado) }));
     if (!foil) return;
     // carta pequena com dois selos (ou três, numa maior): não sobra largura para a FOIL ao lado, então ela sobe mais uma linha
-    const n = doJogo + (m.desejo ? 1 : 0), aperta = n > 1 && m.largura < (n > 2 ? 130 : 85);
+    const n = doJogo + m.desejos.length, aperta = n > 1 && m.largura < (n > 2 ? 130 : 85);
     const v = (acima + (aperta ? (Math.min(24, Math.max(16, m.largura / 3)) + 3) / m.escala : 0)).toFixed(1) + 'px';
     if (foil.style.getPropertyValue('--clk-foil') !== v) foil.style.setProperty('--clk-foil', v);
   };
@@ -3412,37 +3411,54 @@
     return filho ? filho.props.carta : null;
   };
   const esperasDosDesejos = new WeakMap(); // a lista pode chegar depois das cartas: olha de novo por alguns segundos
+  const esperarDesejos = (onde) => {
+    const vezes = esperasDosDesejos.get(onde) || 0;
+    if (vezes < 15) { esperasDosDesejos.set(onde, vezes + 1); setTimeout(agendar, 1000); }
+  };
   const tirarDesejos = () => { for (const e of document.querySelectorAll('.clk-desejo')) e.remove(); };
+  // O selo da outra pessoa nesta carta, ou null.
+  const desejoDaOutra = (d, c) => {
+    const tipo = !d || !c ? '' : d.personagens.has(c.characterId) ? 'personagem' : d.obras.has(c.obraId) ? 'obra' : '';
+    return tipo && { tipo, titulo: (tipo === 'obra' ? 'A obra está na lista de desejos ' : 'Na lista de desejos ') + (d.nome ? 'de ' + d.nome : 'da outra pessoa') };
+  };
+  const porDesejos = (el, quais) => {
+    let selos = [...el.querySelectorAll('.clk-desejo')];
+    if (selos.map((e) => e.dataset.tipo).join() !== quais.map((q) => q.tipo).join()) {
+      const img = [...el.querySelectorAll('img')].find((i) => chave(i.currentSrc || i.src));
+      for (const e of selos) e.remove();
+      selos = !img ? [] : quais.map(({ tipo }) => {
+        const e = document.createElement('span');
+        e.className = 'clk-desejo' + (tipo === 'obra' ? ' clk-so-obra' : tipo === 'meu' ? ' clk-na-minha' : '');
+        e.dataset.tipo = tipo;
+        e.setAttribute('role', 'img');
+        e.innerHTML = tipo === 'obra' ? ICONE_OBRA : ICONE_QUER;
+        return e;
+      });
+      if (img) img.parentElement.append(...selos);
+      remedirEm(el);
+    }
+    selos.forEach((e, i) => { if (e.title !== quais[i].titulo) { e.title = quais[i].titulo; e.setAttribute('aria-label', e.title); } });
+  };
+  let clienteVisto = null; // o jogo guarda nele a sua lista de desejos, que relê ao abrir a janela
   const examinarDesejos = () => {
     for (const [dono, f] of filtros) {
       if (f.lado !== 'outra' || !dono.offsetParent) continue;
       const d = desejosDaOutra(dono);
-      if (!d) {
-        const vezes = esperasDosDesejos.get(dono) || 0;
-        if (vezes < 15) { esperasDosDesejos.set(dono, vezes + 1); setTimeout(agendar, 1000); }
-        continue;
-      }
-      for (const el of dono.querySelectorAll('.escolha__grade .opcao')) {
+      if (!d) { esperarDesejos(dono); continue; }
+      for (const el of dono.querySelectorAll('.escolha__grade .opcao')) porDesejos(el, [desejoDaOutra(d, cartaDaOpcao(el))].filter(Boolean));
+    }
+    // "Você pede" no resumo: ali o jogo não mostra selo nenhum, então vai também o da sua lista
+    for (const lado of document.querySelectorAll('.modal__caixa .resumo-troca__lado')) {
+      const cartas = lado.querySelectorAll('.resumo-troca__carta');
+      if (!cartas.length || !/^\s*Você pede/.test(lado.textContent)) continue;
+      const d = desejosDaOutra(lado);
+      if (!d) esperarDesejos(lado);
+      clienteVisto = clienteDoJogo(fibraDe(lado)) || clienteDoJogo(fibraDe(lado.closest('.modal__caixa').querySelector('.escolha__grade'))) || clienteVisto;
+      const meus = clienteVisto && clienteVisto.state && clienteVisto.state.desejos;
+      for (const el of cartas) {
         const c = cartaDaOpcao(el);
-        const tipo = !c ? '' : d.personagens.has(c.characterId) ? 'personagem' : d.obras.has(c.obraId) ? 'obra' : '';
-        let selo = el.querySelector('.clk-desejo');
-        if (!tipo) { if (selo) { selo.remove(); remedirEm(el); } continue; }
-        if (!selo) {
-          const img = [...el.querySelectorAll('img')].find((i) => chave(i.currentSrc || i.src));
-          if (!img) continue;
-          selo = document.createElement('span');
-          selo.className = 'clk-desejo';
-          selo.setAttribute('role', 'img');
-          img.parentElement.append(selo);
-        }
-        if (selo.dataset.tipo !== tipo) {
-          selo.dataset.tipo = tipo;
-          selo.classList.toggle('clk-so-obra', tipo === 'obra');
-          selo.innerHTML = tipo === 'obra' ? ICONE_OBRA : ICONE_QUER;
-          remedirEm(el);
-        }
-        const titulo = (tipo === 'obra' ? 'A obra está na lista de desejos ' : 'Na lista de desejos ') + (d.nome ? 'de ' + d.nome : 'da outra pessoa');
-        if (selo.title !== titulo) { selo.title = titulo; selo.setAttribute('aria-label', titulo); }
+        const meu = !!(c && meus) && ((meus.personagens || []).some((x) => x.characterId === c.characterId) || (meus.obras || []).some((x) => x.id === c.obraId));
+        porDesejos(el, [meu && { tipo: 'meu', titulo: 'Na sua lista de desejos' }, desejoDaOutra(d, c)].filter(Boolean));
       }
     }
   };
