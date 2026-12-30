@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.18
-// @novidade     Os filtros da "Quem quer" não ficam mais espremidos.
+// @version      4.19
+// @novidade     Filtro e ordem por corações da troca bem mais rápidos, e "Quem quer" já abre em Carta.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -598,6 +598,15 @@
     }
     try { localStorage.setItem('clk-ultima-busca', String(Date.now())); } catch {}
   };
+  // O site aceita 300 buscas por minuto (medido em 30/12/2026: recusou na 301ª). As leituras em grupo (filtros da "Quem quer",
+  // filtro e ordem por corações da troca) usam no máximo 200, somando todas as abas; o resto fica para o jogo e para as outras buscas do script.
+  const EM_GRUPO_POR_MINUTO = 200;
+  const gruposDoMinuto = () => {
+    try { return JSON.parse(localStorage.getItem('clk-pessoas-vistas') || '[]').filter(([em]) => em <= Date.now() && Date.now() - em < 60000); } catch { return []; }
+  };
+  const anotarGrupo = (n) => { try { localStorage.setItem('clk-pessoas-vistas', JSON.stringify([...gruposDoMinuto(), [Date.now(), n]])); } catch {} };
+  const vagasNoMinuto = () => EM_GRUPO_POR_MINUTO - gruposDoMinuto().reduce((t, [, n]) => t + n, 0);
+  const siteReclamou = () => horario('clk-devagar-ate', 60 * 60 * 1000) > Date.now();
 
   // "jaVai": sem o intervalo entre buscas (o Mais ou menos dá 10 s por palpite), mas nunca durante uma pausa.
   const api = async (caminho, jaVai = false) => {
@@ -2956,7 +2965,8 @@
   // Só busca quando a pessoa clica; fechar a janela ou mudar os filtros do jogo para tudo.
   const PAGINAS_FILTRO = 10;     // o que já vem escrito no campo "Páginas"
   const PAGINAS_POR_BUSCA = 5;   // 60 cartas, o máximo que o site aceita por busca
-  const INTERVALO_FILTRO = 3000; // tempo mínimo desde a última busca do script
+  const INTERVALO_FILTRO = 3000; // tempo mínimo desde a última busca do script, se o site andou reclamando
+  const LOTES_POR_VEZ = 5;       // blocos de 60 cartas lidos juntos
   const filtros = new Map();     // .escolha__lado -> estado do filtro daquela lista
   const lotesDaOrdem = new Map(); // pedido que a ordem por corações faz -> o pedido do jogo que ele substitui
   const pedidosDaLista = {};     // 'me' (Você dá) ou 'outra' (Você pede) -> último pedido que o jogo fez
@@ -3098,8 +3108,9 @@
   // O máximo de corações que uma carta ainda não lida pode ter. Infinity: não dá para saber.
   const tetoDoLote = (l, slots) => {
     const ultima = slots[slots.length - 1];
-    // vêm antes as da lista de desejos e, sem o filtro "Só os destravados", as travadas ficam no fim: só o último trecho serve
-    if (!ultima || ultima.wanted || !(ultima.locked || new URLSearchParams(l.nome).get('unlocked_only') === 'true')) return Infinity;
+    // vêm antes as da lista de desejos, e no fim fica um segundo grupo, com as travadas: só esse último trecho serve. Em "Só os destravados"
+    // o segundo grupo também existe (medido em 30/12/2026), mas nada na carta diz que ele começou: só dá para saber lendo tudo
+    if (!ultima || ultima.wanted || !ultima.locked) return Infinity;
     const trecho = slots.filter((c) => !c.wanted && !!c.locked === !!ultima.locked);
     // se um dia o site mudar a conta, a ordem não bate mais: aí lê a lista inteira
     if (trecho.some((c, i) => i && notaDoSite(c) > notaDoSite(trecho[i - 1]) + FOLGA_NOTA)) return Infinity;
@@ -3115,21 +3126,36 @@
   };
   const fatia = (todas, pagina) => todas.slice((pagina - 1) * POR_PAGINA_TROCA, pagina * POR_PAGINA_TROCA);
   const idDaVaga = (c) => c.id || [c.character_id, versaoDe(c)].join('|');
-  const pedirLote = async (l) => {
-    const u = new URLSearchParams(l.nome);
-    u.set('page', String(l.buscas + 1));
-    u.set('per_page', '60');
-    if (!l.buscas) u.set('include_summary', 'true');
-    const d = await comPrazo(l.buscar(u.toString()), 15000, 'lista da troca');
-    for (const c of d.slots || []) {
-      const k = idDaVaga(c);
-      if (!l.vistos.has(k)) { l.vistos.add(k); l.slots.push(c); }
+  // Pede os próximos blocos juntos e junta na ordem da lista. Se um falhar, os de antes dele já valeram.
+  const pedirLotes = async (l, quantos = 1) => {
+    anotarGrupo(quantos);
+    const res = await Promise.allSettled(Array.from({ length: quantos }, (_, i) => {
+      const u = new URLSearchParams(l.nome);
+      u.set('page', String(l.buscas + 1 + i));
+      u.set('per_page', '60');
+      if (!l.buscas && !i) u.set('include_summary', 'true');
+      return comPrazo(l.buscar(u.toString()), 15000, 'lista da troca');
+    }));
+    for (const r of res) {
+      if (r.status === 'rejected') throw r.reason;
+      const d = r.value;
+      for (const c of d.slots || []) {
+        const k = idDaVaga(c);
+        if (!l.vistos.has(k)) { l.vistos.add(k); l.slots.push(c); }
+      }
+      if (!l.buscas) l.resumo = d.summary;
+      l.buscas++;
+      l.paginas = d.total_pages || 1;
+      l.total = d.total || 0;
+      l.teto = tetoDoLote(l, d.slots || []);
     }
-    if (!l.buscas) l.resumo = d.summary;
-    l.buscas++;
-    l.paginas = d.total_pages || 1;
-    l.total = d.total || 0;
-    l.teto = tetoDoLote(l, d.slots || []);
+  };
+  // Quantos blocos pedir juntos: na abertura, 2 e depois 5, porque muitas vezes 1 ou 2 já bastam. Página longe: já vai de 5 em 5.
+  const lotesAgora = (l, pagina, vagas) => {
+    if (siteReclamou()) return 1;
+    const tudo = new URLSearchParams(l.nome).get('unlocked_only') === 'true'; // ver tetoDoLote
+    const certos = (tudo ? l.paginas : Math.ceil(pagina * POR_PAGINA_TROCA / 60)) - l.buscas; // estes serão lidos de qualquer jeito
+    return Math.min(Math.max(l.buscas < 2 ? 2 : LOTES_POR_VEZ, certos), LOTES_POR_VEZ, vagas, Math.min(l.paginas, MAXIMO_ORDEM_TROCA) - l.buscas);
   };
   // Troca as cartas na tela só se a página aberta mudou de verdade: as fotos não piscam a cada lote.
   const acertarTela = async (f, l) => {
@@ -3149,11 +3175,11 @@
     try {
       while (vale() && falta()) {
         try {
+          if (vagasNoMinuto() < 1) { await sono(1000); continue; } // já foram as 200 deste minuto
           const feito = await naFila([], async () => {
-            // os primeiros lotes vão no ritmo normal do script; lista comprida, mais devagar. Com a pessoa esperando a página, demora mais a frear
-            if (l.buscas >= (prontas(l, o.pagina * POR_PAGINA_TROCA) ? 5 : 20)) await sono(Math.max(0, ultimaBusca() + INTERVALO_FILTRO - Date.now()));
+            if (siteReclamou()) await sono(Math.max(0, ultimaBusca() + INTERVALO_FILTRO - Date.now()));
             await esperarVez();
-            return vale() ? pedirLote(l) : 'pulado';
+            return vale() ? pedirLotes(l, Math.max(1, lotesAgora(l, o.pagina, vagasNoMinuto()))) : 'pulado';
           }, { precisa: vale, nota: () => 6 });
           if (feito === 'pulado' || !vale()) break;
           erros = 0;
@@ -3176,7 +3202,7 @@
     o.pagina = pagina;
     if (!l.buscas) {
       try { localStorage.setItem('clk-ultima-busca', String(Date.now())); } catch {}
-      await (l.primeira = l.primeira || pedirLote(l).finally(() => { l.primeira = null; }));
+      await (l.primeira = l.primeira || pedirLotes(l).finally(() => { l.primeira = null; }));
     }
     if (f.ordem === o && o.lista === l) lerLista(f, l);
     // página que a leitura ainda não alcançou: o jogo mostra que está carregando, em vez de cartas que mudariam de lugar.
@@ -3379,21 +3405,31 @@
     while (vale() && f.buscas < ate && (!f.buscas || f.lidas < f.total)) {
       try {
         const { caminho, resto, q } = f.base;
-        const d = await naFila([], async () => {
-          await sono(Math.max(0, ultimaBusca() + INTERVALO_FILTRO - Date.now()));
+        const devagar = siteReclamou(), vagas = vagasNoMinuto();
+        if (vagas < 1) { await sono(1000); continue; } // já foram as 200 deste minuto
+        // o primeiro bloco vai sozinho: é ele que diz o tamanho da lista
+        const quantos = !f.buscas ? 1 : Math.min(devagar ? 1 : LOTES_POR_VEZ, vagas, ate - f.buscas, Math.ceil(f.total / 60) - f.buscas);
+        const res = await naFila([], async () => {
+          if (devagar) await sono(Math.max(0, ultimaBusca() + INTERVALO_FILTRO - Date.now()));
+          await esperarVez();
           if (!vale()) return 'pulado';
-          return api(`${caminho}?${resto}${q ? '&q=' + encodeURIComponent(q) : ''}&page=${f.buscas + 1}&per_page=60`);
+          anotarGrupo(quantos);
+          return Promise.allSettled(Array.from({ length: quantos }, (_, i) =>
+            api(`${caminho}?${resto}${q ? '&q=' + encodeURIComponent(q) : ''}&page=${f.buscas + 1 + i}&per_page=60`, true)));
         }, { precisa: vale, nota: () => 4 });
-        if (d === 'pulado' || !vale()) break;
-        const cartas = d.slots || [];
-        varrer(cartas); // os selos destas cartas não precisam mais de busca própria
-        for (const c of cartas) {
-          const k = [c.character_id, versaoDe(c)].join('|');
-          if (!f.cartas.has(k)) f.cartas.set(k, { quer: c.wanters_character || 0, nome: c.character_name || '', obra: c.work && c.work.name, foto: fotoDe(c) });
+        if (res === 'pulado' || !vale()) break;
+        for (const r of res) {
+          if (r.status === 'rejected') throw r.reason; // os blocos antes deste já valeram; daqui em diante, lê de novo
+          const d = r.value, cartas = d.slots || [];
+          varrer(cartas); // os selos destas cartas não precisam mais de busca própria
+          for (const c of cartas) {
+            const k = [c.character_id, versaoDe(c)].join('|');
+            if (!f.cartas.has(k)) f.cartas.set(k, { quer: c.wanters_character || 0, nome: c.character_name || '', obra: c.work && c.work.name, foto: fotoDe(c) });
+          }
+          f.buscas++;
+          f.lidas = f.buscas >= (d.total_pages || 1) ? d.total || 0 : f.buscas * 60;
+          f.total = d.total || 0;
         }
-        f.buscas++;
-        f.lidas = f.buscas >= (d.total_pages || 1) ? d.total || 0 : f.buscas * 60;
-        f.total = d.total || 0;
         erros = 0;
       } catch (e) {
         console.warn(e);
@@ -5017,13 +5053,7 @@
   // resposta já traz a contagem de todos os tipos: trocar de tipo não busca de novo. Só busca com um tipo ligado.
   const TIPOS_DA_LISTA = { holo: 'holo', shard: 'shard', lent: 'lent', pix: 'pix', inv: 'inv', prism: 'prism', hal: 'halloween', nat: 'christmas' }; // chave em RARAS -> nome na contagem do site
   const TTL_RARAS = 30 * 60 * 1000;
-  // O site aceita 300 buscas por minuto (medido em 30/12/2026: recusou na 301ª). O filtro usa no máximo 200, somando todas as
-  // abas; o resto fica para o jogo e para as outras buscas do script.
-  const PESSOAS_POR_VEZ = 10, PESSOAS_POR_MINUTO = 200;
-  const vistasNoMinuto = () => {
-    try { return JSON.parse(localStorage.getItem('clk-pessoas-vistas') || '[]').filter(([em]) => em <= Date.now() && Date.now() - em < 60000); } catch { return []; }
-  };
-  const anotarVistas = (n) => { try { localStorage.setItem('clk-pessoas-vistas', JSON.stringify([...vistasNoMinuto(), [Date.now(), n]])); } catch {} };
+  const PESSOAS_POR_VEZ = 10;
   const BUSCA_DAS_RARAS = { group_by: 'character', include_summary: 'true', page: '1', wanted_parts: 'both', wanted_only: 'true', unlocked_only: 'true', untradeable_last: 'true', free_only: 'true' };
   const rarasDaPessoa = new Map(); // id da pessoa -> { em, n: contagem por tipo, ou null se o site não deixou ver }
   const filtrosDeTipo = new Map(); // .modal__caixa -> { el, texto, tipo, rodando }
@@ -5223,7 +5253,7 @@
     modos.className = 'clk-modos';
     modos.setAttribute('role', 'group');
     modos.setAttribute('aria-label', 'O que buscar');
-    modos.innerHTML = '<button type="button" aria-pressed="true">Jogador</button><button type="button" aria-pressed="false">Carta</button>';
+    modos.innerHTML = '<button type="button" aria-pressed="false">Jogador</button><button type="button" aria-pressed="true">Carta</button>';
     Object.assign(entrada, { type: 'search', className: 'entrada clk-busca-carta', placeholder: 'Buscar carta', autocomplete: 'off' });
     entrada.setAttribute('aria-label', 'Buscar carta');
     lista.className = 'clk-sugestoes';
@@ -5290,7 +5320,10 @@
       }
       (naCarta ? entrada : doJogo).focus();
     });
+    const comCursor = document.activeElement === doJogo;
     campo.append(entrada, modos, lista);
+    campo.setAttribute('data-clk-carta', ''); // a janela abre em Carta
+    if (comCursor) entrada.focus();
   };
   const aplicarTipo = (caixa) => {
     const f = filtrosDeTipo.get(caixa);
@@ -5358,9 +5391,7 @@
     try {
       while (precisa() && erros < 5) {
         // Em grupos, no intervalo de sempre; antes, quem tem mais cartas da sua lista. Se o site andou reclamando, grupos menores.
-        const devagar = horario('clk-devagar-ate', 60 * 60 * 1000) > Date.now();
-        const vagas = PESSOAS_POR_MINUTO - vistasNoMinuto().reduce((t, [, n]) => t + n, 0);
-        const quantas = Math.min(devagar ? 3 : PESSOAS_POR_VEZ, vagas);
+        const quantas = Math.min(siteReclamou() ? 3 : PESSOAS_POR_VEZ, vagasNoMinuto());
         const grupo = faltam()
           .sort((a, b) => (temDaLista.get(b.id) || 0) - (temDaLista.get(a.id) || 0)).slice(0, Math.max(0, quantas));
         if (!grupo.length) {
@@ -5388,7 +5419,7 @@
           };
           const res = await naFila([], async () => {
             await esperarVez();
-            anotarVistas(grupo.length);
+            anotarGrupo(grupo.length);
             return Promise.allSettled(grupo.map(ver));
           }, { precisa, nota: () => 4 });
           if (res === 'pulado') break;
