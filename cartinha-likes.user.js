@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.03
-// @novidade     Notas nos amigos: o lápis na aba Amigos abre a janela para escrever.
+// @version      4.04
+// @novidade     Aba nova, Perfis salvos: guarde perfis, com notas e os recados das trocas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -459,6 +459,7 @@
     const caminho = new URL(url).pathname.replace(/^\/v1/, '');
     if (caminho === '/works') { obrasP = Promise.resolve(mapaDasObras(j)); return; }
     if (caminho === '/me/trades/pending') guardarPendentes(j);
+    if (/^\/me\/trades\/(pending|history|[0-9a-f-]{36}\/previous)$/i.test(caminho)) ocioso(() => { try { guardarRecados([...(j.sent || []), ...(j.received || []), ...(j.items || [])]); } catch (e) { console.warn(e); } });
     if (/^\/me\/minigames\/mais-ou-menos(\/|$)/.test(caminho)) lerMaisOuMenos(j);
     // Os leilões entram na hora, antes de a tela ser examinada: assim a lista não é pedida de novo.
     if (caminho === '/auctions') (j.items || []).forEach((a) => { if (a && a.status === 'open') anotarLeilao(a); });
@@ -2440,6 +2441,40 @@
     .clk-nota textarea:focus{outline:none;border-color:var(--marca)}
     .clk-nota__rodape{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
     .clk-nota__rodape>:first-child{margin-right:auto}
+    /* perfis salvos */
+    html[data-clk-salvos] .casca__conteudo>:not(.clk-salvos),html[data-clk-salvos] .casca__titulo:not(.clk-titulo),html[data-clk-salvos] .papel-de-parede{display:none!important}
+    .clk-salvos__topo{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+    .clk-salvos__topo input{box-sizing:border-box;width:320px;max-width:100%;height:42px;padding:0 14px;border:1px solid var(--linha-forte);border-radius:12px;background:var(--painel);color:var(--tinta);font:500 15px var(--fonte,"Outfit",system-ui,sans-serif)}
+    .clk-salvos__topo input:focus{outline:none;border-color:var(--marca)}
+    .clk-salvos__grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:14px;align-items:start}
+    .clk-salvos__vazio{grid-column:1/-1;padding:70px 20px;text-align:center;color:var(--tinta-2)}
+    .clk-salvos__vazio b{display:block;margin-bottom:6px;font-size:17px;color:var(--tinta)}
+    .clk-salvo{min-width:0;padding:14px;border:1px solid var(--linha);border-radius:16px;background:var(--painel)}
+    .clk-salvo__linha{display:flex;align-items:center;gap:8px}
+    .clk-salvo__pessoa{display:flex;flex:1;align-items:center;gap:12px;min-width:0;min-height:46px;color:inherit;text-decoration:none}
+    .clk-salvo__pessoa img{flex:none;width:46px;height:46px;border-radius:50%;object-fit:cover}
+    .clk-salvo__pessoa>span{min-width:0}
+    .clk-salvo__pessoa :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .clk-salvo__pessoa b{font-size:15px;font-weight:700;line-height:20px}
+    .clk-salvo__pessoa small{font-size:13px;line-height:18px;color:var(--tinta-2)}
+    .clk-salvo .botao{flex:none}
+    .clk-salvo__marca{color:var(--marca-forte)}
+    .clk-salvo__marca svg,.clk-salvar svg{width:18px;height:18px}
+    .clk-salvo textarea{display:block;box-sizing:border-box;width:100%;min-height:44px;max-height:220px;margin-top:12px;padding:10px 12px;resize:none;field-sizing:content;border:1px solid transparent;border-radius:12px;
+      background:var(--painel-2);color:var(--tinta);font:500 14.5px/1.45 var(--fonte,"Outfit",system-ui,sans-serif)}
+    .clk-salvo textarea:focus{outline:none;border-color:var(--marca)}
+    .clk-salvo textarea::placeholder{color:var(--tinta-3)}
+    .clk-salvo__saiu{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--tinta-2)}
+    /* os dois textos ocupam o mesmo lugar: o botão não muda de largura e não empurra os vizinhos */
+    .clk-salvar{display:inline-grid}
+    .clk-salvar>span{grid-area:1/1;display:flex;align-items:center;justify-content:center;gap:8px}
+    .clk-salvar[aria-pressed=true]>:first-child,.clk-salvar[aria-pressed=false]>:last-child{visibility:hidden}
+    .clk-recados__estado{margin:0 0 12px;font-size:13px;color:var(--tinta-2)}
+    .clk-recados__troca+.clk-recados__troca{margin-top:14px;padding-top:14px;border-top:1px solid var(--linha)}
+    .clk-recados__troca>small{display:block;font-size:12.5px;line-height:17px;color:var(--tinta-2);overflow-wrap:anywhere}
+    .clk-recados__troca>p{margin:8px 0 0;padding:8px 12px;border-left:2px solid var(--linha-forte);border-radius:10px;background:var(--painel-2);font-size:14.5px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
+    .clk-recados__troca>p.clk-recado-meu{border-left-color:var(--marca-forte)}
+    .clk-recados__troca img{display:block;width:72px;height:72px;margin-top:4px;object-fit:contain}
     .sentinela.clk-chamar{position:fixed;top:0;left:0;width:1px}
   `;
   const porCss = () => {
@@ -2773,6 +2808,7 @@
       tirarMedias();
       tirarFiltros();
       tirarNotas();
+      tirarSalvos();
     } else {
       vistos = new WeakMap(); // reexamina as cartas que já estão na tela
       agendar();
@@ -4666,7 +4702,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarNotas(); tirarChat(); tirarOrdem(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -4689,6 +4725,7 @@
     examinarEmTroca();
     examinarVsf();
     examinarNotas();
+    examinarSalvos();
     examinarChat();
     examinarOrdem();
     for (const img of document.querySelectorAll(seletor)) {
@@ -4993,6 +5030,351 @@
   };
 
   window.addEventListener('resize', () => { if (telaAtual() === '/amigos') agendar(); }); // o vão muda com a janela
+
+  // ---------- perfis salvos ----------
+  // Aba da extensão no menu do jogo, abaixo de Amigos: os perfis que a pessoa salvou, cada um com a nota (a mesma da aba Amigos) e os
+  // recados das trocas. Tudo fica no Tampermonkey. A aba é um "#perfis-salvos" no endereço: a tela do jogo continua montada por baixo,
+  // escondida, e volta como estava. Só o botão "Recados" faz busca no site.
+  const FITA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4.5L6 21z"></path></svg>';
+  const FITA_CHEIA = FITA.replace('fill="none"', 'fill="currentColor"');
+  const criarEl = (tag, classe = '', texto = '') => {
+    const e = document.createElement(tag);
+    if (classe) e.className = classe;
+    if (texto) e.textContent = texto;
+    if (tag === 'button') e.type = 'button';
+    return e;
+  };
+  const objetoDoGm = (nome) => { const o = gmLer(nome, {}); return o && typeof o === 'object' ? o : {}; };
+  const lerSalvos = () => objetoDoGm('perfisSalvos'); // id -> { nome, apelido, foto, em }
+  const gravarSalvo = (id, dados) => {
+    const salvos = { ...lerSalvos() }; // relê na hora: outra aba pode ter gravado
+    if (dados) salvos[id] = dados; else delete salvos[id];
+    gmGravar('perfisSalvos', salvos);
+  };
+
+  // O jogo apaga o histórico de trocas em 7 dias; aqui os recados ficam. id da pessoa -> { lido, trocas: { id da troca -> {em, fim, deu, veio, recados} } }
+  // Tirar a pessoa dos salvos não apaga a nota nem os recados: salvando de novo, eles voltam.
+  const lerRecados = () => objetoDoGm('recadosDasTrocas');
+  const recadosDe = (id) => Object.values((lerRecados()[id] || {}).trocas || {}).sort((a, b) => b.em - a.em);
+  const contarRecados = (id) => recadosDe(id).reduce((n, t) => n + t.recados.length, 0);
+  // Também recebe as respostas que o próprio jogo pede (pendentes, histórico): dos perfis salvos, guarda sem busca nenhuma.
+  function guardarRecados(trocas, quem) {
+    const salvos = lerSalvos(), tudo = { ...lerRecados() };
+    let mudou = false;
+    for (const t of trocas) {
+      const dela = t && [t.initiator, t.receiver].find((p) => p && (quem ? p.id === quem : salvos[p.id]));
+      if (!dela) continue;
+      const elaPropos = t.initiator === dela, recados = [];
+      const por = (meu, texto, figura) => {
+        if (texto || figura) recados.push({ meu, texto: texto || '', ...(figura ? { figurinha: figura.name || 'figurinha', url: figura.url || '' } : {}) });
+      };
+      por(!elaPropos, t.message, t.sticker);
+      por(elaPropos, t.reject_message || t.accept_message, t.reject_sticker || t.accept_sticker); // quem responde é quem recebeu
+      if (!recados.length) continue;
+      const nomes = (cartas) => (cartas || []).map((c) => c && c.character_name).filter(Boolean);
+      const propos = nomes(t.initiator_cards || t.offered_cards), pediu = nomes(t.receiver_cards || t.wanted_cards);
+      const nova = { em: Date.parse(t.completed_at || t.moved_at || t.created_at) || Date.now(), fim: /^(countered|cancelled)$/.test(t.close_reason) ? t.close_reason : t.status || '', deu: elaPropos ? pediu : propos, veio: elaPropos ? propos : pediu, recados };
+      const pessoa = tudo[dela.id] || {}, antes = (pessoa.trocas || {})[t.id];
+      // o endereço da figurinha vem assinado e muda a cada resposta: sozinho, não é motivo para gravar
+      const semUrl = (x) => JSON.stringify(x, (k, v) => (k === 'url' ? undefined : v));
+      if (antes && semUrl(antes) === semUrl(nova)) continue;
+      tudo[dela.id] = { ...pessoa, trocas: { ...pessoa.trocas, [t.id]: nova } };
+      mudou = true;
+    }
+    if (mudou) gmGravar('recadosDasTrocas', tudo);
+  }
+  // As trocas com a pessoa, 10 por busca, até onde já tinha sido lido. Quando houve contraproposta, as propostas de antes dela são outra busca.
+  const PAGINAS_DE_RECADOS = 5;
+  const lidosAgora = new Map(); // abrir de novo em seguida não busca outra vez
+  const buscarRecados = async (id, precisa) => {
+    if (Date.now() - (lidosAgora.get(id) || 0) < 60 * 1000) return;
+    const pedir = async (caminho) => {
+      const d = await naFila([], () => api(caminho), { precisa, nota: () => 10 });
+      if (d === 'pulado') throw new Error('cartinha-likes: busca de recados cancelada');
+      return d;
+    };
+    const comeco = Date.now(), lido = (lerRecados()[id] || {}).lido || 0;
+    const novas = [];
+    let cursor = '', acabou = false;
+    for (let n = 0; n < PAGINAS_DE_RECADOS && !acabou; n++) {
+      const d = await pedir('/me/trades/history?with_user_id=' + encodeURIComponent(id) + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+      const itens = (d && d.items) || [], daqui = itens.filter((t) => !(Date.parse(t.completed_at) < lido));
+      guardarRecados(daqui, id);
+      novas.push(...daqui);
+      cursor = (d && d.next_cursor) || '';
+      acabou = !cursor || daqui.length < itens.length;
+    }
+    for (const t of novas.filter((x) => x.has_previous).slice(0, 10)) {
+      const d = await pedir('/me/trades/' + encodeURIComponent(t.id) + '/previous');
+      guardarRecados((d && d.items) || [], id);
+    }
+    lidosAgora.set(id, Date.now());
+    if (acabou) { // 5 min de folga para o relógio do computador
+      const tudo = lerRecados();
+      gmGravar('recadosDasTrocas', { ...tudo, [id]: { ...tudo[id], lido: comeco - 5 * 60 * 1000 } });
+    }
+  };
+  const FIM_DA_TROCA = { completed: 'Aceita', rejected: 'Recusada', expired: 'Expirada', cancelled: 'Cancelada', pending: 'Em aberto', countered: 'Contraproposta' };
+  const abrirRecados = (id, nome) => {
+    if (document.querySelector('.clk-recados')) return;
+    const el = criarEl('dialog', 'clk-historico clk-recados'), topo = criarEl('header'), fechar = criarEl('button', '', '×');
+    const estado = criarEl('p', 'clk-recados__estado'), lista = criarEl('div');
+    el.setAttribute('aria-label', 'Recados das trocas com ' + nome);
+    estado.setAttribute('role', 'status');
+    fechar.setAttribute('aria-label', 'Fechar');
+    fechar.addEventListener('click', () => el.close());
+    el.addEventListener('mousedown', (ev) => {
+      const r = el.getBoundingClientRect();
+      if (ev.target === el && (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom)) el.close();
+    });
+    el.addEventListener('keydown', (ev) => ev.stopPropagation());
+    el.addEventListener('close', () => { el.remove(); acertarContas(); });
+    const desenharRecados = () => lista.replaceChildren(...recadosDe(id).map((t) => {
+      const bloco = criarEl('section', 'clk-recados__troca');
+      const quando = new Date(t.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+      bloco.append(criarEl('small', '', [FIM_DA_TROCA[t.fim], quando].filter(Boolean).join(' · ')));
+      const cartas = [t.deu.length && 'Suas: ' + t.deu.join(', '), t.veio.length && 'De ' + nome + ': ' + t.veio.join(', ')].filter(Boolean).join(' · ');
+      if (cartas) bloco.append(criarEl('small', '', cartas));
+      for (const r of t.recados) {
+        const p = criarEl('p', r.meu ? 'clk-recado-meu' : '');
+        p.append(criarEl('b', '', (r.meu ? 'Você' : nome) + ': '), r.texto);
+        if (r.figurinha) {
+          const escrita = () => document.createTextNode(`${r.texto ? ' ' : ''}[figurinha: ${r.figurinha}]`);
+          if (/^https:\/\/([\w-]+\.)*cartinha\.net\//.test(r.url)) {
+            const img = criarEl('img');
+            img.alt = r.figurinha;
+            img.addEventListener('error', () => img.replaceWith(escrita())); // o endereço venceu
+            img.src = r.url;
+            p.append(img);
+          } else p.append(escrita());
+        }
+        bloco.append(p);
+      }
+      return bloco;
+    }));
+    const h = criarEl('h3', '', 'Recados');
+    h.append(criarEl('small', '', nome));
+    topo.append(h, fechar);
+    el.append(topo, estado, lista);
+    desenharRecados();
+    estado.textContent = 'Procurando recados novos…';
+    document.body.append(el);
+    el.showModal();
+    buscarRecados(id, () => el.isConnected).then(() => {
+      desenharRecados();
+      estado.textContent = lista.childElementCount ? 'Os recados ficam guardados aqui mesmo depois de a troca sair do histórico do jogo.' : 'Nenhum recado nas trocas com esta pessoa. O jogo só mostra os últimos 7 dias.';
+    }).catch((e) => {
+      console.warn(e);
+      desenharRecados();
+      estado.textContent = 'Não consegui consultar o site agora. ' + (lista.childElementCount ? 'Estes são os recados já guardados.' : 'Tente de novo daqui a pouco.');
+    });
+  };
+
+  // ---- a tela ----
+  const MARCA_SALVOS = '#perfis-salvos';
+  const naTelaSalvos = () => location.hash === MARCA_SALVOS;
+  // Troca de tela sem recarregar a página: muda o endereço e avisa o roteador do jogo, como o "voltar" do navegador faz.
+  const mudarEndereco = (ir, avisarJogo) => {
+    const antes = pagina.history.state || {};
+    const estado = { ...antes, key: Math.random().toString(36).slice(2, 10), idx: (antes.idx || 0) + 1 };
+    pagina.history.pushState(estado, '', ir);
+    if (avisarJogo) pagina.dispatchEvent(new pagina.PopStateEvent('popstate', { state: estado }));
+  };
+  let buscaSalvos = '', ordemSalvos = 'recentes';
+  function acertarContas(onde = document) {
+    for (const b of onde.querySelectorAll('.clk-salvo__recados')) {
+      const n = contarRecados(b.dataset.id), texto = 'Recados' + (n ? ' · ' + n : '');
+      if (b.textContent !== texto) b.textContent = texto;
+    }
+  }
+  const fichaDoSalvo = (id, p) => {
+    const el = criarEl('article', 'clk-salvo'), linha = criarEl('div', 'clk-salvo__linha'), link = criarEl('a', 'clk-salvo__pessoa'), textos = criarEl('span');
+    const recados = criarEl('button', 'botao botao--p clk-salvo__recados'), marca = criarEl('button', 'botao botao--fantasma botao--icone botao--p clk-salvo__marca'), nota = criarEl('textarea');
+    link.href = '/jogadores/' + encodeURIComponent(p.apelido);
+    link.addEventListener('click', (ev) => {
+      if (ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return; // abrir em outra aba continua valendo
+      ev.preventDefault();
+      mudarEndereco(link.getAttribute('href'), true);
+      acertarSalvos();
+    });
+    if (p.foto) { // endereço vencido: fica sem foto, sem busca para achar outra
+      const img = criarEl('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.addEventListener('error', () => img.remove());
+      img.src = p.foto;
+      link.append(img);
+    }
+    textos.append(criarEl('b', '', p.nome), criarEl('small', '', '@' + p.apelido));
+    link.append(textos);
+    recados.dataset.id = id;
+    recados.title = 'Ver e guardar os recados das trocas';
+    recados.addEventListener('click', () => abrirRecados(id, p.nome));
+    marca.innerHTML = FITA_CHEIA;
+    marca.title = 'Tirar dos salvos';
+    marca.setAttribute('aria-label', `Tirar ${p.nome} dos salvos`);
+    nota.rows = 1;
+    nota.maxLength = 2000;
+    nota.placeholder = 'Escrever nota';
+    nota.setAttribute('aria-label', 'Nota sobre ' + p.nome);
+    nota.value = lerNotas()[id] || '';
+    let espera = 0;
+    const guardar = () => {
+      clearTimeout(espera);
+      espera = 0;
+      gravarNota(id, nota.value.trim());
+    };
+    nota.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(guardar, 400); });
+    nota.addEventListener('blur', () => { if (espera) guardar(); });
+    nota.addEventListener('keydown', (ev) => ev.stopPropagation()); // os atalhos do jogo não reagem ao que é digitado
+    marca.addEventListener('click', () => {
+      if (espera) guardar();
+      gravarSalvo(id, null);
+      const saiu = criarEl('div', 'clk-salvo__linha'), desfazer = criarEl('button', 'botao botao--p', 'Desfazer');
+      saiu.append(criarEl('span', 'clk-salvo__saiu', p.nome + ' saiu dos salvos'), desfazer);
+      desfazer.addEventListener('click', () => { gravarSalvo(id, p); el.replaceChildren(linha, nota); marca.focus(); });
+      el.replaceChildren(saiu);
+      desfazer.focus();
+    });
+    linha.append(link, recados, marca);
+    el.append(linha, nota);
+    return el;
+  };
+  const encherSalvos = (grade) => {
+    const salvos = lerSalvos(), notas = lerNotas(), busca = buscaSalvos.trim().toLowerCase();
+    const lista = Object.entries(salvos).filter(([id, p]) => `${p.nome} @${p.apelido} ${notas[id] || ''}`.toLowerCase().includes(busca))
+      .sort(([, a], [, b]) => (ordemSalvos === 'az' ? a.nome.localeCompare(b.nome, 'pt-BR') : b.em - a.em));
+    if (lista.length) grade.replaceChildren(...lista.map(([id, p]) => fichaDoSalvo(id, p)));
+    else {
+      const vazio = criarEl('div', 'clk-salvos__vazio');
+      if (busca) vazio.append(criarEl('b', '', 'Ninguém encontrado'), 'Tente outro nome ou uma palavra da nota.');
+      else vazio.append(criarEl('b', '', 'Nenhum perfil salvo'), 'Abra o perfil de alguém e clique em "Salvar perfil".');
+      grade.replaceChildren(vazio);
+    }
+    acertarContas(grade); // na abertura a grade ainda não está na página
+  };
+  const montarSalvos = () => {
+    const tela = criarEl('div', 'tela clk-salvos'), topo = criarEl('div', 'clk-salvos__topo'), campo = criarEl('input'), grade = criarEl('div', 'clk-salvos__grade');
+    campo.type = 'search';
+    campo.value = buscaSalvos;
+    campo.placeholder = 'Filtrar por nome ou nota';
+    campo.setAttribute('aria-label', campo.placeholder);
+    campo.addEventListener('input', () => { buscaSalvos = campo.value; encherSalvos(grade); });
+    campo.addEventListener('keydown', (ev) => ev.stopPropagation());
+    topo.append(campo);
+    const botoes = [['recentes', 'Mais recentes'], ['az', 'A–Z']].map(([qual, nome]) => {
+      const b = criarEl('button', 'ficha', nome);
+      b.dataset.ordem = qual;
+      b.addEventListener('click', () => { ordemSalvos = qual; acertarOrdem(); encherSalvos(grade); });
+      return b;
+    });
+    const acertarOrdem = () => {
+      for (const b of botoes) b.setAttribute('aria-pressed', String(b.dataset.ordem === ordemSalvos));
+    };
+    acertarOrdem();
+    topo.append(...botoes);
+    tela.append(topo, grade);
+    encherSalvos(grade);
+    return tela;
+  };
+  let apagados = []; // itens do menu do jogo que perderam o destaque enquanto a aba está aberta
+  const fecharSalvos = () => {
+    const tela = document.querySelector('.clk-salvos');
+    if (tela && tela.contains(document.activeElement)) document.activeElement.blur(); // grava a nota que estava sendo escrita
+    if (tela) tela.remove();
+    for (const e of document.querySelectorAll('.clk-titulo')) e.remove();
+    document.documentElement.removeAttribute('data-clk-salvos');
+    for (const a of apagados) if (a.isConnected && a.getAttribute('aria-current') === 'page') a.classList.add('active');
+    apagados = [];
+    const item = document.querySelector('.clk-nav-salvos');
+    if (item) { item.classList.remove('active'); item.removeAttribute('aria-current'); }
+  };
+  const acertarSalvos = () => {
+    const raiz = document.documentElement, conteudo = document.querySelector('.casca__conteudo');
+    if (!naTelaSalvos() || !conteudo || desligadaAqui()) { if (raiz.hasAttribute('data-clk-salvos')) fecharSalvos(); return; }
+    porCss();
+    if (!conteudo.querySelector(':scope > .clk-salvos')) {
+      const nova = !raiz.hasAttribute('data-clk-salvos');
+      conteudo.append(montarSalvos());
+      raiz.setAttribute('data-clk-salvos', '');
+      if (nova) scrollTo(0, 0);
+    }
+    const titulo = document.querySelector('.casca__titulo:not(.clk-titulo)');
+    if (titulo && !document.querySelector('.clk-titulo')) titulo.after(criarEl('h1', titulo.className + ' clk-titulo', 'Perfis salvos'));
+    for (const a of document.querySelectorAll('.nav__item.active:not(.clk-nav-salvos), .casca__eu.active')) { a.classList.remove('active'); apagados.push(a); }
+    const item = document.querySelector('.clk-nav-salvos');
+    if (item) { item.classList.add('active'); item.setAttribute('aria-current', 'page'); }
+  };
+  window.addEventListener('popstate', () => setTimeout(acertarSalvos));
+  // o clique num item do menu da tela que está por baixo não muda nada na página, só o endereço
+  document.addEventListener('click', () => { if (document.documentElement.hasAttribute('data-clk-salvos')) setTimeout(acertarSalvos); }, true);
+
+  // O perfil aberto, como o jogo o tem na memória. No próprio perfil não há o que salvar.
+  const perfilAberto = () => {
+    const topo = document.querySelector('.perfil');
+    for (let f = fibraDe(topo), n = 0; f && n < 8; f = f.return, n++) {
+      const p = f.memoizedProps && f.memoizedProps.perfil;
+      const apelido = p && String(p.apelido || p.handle || '').replace(/^@/, '');
+      if (apelido && p.id) return { ...p, apelido };
+    }
+    return null;
+  };
+  const dadosDoPerfil = (p, em) => ({ nome: p.nome || p.apelido, apelido: p.apelido, foto: p.avatarPequena || p.avatarUrl || '', em });
+  const tirarSalvos = () => {
+    fecharSalvos();
+    for (const e of document.querySelectorAll('.clk-nav-salvos, .clk-salvar')) e.remove();
+  };
+  const examinarSalvos = () => {
+    const amigos = document.querySelector('.nav a.nav__item[href="/amigos"]');
+    if (amigos && !document.querySelector('.clk-nav-salvos')) {
+      const item = criarEl('a', 'nav__item clk-nav-salvos'), nome = criarEl('span', 'nav__nome', 'Perfis salvos');
+      item.href = MARCA_SALVOS;
+      item.title = 'Perfis salvos';
+      item.innerHTML = FITA;
+      item.firstChild.setAttribute('class', 'icone');
+      item.append(nome);
+      item.addEventListener('click', (ev) => {
+        if (ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+        ev.preventDefault();
+        if (!naTelaSalvos()) mudarEndereco(location.pathname + location.search + MARCA_SALVOS, false);
+        acertarSalvos();
+      });
+      amigos.after(item);
+    }
+    acertarSalvos();
+    const acoes = document.querySelector('.perfil__acoes'), p = acoes && perfilAberto(), eu = document.querySelector('.casca__eu .pessoa__apelido');
+    let b = document.querySelector('.clk-salvar');
+    if (!p || p.euMesmo || (eu && eu.textContent.trim() === '@' + p.apelido)) { if (b) b.remove(); return; }
+    if (b && b.dataset.id !== p.id) { b.remove(); b = null; }
+    if (!b) {
+      b = criarEl('button', 'botao clk-salvar');
+      b.dataset.id = p.id;
+      for (const [desenho, texto] of [[FITA, 'Salvar perfil'], [FITA_CHEIA, 'Salvo']]) {
+        const s = criarEl('span');
+        s.innerHTML = desenho;
+        s.append(texto);
+        b.append(s);
+      }
+      b.addEventListener('click', () => {
+        const atual = perfilAberto();
+        if (!atual || atual.id !== b.dataset.id) return;
+        gravarSalvo(atual.id, lerSalvos()[atual.id] ? null : dadosDoPerfil(atual, Date.now()));
+        examinarSalvos();
+      });
+      const propor = [...acoes.children].find((x) => x.textContent.trim() === 'Propor troca');
+      if (propor) propor.after(b); else acoes.prepend(b);
+    }
+    const salvo = lerSalvos()[p.id];
+    if (salvo) { // a pessoa mudou de nome, de @ ou de foto: a ficha acompanha, com o que a tela já tem
+      const atual = dadosDoPerfil(p, salvo.em);
+      const semAssinatura = (x) => JSON.stringify({ ...x, foto: x.foto.split('?')[0] });
+      const fotoVelha = salvo.foto !== atual.foto && !b.dataset.fotoNova;
+      if (semAssinatura(atual) !== semAssinatura(salvo) || fotoVelha) { b.dataset.fotoNova = '1'; gravarSalvo(p.id, atual); }
+    }
+    b.setAttribute('aria-pressed', String(!!salvo));
+    b.title = salvo ? 'Tirar dos salvos' : 'Guardar na aba Perfis salvos';
+    b.setAttribute('aria-label', salvo ? 'Salvo. Tirar dos salvos' : 'Salvar perfil');
+  };
 
   // ---------- atalho: em "Quem tem", clicar na pessoa já abre a tela de propor troca ----------
   // Aciona o próprio "Propor troca" do jogo; nada é enviado. Clicar na seta ("1 cópia") continua

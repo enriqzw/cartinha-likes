@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.03
-// @novidade     Notas nos amigos: o lápis na aba Amigos abre a janela para escrever.
+// @version      4.04
+// @novidade     Aba nova, Perfis salvos: guarde perfis, com notas e os recados das trocas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
