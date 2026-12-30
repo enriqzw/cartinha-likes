@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.08
-// @novidade     Notas também pela fita das Trocas, com um campo novo só para Obras.
+// @version      4.09
+// @novidade     Perfis salvos sem foto agora mostram a inicial do nome.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2470,6 +2470,7 @@
     .clk-salvo__pessoa{display:flex;flex:1;align-items:center;gap:12px;min-width:0;min-height:46px;color:inherit;text-decoration:none}
     .clk-salvo__pessoa img{flex:none;width:46px;height:46px;border-radius:50%;object-fit:cover}
     .clk-salvo__pessoa>span{min-width:0}
+    .clk-salvo__pessoa>.clk-salvo__inicial{--t:46px;flex:none;width:46px;height:46px}
     .clk-salvo__pessoa :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .clk-salvo__pessoa b{font-size:15px;font-weight:700;line-height:20px}
     .clk-salvo__pessoa small{font-size:13px;line-height:18px;color:var(--tinta-2)}
@@ -5301,11 +5302,14 @@
       mudarEndereco(link.getAttribute('href'), true);
       acertarSalvos();
     });
-    if (p.foto) { // endereço vencido: fica sem foto, sem busca para achar outra
+    const inicial = criarEl('span', 'avatar clk-salvo__inicial', ([...(p.nome || p.apelido).trim()][0] || '?').toUpperCase()); // o círculo do jogo para quem não tem foto
+    inicial.setAttribute('aria-hidden', 'true');
+    if (!p.foto) link.append(inicial);
+    else { // endereço vencido: fica a inicial, sem busca para achar outra foto
       const img = criarEl('img');
       img.alt = '';
       img.loading = 'lazy';
-      img.addEventListener('error', () => img.remove());
+      img.addEventListener('error', () => img.replaceWith(inicial));
       img.src = p.foto;
       link.append(img);
     }
