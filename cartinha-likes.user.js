@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.06
-// @novidade     Na troca, um selo laranja marca as cartas que a outra pessoa também deseja.
+// @version      4.07
+// @novidade     Salvar perfil também nas abas de Trocas: é a fita ao lado da pessoa.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2470,6 +2470,16 @@
     .clk-salvo textarea:focus{outline:none;border-color:var(--marca)}
     .clk-salvo textarea::placeholder{color:var(--tinta-3)}
     .clk-salvo__saiu{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--tinta-2)}
+    /* nas abas de Trocas, só o ícone, ao lado do nome; a margem negativa não deixa a linha crescer */
+    .clk-salvar-troca.clk-salvar-troca{flex:none;width:24px;height:24px;min-height:0;margin:-3px 0;padding:0;border-radius:99px}
+    .clk-salvar-troca svg{width:14px;height:14px}
+    .clk-salvar-troca.clk-salvar-troca[aria-pressed=true]{color:var(--marca-forte)}
+    .pessoa__texto:has(>.clk-salvar-troca){display:grid;grid-template-columns:minmax(0,max-content) minmax(24px,1fr);column-gap:6px}
+    .pessoa__texto:has(>.clk-salvar-troca)>:not(.pessoa__nome,.clk-salvar-troca){grid-column:1/-1}
+    /* no Histórico não sobra largura: fica solta no vão do meio, encostada na pessoa, sem encurtar o nome */
+    .troca-feita-item a.pessoa:has(>.clk-salvar-troca){position:relative}
+    .troca-feita-item a.pessoa>.clk-salvar-troca{position:absolute;top:50%;left:calc(100% + 4px);margin:-12px 0 0}
+    .troca-feita-item :is(.troca-feita__ponta:last-child,.ida-ao-monte) a.pessoa>.clk-salvar-troca{left:auto;right:calc(100% + 4px)}
     /* os dois textos ocupam o mesmo lugar: o botão não muda de largura e não empurra os vizinhos */
     .clk-salvar{display:inline-grid}
     .clk-salvar>span{grid-area:1/1;display:flex;align-items:center;justify-content:center;gap:8px}
@@ -5390,9 +5400,53 @@
     return null;
   };
   const dadosDoPerfil = (p, em) => ({ nome: p.nome || p.apelido, apelido: p.apelido, foto: p.avatarPequena || p.avatarUrl || '', em });
+  const alternarSalvo = (p) => {
+    gravarSalvo(p.id, lerSalvos()[p.id] ? null : dadosDoPerfil(p, Date.now()));
+    examinarSalvos();
+  };
+  // A outra pessoa da troca, que o cartão já traz. Troca rápida mandada a várias de uma vez não tem uma pessoa só.
+  const pessoaDaTroca = (cartao) => {
+    for (let f = fibraDe(cartao), n = 0; f && n < 4; f = f.return, n++) {
+      const t = f.memoizedProps && (f.memoizedProps.troca || f.memoizedProps.item);
+      if (!t) continue;
+      if (t.lote && t.lote.total > 1) return null;
+      const p = t.with || [t.a, t.b].map((x) => x && x.pessoa).find((x) => x && x.id && !x.euMesmo);
+      return p && p.id && p.apelido ? p : null;
+    }
+    return null;
+  };
+  const examinarSalvarNasTrocas = () => {
+    if (telaAtual() !== '/trocas') return;
+    const salvos = lerSalvos();
+    for (const cartao of document.querySelectorAll('.tela .proposta, .tela .troca-feita-item')) {
+      const p = pessoaDaTroca(cartao);
+      // no Histórico há dois lados: o da outra pessoa é o que leva ao perfil dela
+      const link = p && [...cartao.querySelectorAll('.proposta__topo a.pessoa, .troca-feita__ponta > a.pessoa, .ida-ao-monte a.pessoa')]
+        .find((a) => cartao.matches('.proposta') || decodeURIComponent(a.pathname).toLowerCase() === '/jogadores/' + p.apelido.toLowerCase());
+      let b = cartao.querySelector('.clk-salvar-troca');
+      if (b && !(link && link.contains(b))) { b.remove(); b = null; }
+      if (!link) continue;
+      if (!b) {
+        b = criarEl('button', 'botao botao--fantasma clk-salvar-troca');
+        b.addEventListener('click', (ev) => {
+          ev.preventDefault(); // está dentro do link do perfil
+          ev.stopPropagation();
+          const atual = pessoaDaTroca(cartao); // o jogo reaproveita o cartão para outra troca
+          if (atual) alternarSalvo(atual);
+        });
+        const linha = link.querySelector('.pessoa__linha'), nomeDela = link.querySelector('.pessoa__nome');
+        if (cartao.matches('.troca-feita-item') || !nomeDela) link.append(b);
+        else if (linha) linha.append(b); // nome com etiquetas: depois delas
+        else nomeDela.after(b);
+      }
+      const salvo = String(!!salvos[p.id]), nome = (salvo === 'true' ? 'Tirar dos salvos: ' : 'Salvar perfil: ') + (p.nome || p.apelido);
+      if (b.getAttribute('aria-pressed') !== salvo) { b.setAttribute('aria-pressed', salvo); b.innerHTML = salvo === 'true' ? FITA_CHEIA : FITA; }
+      if (b.title !== nome) { b.title = nome; b.setAttribute('aria-label', nome); }
+    }
+  };
   const tirarSalvos = () => {
     fecharSalvos();
-    for (const e of document.querySelectorAll('.clk-nav-salvos, .clk-salvar')) e.remove();
+    for (const e of document.querySelectorAll('.clk-nav-salvos, .clk-salvar, .clk-salvar-troca')) e.remove();
   };
   const examinarSalvos = () => {
     const amigos = document.querySelector('.nav a.nav__item[href="/amigos"]');
@@ -5412,6 +5466,7 @@
       amigos.after(item);
     }
     acertarSalvos();
+    examinarSalvarNasTrocas();
     const acoes = document.querySelector('.perfil__acoes'), p = acoes && perfilAberto(), eu = document.querySelector('.casca__eu .pessoa__apelido');
     let b = document.querySelector('.clk-salvar');
     if (!p || p.euMesmo || (eu && eu.textContent.trim() === '@' + p.apelido)) { if (b) b.remove(); return; }
@@ -5428,8 +5483,7 @@
       b.addEventListener('click', () => {
         const atual = perfilAberto();
         if (!atual || atual.id !== b.dataset.id) return;
-        gravarSalvo(atual.id, lerSalvos()[atual.id] ? null : dadosDoPerfil(atual, Date.now()));
-        examinarSalvos();
+        alternarSalvo(atual);
       });
       const propor = [...acoes.children].find((x) => x.textContent.trim() === 'Propor troca');
       if (propor) propor.after(b); else acoes.prepend(b);
