@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.08
-// @novidade     Notas também pela fita das Trocas, com um campo novo só para Obras.
+// @version      4.09
+// @novidade     Recados: salve os que quiser pelo balão no Histórico, ou deixe guardar todos.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -34,6 +34,7 @@
   // 9) os estilos da carta à esquerda da carta aberta e da "Quem tem"; desligada, a "Quem tem" mostra só o do filtro ligado
   // 10) os previews: tudo o que aparece à esquerda da carta aberta, da "Quem tem" e da "Quem quer"; desligada, a 9 nem aparece
   // 11) aviso de Troca rápida recusada; começa desligada (o aviso não aparece)
+  // 13) (na aba Perfis salvos, não no menu) recados: guardar todos ou só os marcados
   // 12) a fita das Trocas abre a janela de nota ao salvar; desligada, o clique só salva (ou tira) a pessoa
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
@@ -465,8 +466,13 @@
     const juntar = (lado) => [...(j[lado] || []), ...(antes[lado] || []).filter((t) => !sairam.has(t.id))];
     pendentesDoJogo = { em: Date.now(), d: { sent: juntar('sent'), received: juntar('received') } };
   };
+  const historicoVisto = new Map(); // id -> a troca do Histórico como o site mandou, com os recados: o botão de salvar recado usa
   const lerDoJogo = (url, j) => {
     const caminho = new URL(url).pathname.replace(/^\/v1/, '');
+    if (caminho === '/me/trades/history') {
+      for (const t of j.items || []) { historicoVisto.delete(t.id); historicoVisto.set(t.id, t); }
+      while (historicoVisto.size > 1000) historicoVisto.delete(historicoVisto.keys().next().value);
+    }
     if (caminho === '/works') { obrasP = Promise.resolve(mapaDasObras(j)); return; }
     if (caminho === '/me/trades/pending') guardarPendentes(j);
     if (/^\/me\/trades\/(pending|history|[0-9a-f-]{36}\/previous)$/i.test(caminho)) ocioso(() => { try { guardarRecados([...(j.sent || []), ...(j.received || []), ...(j.items || [])]); } catch (e) { console.warn(e); } });
@@ -2496,6 +2502,17 @@
     .clk-salvar{display:inline-grid}
     .clk-salvar>span{grid-area:1/1;display:flex;align-items:center;justify-content:center;gap:8px}
     .clk-salvar[aria-pressed=true]>:first-child,.clk-salvar[aria-pressed=false]>:last-child{visibility:hidden}
+    .clk-salvos__modo{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-left:auto;font-size:13px;font-weight:600;color:var(--tinta-2)}
+    /* solto, à esquerda dos botões do jogo no pé da troca: não empurra nada */
+    .troca-feita__acoes:has(>.clk-balao){position:relative}
+    :is(.clk-balao,.clk-recados__marca){display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;background:none;color:var(--tinta-2);cursor:pointer}
+    .clk-balao{position:absolute;right:calc(100% + 4px);top:50%;margin-top:-14px}
+    :is(.clk-balao,.clk-recados__marca) svg{width:20px;height:20px}
+    :is(.clk-balao,.clk-recados__marca):hover{color:var(--tinta)}
+    :is(.clk-balao,.clk-recados__marca)[aria-pressed=true]{color:var(--marca-forte)}
+    .clk-balao:disabled{opacity:.4}
+    .clk-recados__marca{float:right;margin:-4px -4px 0 8px}
+    .clk-recados__troca.clk-marcado{padding:12px;border:1px solid var(--marca);border-radius:12px}
     .clk-recados__estado{margin:0 0 12px;font-size:13px;color:var(--tinta-2)}
     .clk-recados__troca+.clk-recados__troca{margin-top:14px;padding-top:14px;border-top:1px solid var(--linha)}
     .clk-recados__troca>small{display:block;font-size:12.5px;line-height:17px;color:var(--tinta-2);overflow-wrap:anywhere}
@@ -5141,6 +5158,8 @@
   // escondida, e volta como estava. Só o botão "Recados" faz busca no site.
   const FITA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4.5L6 21z"></path></svg>';
   const FITA_CHEIA = FITA.replace('fill="none"', 'fill="currentColor"');
+  const BALAO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"></path></svg>';
+  const BALAO_CHEIO = BALAO.replace('fill="none"', 'fill="currentColor"');
   const criarEl = (tag, classe = '', texto = '') => {
     const e = document.createElement(tag);
     if (classe) e.className = classe;
@@ -5159,12 +5178,17 @@
   // O jogo apaga o histórico de trocas em 7 dias; aqui os recados ficam. id da pessoa -> { lido, trocas: { id da troca -> {em, fim, deu, veio, recados} } }
   // Tirar a pessoa dos salvos não apaga a nota nem os recados: salvando de novo, eles voltam.
   const lerRecados = () => objetoDoGm('recadosDasTrocas');
-  const recadosDe = (id) => Object.values((lerRecados()[id] || {}).trocas || {}).sort((a, b) => b.em - a.em);
+  // Automático: guarda todos os recados dos perfis salvos, e os marcados ganham destaque. Senão, só entram e só aparecem os marcados;
+  // o que já estava guardado fica escondido e volta ao ligar de novo.
+  const recadosAutomaticos = () => gmLer('recadosAutomaticos', true) !== false;
+  const recadosDe = (id) => Object.entries((lerRecados()[id] || {}).trocas || {}).map(([troca, t]) => ({ ...t, troca }))
+    .filter((t) => t.marcado || recadosAutomaticos()).sort((a, b) => b.em - a.em);
   const contarRecados = (id) => recadosDe(id).reduce((n, t) => n + t.recados.length, 0);
   // Também recebe as respostas que o próprio jogo pede (pendentes, histórico): dos perfis salvos, guarda sem busca nenhuma.
-  function guardarRecados(trocas, quem) {
-    const salvos = lerSalvos(), tudo = { ...lerRecados() };
-    let mudou = false;
+  // "origem": a pessoa marcou os recados no cartão desta troca. Devolve quantas trocas tinham recado.
+  function guardarRecados(trocas, quem, origem) {
+    const salvos = lerSalvos(), tudo = { ...lerRecados() }, automatico = recadosAutomaticos();
+    let mudou = false, comRecado = 0;
     for (const t of trocas) {
       const dela = t && [t.initiator, t.receiver].find((p) => p && (quem ? p.id === quem : salvos[p.id]));
       if (!dela) continue;
@@ -5175,10 +5199,15 @@
       por(!elaPropos, t.message, t.sticker);
       por(elaPropos, t.reject_message || t.accept_message, t.reject_sticker || t.accept_sticker); // quem responde é quem recebeu
       if (!recados.length) continue;
+      comRecado++;
       const nomes = (cartas) => (cartas || []).map((c) => c && c.character_name).filter(Boolean);
       const propos = nomes(t.initiator_cards || t.offered_cards), pediu = nomes(t.receiver_cards || t.wanted_cards);
       const nova = { em: Date.parse(t.completed_at || t.moved_at || t.created_at) || Date.now(), fim: /^(countered|cancelled)$/.test(t.close_reason) ? t.close_reason : t.status || '', deu: elaPropos ? pediu : propos, veio: elaPropos ? propos : pediu, recados };
       const pessoa = tudo[dela.id] || {}, antes = (pessoa.trocas || {})[t.id];
+      if (origem || (antes && antes.marcado)) {
+        nova.marcado = true;
+        nova.origens = [...new Set([...((antes && antes.marcado && antes.origens) || []), ...(origem ? [origem] : [])])];
+      } else if (!automatico) continue;
       // o endereço da figurinha vem assinado e muda a cada resposta: sozinho, não é motivo para gravar
       const semUrl = (x) => JSON.stringify(x, (k, v) => (k === 'url' ? undefined : v));
       if (antes && semUrl(antes) === semUrl(nova)) continue;
@@ -5186,12 +5215,23 @@
       mudou = true;
     }
     if (mudou) gmGravar('recadosDasTrocas', tudo);
+    return comRecado;
   }
+  // Põe ou tira a marca das trocas escolhidas, sem apagar o recado.
+  const marcarRecados = (id, quais, sim) => {
+    const tudo = lerRecados(), trocas = { ...(tudo[id] || {}).trocas };
+    for (const [troca, t] of Object.entries(trocas)) {
+      if (!quais(troca, t)) continue;
+      const { marcado, origens, ...resto } = t;
+      trocas[troca] = sim ? { ...resto, marcado: true, origens: [troca] } : resto;
+    }
+    gmGravar('recadosDasTrocas', { ...tudo, [id]: { ...tudo[id], trocas } });
+  };
   // As trocas com a pessoa, 10 por busca, até onde já tinha sido lido. Quando houve contraproposta, as propostas de antes dela são outra busca.
   const PAGINAS_DE_RECADOS = 5;
   const lidosAgora = new Map(); // abrir de novo em seguida não busca outra vez
   const buscarRecados = async (id, precisa) => {
-    if (Date.now() - (lidosAgora.get(id) || 0) < 60 * 1000) return;
+    if (!recadosAutomaticos() || Date.now() - (lidosAgora.get(id) || 0) < 60 * 1000) return;
     const pedir = async (caminho) => {
       const d = await naFila([], () => api(caminho), { precisa, nota: () => 10 });
       if (d === 'pulado') throw new Error('cartinha-likes: busca de recados cancelada');
@@ -5234,7 +5274,18 @@
     el.addEventListener('keydown', (ev) => ev.stopPropagation());
     el.addEventListener('close', () => { el.remove(); acertarContas(); });
     const desenharRecados = () => lista.replaceChildren(...recadosDe(id).map((t) => {
-      const bloco = criarEl('section', 'clk-recados__troca');
+      const bloco = criarEl('section', 'clk-recados__troca'), marca = criarEl('button', 'clk-recados__marca');
+      const pintar = (sim) => {
+        bloco.classList.toggle('clk-marcado', sim);
+        marca.innerHTML = sim ? BALAO_CHEIO : BALAO;
+        marca.title = sim ? 'Desmarcar este recado' : 'Marcar este recado';
+        marca.setAttribute('aria-label', marca.title);
+        marca.setAttribute('aria-pressed', String(sim));
+      };
+      pintar(!!t.marcado);
+      // desmarcado por engano: continua na janela até ela fechar
+      marca.addEventListener('click', () => { const sim = marca.getAttribute('aria-pressed') !== 'true'; marcarRecados(id, (x) => x === t.troca, sim); pintar(sim); });
+      bloco.append(marca);
       const quando = new Date(t.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
       bloco.append(criarEl('small', '', [FIM_DA_TROCA[t.fim], quando].filter(Boolean).join(' · ')));
       const cartas = [t.deu.length && 'Suas: ' + t.deu.join(', '), t.veio.length && 'De ' + nome + ': ' + t.veio.join(', ')].filter(Boolean).join(' · ');
@@ -5261,10 +5312,15 @@
     topo.append(h, fechar);
     el.append(topo, estado, lista);
     desenharRecados();
-    estado.textContent = 'Procurando recados novos…';
+    const automatico = recadosAutomaticos();
+    estado.textContent = automatico ? 'Procurando recados novos…' : '';
     document.body.append(el);
     el.showModal();
     buscarRecados(id, () => el.isConnected).then(() => {
+      if (!automatico) {
+        estado.textContent = lista.childElementCount ? 'Só os recados que você marcou.' : 'Nenhum recado marcado. Use o balão no Histórico das trocas para salvar um.';
+        return;
+      }
       desenharRecados();
       estado.textContent = lista.childElementCount ? 'Os recados ficam guardados aqui mesmo depois de a troca sair do histórico do jogo.' : 'Nenhum recado nas trocas com esta pessoa. O jogo só mostra os últimos 7 dias.';
     }).catch((e) => {
@@ -5384,6 +5440,17 @@
     };
     acertarOrdem();
     topo.append(...botoes);
+    const modo = criarEl('div', 'clk-salvos__modo', 'Recados');
+    const modos = [[true, 'Todos', 'Guardar todos os recados dos perfis salvos; os marcados ficam em destaque'], [false, 'Só os marcados', 'Guardar só os que você marcar no Histórico das trocas']].map(([sim, nome, dica]) => {
+      const b = criarEl('button', 'ficha', nome);
+      b.title = dica;
+      b.addEventListener('click', () => { gmGravar('recadosAutomaticos', sim); acertarModo(); acertarContas(tela); });
+      return [b, sim];
+    });
+    const acertarModo = () => { for (const [b, sim] of modos) b.setAttribute('aria-pressed', String(sim === recadosAutomaticos())); };
+    acertarModo();
+    modo.append(...modos.map(([b]) => b));
+    topo.append(modo);
     tela.append(topo, grade);
     encherSalvos(grade);
     return tela;
@@ -5482,9 +5549,60 @@
       if (b.title !== nome) { b.title = nome; b.setAttribute('aria-label', nome); }
     }
   };
+  // O balão no pé de cada troca do Histórico: salva os recados dela. Quando houve contraproposta, os das propostas de antes vêm numa busca,
+  // só no clique. Se a pessoa ainda não está nos Perfis salvos, entra: é lá que os recados aparecem.
+  const temRecado = (t) => !!(t.message || t.sticker || t.reject_message || t.accept_message || t.reject_sticker || t.accept_sticker);
+  const salvarRecadosDaTroca = async (p, t, b) => {
+    const id = p.id;
+    let quantos = guardarRecados([t], id, t.id), falhou = false;
+    if (t.has_previous) {
+      b.disabled = true;
+      try {
+        const d = await naFila([], () => api('/me/trades/' + encodeURIComponent(t.id) + '/previous'), { precisa: () => b.isConnected, nota: () => 10 });
+        if (d === 'pulado') falhou = true; else quantos += guardarRecados((d && d.items) || [], id, t.id);
+      } catch (e) { console.warn(e); falhou = true; }
+      b.disabled = false;
+    }
+    if (quantos && !lerSalvos()[id]) gravarSalvo(id, dadosDoPerfil(p, Date.now()));
+    if (falhou) mostrarAviso(quantos ? 'Salvei o recado desta troca, mas não consegui buscar os das propostas anteriores.' : 'Não consegui buscar os recados agora. Tente de novo daqui a pouco.');
+    else if (!quantos) mostrarAviso('Esta troca não tem nenhum recado.');
+    examinarSalvos();
+  };
+  const examinarBaloes = () => {
+    if (telaAtual() !== '/trocas') return;
+    const guardados = lerRecados(), automatico = recadosAutomaticos();
+    const itemDe = (cartao) => {
+      for (let f = fibraDe(cartao), n = 0; f && n < 4; f = f.return, n++) {
+        const t = f.memoizedProps && (f.memoizedProps.troca || f.memoizedProps.item);
+        if (t) return historicoVisto.get(t.id);
+      }
+      return undefined;
+    };
+    const marcada = (tudo, id, troca) => Object.entries((tudo[id] || {}).trocas || {}).some(([k, x]) => x.marcado && (k === troca || (x.origens || []).includes(troca)));
+    for (const cartao of document.querySelectorAll('.tela .troca-feita-item')) {
+      const p = pessoaDaTroca(cartao), t = p && itemDe(cartao), acoes = cartao.querySelector('.troca-feita__acoes');
+      let b = cartao.querySelector('.clk-balao');
+      if (!t || !acoes || !(temRecado(t) || t.has_previous)) { if (b) b.remove(); continue; }
+      if (!b) {
+        b = criarEl('button', 'clk-balao');
+        b.addEventListener('click', () => {
+          const pessoa = pessoaDaTroca(cartao), troca = pessoa && itemDe(cartao); // o jogo reaproveita o cartão para outra troca
+          if (!troca) return;
+          if (!marcada(lerRecados(), pessoa.id, troca.id)) { salvarRecadosDaTroca(pessoa, troca, b); return; }
+          marcarRecados(pessoa.id, (k, x) => k === troca.id || (x.origens || []).includes(troca.id), false);
+          examinarSalvos();
+        });
+        acoes.append(b);
+      }
+      const sim = String(marcada(guardados, p.id, t.id));
+      if (b.getAttribute('aria-pressed') !== sim) { b.setAttribute('aria-pressed', sim); b.innerHTML = sim === 'true' ? BALAO_CHEIO : BALAO; }
+      const dica = sim === 'true' ? 'Recado salvo. Clique para desmarcar' : automatico ? 'Salvar e destacar o recado' : 'Salvar o recado';
+      if (b.title !== dica) { b.title = dica; b.setAttribute('aria-label', dica); }
+    }
+  };
   const tirarSalvos = () => {
     fecharSalvos();
-    for (const e of document.querySelectorAll('.clk-nav-salvos, .clk-salvar, .clk-salvar-troca')) e.remove();
+    for (const e of document.querySelectorAll('.clk-nav-salvos, .clk-salvar, .clk-salvar-troca, .clk-balao')) e.remove();
   };
   const examinarSalvos = () => {
     const amigos = document.querySelector('.nav a.nav__item[href="/amigos"]');
@@ -5505,6 +5623,7 @@
     }
     acertarSalvos();
     examinarSalvarNasTrocas();
+    examinarBaloes();
     const acoes = document.querySelector('.perfil__acoes'), p = acoes && perfilAberto(), eu = document.querySelector('.casca__eu .pessoa__apelido');
     let b = document.querySelector('.clk-salvar');
     if (!p || p.euMesmo || (eu && eu.textContent.trim() === '@' + p.apelido)) { if (b) b.remove(); return; }
