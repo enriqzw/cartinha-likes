@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.19
-// @novidade     Filtro e ordem por corações da troca bem mais rápidos, e "Quem quer" já abre em Carta.
+// @version      4.20
+// @novidade     Girar 3 cartas não refaz mais a lista ordenada por corações.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -3853,6 +3853,59 @@
     const vigia = vigiaDaOrdem = new MutationObserver(() => { fim.classList.remove('clk-chamar'); vigia.disconnect(); });
     vigia.observe(grade, { childList: true });
   };
+  // Em "Girar cartas", escolher a primeira carta faz o jogo trocar a lista pela do nível dela, e girar (ou limpar) traz a outra de volta.
+  // A cada troca ele recomeça da página 1, e a lista toda se refazia aos poucos. Aqui, se só o nível mudou, o script pede de uma vez
+  // todas as páginas: as que o jogo já tem guardadas aparecem na hora, enquanto ele as confere. Conta no limite das leituras
+  // em grupo (EM_GRUPO_POR_MINUTO); sem vaga nele, não pede: aí vale o passo de INTERVALO_ORDEM.
+  const NO_GIRAR = /^\/troca-3/;
+  let vigiaDoGirar = null;
+  const paginasDoGirar = () => { // o estado da lista no React do jogo: { chave, n } e, logo depois, as páginas
+    let x = fibraDe(gradeDaOrdem());
+    for (let n = 0; x && n < 15; x = x.return, n++) {
+      if (typeof x.type !== 'function') continue;
+      for (let h = x.memoizedState, i = 0; h && typeof h === 'object' && 'next' in h && i < 80; h = h.next, i++) {
+        const m = h.queue && h.queue.lastRenderedState; // a fila é comum às duas versões que o React guarda; h pode ser da antiga
+        if (!m || typeof m !== 'object' || typeof m.chave !== 'string' || !Number.isInteger(m.n)) continue;
+        for (let p = h.next, k = 0; p && k < 4; p = p.next, k++) {
+          const v = p.memoizedState && p.memoizedState.current && p.memoizedState.current.valor;
+          if (Array.isArray(v)) return { chave: m.chave, n: m.n, primeira: v[0] || {}, pedir: (quantas) => h.queue.dispatch({ chave: m.chave, n: quantas }) };
+        }
+      }
+    }
+    return null;
+  };
+  const reporGirar = () => {
+    const o = ordens.get('tela'), l = o && NO_GIRAR.test(location.pathname) && !desligadaAqui() && paginasDoGirar();
+    if (!l) return;
+    // a chave é "filtros|níveis|ordem|avesso"; tirando os níveis, o resto igual quer dizer que é a mesma lista
+    const partes = l.chave.split('|'), niveis = partes.splice(-3, 1)[0], resto = partes.join('|');
+    if (o.resto === resto && o.niveis !== niveis) o.repor = true;
+    else if (o.resto !== resto) o.repor = false;
+    o.resto = resto;
+    o.niveis = niveis;
+    if (!o.repor) return;
+    const total = l.primeira.totalPages || 1;
+    if (total <= 1 && l.primeira.carregando) return; // ainda não se sabe quantas são
+    o.repor = false;
+    if (l.n >= total) return;
+    if (pausaAte() > Date.now() || siteReclamou() || total > vagasNoMinuto()) return;
+    anotarGrupo(total);
+    l.pedir(total);
+  };
+  const vigiarGirar = () => {
+    const tela = ordens.has('tela') && NO_GIRAR.test(location.pathname) && document.querySelector('.tela');
+    if (vigiaDoGirar) vigiaDoGirar.disconnect();
+    vigiaDoGirar = null;
+    if (!tela) return;
+    vigiaDoGirar = new MutationObserver(() => {
+      try { reporGirar(); } catch (e) { console.warn(e); }
+      // as que acabaram de entrar já aparecem no lugar delas
+      const o = ordens.get('tela'), { grade } = partesDaLista('tela');
+      if (o && grade && [...grade.children].some((el) => !el.style.order)) ordenarLista(o);
+    });
+    vigiaDoGirar.observe(tela, { childList: true, subtree: true });
+    reporGirar();
+  };
   const baterOrdem = () => {
     if (desligadaAqui() || [...ordens.values()].some((o) => o.tela !== telaDaOrdem())) { desligarTudo(); return; }
     if (document.hidden) return;
@@ -3880,10 +3933,12 @@
     if (!relogioDaOrdem) relogioDaOrdem = setInterval(baterOrdem, INTERVALO_ORDEM);
     baterOrdem();
     examinarOrdem();
+    if (dono === 'tela') vigiarGirar();
   };
   const desligarLista = (dono) => {
     const { grade } = partesDaLista(dono), b = botaoDaOrdem(dono);
     ordens.delete(dono);
+    if (dono === 'tela') vigiarGirar();
     if (grade) grade.removeAttribute('data-clk-mediana');
     if (grade) for (const el of grade.children) { el.style.order = ''; etiquetar(el, ''); }
     if (b) b.classList.remove('is-lendo');
