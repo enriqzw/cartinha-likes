@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.22
-// @novidade     Os selos de corações aparecem bem mais rápido nas cartas.
+// @version      4.23
+// @novidade     Na troca, um ✓ amarelo mostra as suas cartas que a outra pessoa já tem.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -313,6 +313,56 @@
       pedido.onerror = () => ok(null);
     }), 3000, 'IndexedDB').catch(() => null);
   };
+  // Listas de vida curta que valem também depois de recarregar e nas outras abas: "#<tipo>:<id>". Algumas dependem de quem está
+  // jogando (a lista de desejos, os amigos): só servem para a mesma conta, que é o apelido no menu do jogo.
+  const PRAZOS = {
+    querem: 3600 * 1000,       // quem quer a carta, na "Quem tem"
+    donos: 10 * 60 * 1000,     // quem tem a carta, no "Buscar carta"
+    raras: 30 * 60 * 1000,     // de cada pessoa da "Quem quer": quantas de cada tipo...
+    queridas: 30 * 60 * 1000,  // ...as mais desejadas...
+    cartas: 5 * 60 * 1000,     // ...e as cartas dela
+    jatem: 10 * 60 * 1000,     // na troca: o que a outra pessoa já tem
+    eu: Infinity,              // o código de quem está jogando
+  };
+  const contaNaTela = () => { const el = document.querySelector('.casca__eu .pessoa__apelido'); return el ? el.textContent.trim() : ''; };
+  const guardarCurto = async (tipo, id, dados) => {
+    const conta = contaNaTela(), db = await banco;
+    if (!db || !conta) return;
+    try { db.transaction('cartas', 'readwrite').objectStore('cartas').put({ ...dados, k: `#${tipo}:${id}`, conta }); } catch (e) { console.warn(e); }
+  };
+  const pegarCurto = async (tipo, id) => {
+    const g = await doBanco(`#${tipo}:${id}`);
+    return g && g.conta && g.conta === contaNaTela() && Date.now() - g.em < PRAZOS[tipo] ? g : null;
+  };
+  // Apaga os registros desses tipos que venceram (ou todos, sem olhar o prazo).
+  const limparCurtos = async (tipos, todos = false) => {
+    const db = await banco;
+    if (!db) return;
+    const loja = db.transaction('cartas', 'readwrite').objectStore('cartas');
+    for (const tipo of tipos) {
+      loja.openCursor(IDBKeyRange.bound(`#${tipo}:`, `#${tipo};`, false, true)).onsuccess = (ev) => {
+        const c = ev.target.result;
+        if (!c) return;
+        if (todos || !(Date.now() - c.value.em < PRAZOS[tipo])) c.delete();
+        c.continue();
+      };
+    }
+  };
+  setTimeout(() => limparCurtos(Object.keys(PRAZOS)).catch((e) => console.warn(e)), 10000);
+  // As listas da "Quem quer" são as cartas da sua lista de desejos: se ela mudou, o que está no banco não serve mais.
+  const DESEJOS_VISTOS = 'clk-desejos-vistos';
+  const conferirDesejos = (caminho, j) => {
+    let marca = '';
+    if (caminho === '/me/wishlist' && j && Array.isArray(j.characters) && Array.isArray(j.works)) {
+      const ids = [...j.characters.map((c) => c.character_id || c.id), ...j.works.map((o) => o.id)].sort().join();
+      let n = 0;
+      for (let i = 0; i < ids.length; i++) n = (n * 31 + ids.charCodeAt(i)) | 0;
+      marca = ids.length + ':' + n;
+    }
+    if (marca && localStorage.getItem(DESEJOS_VISTOS) === marca) return;
+    try { localStorage.setItem(DESEJOS_VISTOS, marca); } catch {}
+    limparCurtos(['raras', 'queridas', 'cartas'], true).catch((e) => console.warn(e));
+  };
   // Na vez da carta: ela pode ter chegado por outra busca, ou por outra aba, enquanto esperava.
   const jaChegou = async (k) => {
     if (fresco(k)) return true;
@@ -473,7 +523,8 @@
       for (const t of j.items || []) { historicoVisto.delete(t.id); historicoVisto.set(t.id, t); }
       while (historicoVisto.size > 1000) historicoVisto.delete(historicoVisto.keys().next().value);
     }
-    if (caminho === '/works') { obrasP = Promise.resolve(mapaDasObras(j)); return; }
+    if (caminho === '/works') { obrasP = Promise.resolve(mapaDasObras(j)); obrasEm = Date.now(); return; }
+    if (caminho.startsWith('/me/wishlist')) conferirDesejos(caminho, j);
     if (caminho === '/me/trades/pending') guardarPendentes(j);
     if (/^\/me\/trades\/(pending|history|[0-9a-f-]{36}\/previous)$/i.test(caminho)) ocioso(() => { try { guardarRecados([...(j.sent || []), ...(j.received || []), ...(j.items || [])]); } catch (e) { console.warn(e); } });
     if (/^\/me\/minigames\/mais-ou-menos(\/|$)/.test(caminho)) lerMaisOuMenos(j);
@@ -481,6 +532,10 @@
     if (caminho === '/auctions') (j.items || []).forEach((a) => { if (a && a.status === 'open') anotarLeilao(a); });
     else if (/^\/auctions\/[0-9a-f-]{36}$/i.test(caminho)) anotarLeilao(j);
     if (caminho === '/catalog') guardarFotos(j);
+    if (caminho === '/me/cards') { // "Só os que <pessoa> tem" ligado na troca
+      const id = new URL(url).searchParams.get('owned_by_user_id');
+      if (id) for (const c of j.slots || []) jaTemDe(id).tem.set(c.character_id, Date.now());
+    }
     if (caminho.startsWith('/users/')) lerRarasDoJogo(url, j);
     if (/^\/catalog\/[0-9a-f-]{36}\/wanters$/i.test(caminho)) lerQuemQuer(j);
     ocioso(() => { varrer(j); agendar(); });
@@ -741,19 +796,24 @@
   // Lista de obras (pasta -> work_id), baixada no máximo uma vez por dia e guardada no banco.
   let obrasP = null;
   const mapaDasObras = (d) => Object.fromEntries((Array.isArray(d) ? d : d.works || d.items || []).map((o) => [o.slug, o.id]));
+  let obrasEm = 0; // quando a lista foi baixada
+  const baixarObras = async () => {
+    const mapa = mapaDasObras(await api('/works')), db = await banco;
+    obrasEm = Date.now();
+    if (db) db.transaction('cartas', 'readwrite').objectStore('cartas').put({ k: '#obras', em: obrasEm, mapa });
+    return mapa;
+  };
   const idDaObra = async (pasta) => {
     obrasP = obrasP || (async () => {
-      const db = await banco;
-      const guardada = db && await comPrazo(new Promise((ok) => {
-        const p = db.transaction('cartas').objectStore('cartas').get('#obras');
-        p.onsuccess = () => ok(p.result); p.onerror = () => ok(null);
-      }), 3000, 'IndexedDB').catch(() => null);
-      if (guardada && Date.now() - guardada.em < 24 * 3600 * 1000) return guardada.mapa;
-      const d = await api('/works');
-      const mapa = mapaDasObras(d);
-      if (db) db.transaction('cartas', 'readwrite').objectStore('cartas').put({ k: '#obras', em: Date.now(), mapa });
-      return mapa;
-    })().catch((e) => { console.warn(e); return {}; }); // sem a lista, procura só pelo nome
+      const guardada = await doBanco('#obras');
+      if (guardada && Date.now() - guardada.em < 24 * 3600 * 1000) { obrasEm = guardada.em; return guardada.mapa; }
+      return baixarObras();
+    })().catch((e) => { console.warn(e); obrasEm = Date.now(); return {}; }); // sem a lista, procura só pelo nome
+    const mapa = await obrasP;
+    if (mapa[pasta] || Date.now() - obrasEm < 3600 * 1000) return mapa[pasta];
+    // obra que não está na lista: pode ser nova. Baixa de novo, no máximo uma vez por hora
+    obrasEm = Date.now();
+    obrasP = baixarObras().catch((e) => { console.warn(e); return mapa; });
     return (await obrasP)[pasta];
   };
 
@@ -2226,6 +2286,8 @@
       border-radius:50%;border:1px solid #ffffff59;background:#ff9f1c;color:#4a2500}
     .clk-desejo svg{width:54%;height:54%;fill:currentColor}
     .clk-desejo.clk-na-minha{background:#ff5c8a;color:#a3123f} /* no resumo da troca: a sua lista, com a cor do selo do jogo */
+    /* "Você dá": a outra pessoa já tem o personagem. No amarelo dos selos da outra pessoa */
+    .clk-desejo.clk-ja-tem svg{width:82%;height:82%;fill:none;stroke:currentColor;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
     .clk-desejo.clk-so-obra{background:#17130dd9;border-color:#ff9f1c8c;color:#ffb44d}
     .donos__direita>.clk-desejo{position:static;flex:none;width:20px;height:20px} /* "Quem tem": a pessoa também quer a carta */
     /* Carta escolhida para a troca: no lugar do contorno e da marca do jogo, uma camada verde leve por cima da carta */
@@ -2805,6 +2867,7 @@
   const ICONE_OBRA = icone(256,
     'M208,24H72A32,32,0,0,0,40,56V224a8,8,0,0,0,8,8H192a8,8,0,0,0,0-16H56a16,16,0,0,1,16-16H208a8,8,0,0,0,8-8V32A8,8,0,0,0,208,24Zm-8,160H72a31.82,31.82,0,0,0-16,4.29V56A16,16,0,0,1,72,40H200Z',
     'M128,156s-42-23-42-52a21,21,0,0,1,42-6,21,21,0,0,1,42,6C170,133,128,156,128,156Z');
+  const ICONE_JA_TEM = icone(24, 'M5 12.5l4.6 4.6L19 7.5');
   const ICONE_TEM = icone(24, 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16.5 4.3a3.5 3.5 0 0 1 0 6.4M18 14.2a6.5 6.5 0 0 1 3.5 5.8');
 
   // Tamanho da letra (px na tela) para os números caberem numa linha só na largura da carta.
@@ -3592,10 +3655,10 @@
       for (const e of selos) e.remove();
       selos = !img ? [] : quais.map(({ tipo }) => {
         const e = document.createElement('span');
-        e.className = 'clk-desejo' + (tipo === 'obra' ? ' clk-so-obra' : tipo === 'meu' ? ' clk-na-minha' : '');
+        e.className = 'clk-desejo' + (tipo === 'obra' ? ' clk-so-obra' : tipo === 'meu' ? ' clk-na-minha' : tipo === 'tem' ? ' clk-ja-tem' : '');
         e.dataset.tipo = tipo;
         e.setAttribute('role', 'img');
-        e.innerHTML = tipo === 'obra' ? ICONE_OBRA : ICONE_QUER;
+        e.innerHTML = tipo === 'obra' ? ICONE_OBRA : tipo === 'tem' ? ICONE_JA_TEM : ICONE_QUER;
         return e;
       });
       if (img) img.parentElement.append(...selos);
@@ -3603,10 +3666,72 @@
     }
     selos.forEach((e, i) => { if (e.title !== quais[i].titulo) { e.title = quais[i].titulo; e.setAttribute('aria-label', e.title); } });
   };
+  // ---------- "Você dá": o que a outra pessoa já tem ----------
+  // O site não diz isso nas suas cartas. O script repete o pedido da lista com o filtro "Só os que <pessoa> tem", do jogo, de 60 em 60:
+  // quase sempre 1 busca por lista. Mudar de página ou de ordem não busca de novo, nem apertar um filtro a mais numa lista já lida.
+  const TTL_JA_TEM = PRAZOS.jatem, MAX_PAGINAS_JA_TEM = 5; // 300 personagens
+  const jaTem = new Map(); // id da pessoa -> { tem: personagem -> quando foi visto, banco: leitura do que estava guardado, listas: [{ em, campos, lendo, falhou, cortada }] }
+  const jaTemDe = (id) => { if (!jaTem.has(id)) jaTem.set(id, { tem: new Map(), banco: null, listas: [] }); return jaTem.get(id); };
+  const lerJaTem = async (dono, base) => {
+    const u = new URLSearchParams(base.resto), id = u.get('for_user_id') || u.get('wanted_user_id');
+    // com um destes ligados, o próprio jogo já separou quem tem de quem não tem (as que tem chegam por lerDoJogo)
+    if (!id || u.has('owned_by_user_id') || u.has('not_owned_by_user_id')) return;
+    for (const nome of ['sort', 'reverse']) u.delete(nome);
+    if (base.q) u.set('q', base.q);
+    const campos = [...u].map(([k, v]) => k + '=' + v), p = jaTemDe(id);
+    await (p.banco = p.banco || pegarCurto('jatem', id).then((g) => {
+      if (!g) return;
+      for (const [cid, em] of g.tem) if (!p.tem.has(cid)) p.tem.set(cid, em);
+      p.listas.push(...g.listas);
+      agendar();
+    }).catch((e) => console.warn(e)));
+    p.listas = p.listas.filter((l) => l.lendo || Date.now() - l.em < (l.falhou ? ESPERA_FALHA : TTL_JA_TEM));
+    if (p.listas.some((l) => l.campos.join() === campos.join() || (!l.falhou && !l.cortada && l.campos.every((c) => campos.includes(c))))) return;
+    const lista = { em: Date.now(), campos, lendo: true, falhou: false, cortada: false };
+    p.listas.push(lista);
+    const f = filtros.get(dono), precisa = () => dono.isConnected && !!dono.offsetParent && !!f && f.base === base && seloNaTroca();
+    u.set('owned_by_user_id', id);
+    u.set('per_page', '60');
+    try {
+      for (let pag = 1, total = 1; pag <= total; pag++) {
+        if (pag > MAX_PAGINAS_JA_TEM) { lista.cortada = true; break; }
+        u.set('page', String(pag));
+        const d = await naFila([], async () => {
+          await esperarVez();
+          anotarGrupo(1);
+          return api(base.caminho + '?' + u, true);
+        }, { precisa, nota: () => 8 });
+        if (d === 'pulado') { p.listas = p.listas.filter((l) => l !== lista); return; } // fechou ou mudou a lista: lê na próxima
+        for (const c of d.slots || []) p.tem.set(c.character_id, Date.now());
+        total = d.total_pages || 1;
+        agendar();
+      }
+      lista.em = Date.now();
+      lista.lendo = false;
+      guardarCurto('jatem', id, { em: Date.now(), tem: p.tem, listas: p.listas.filter((l) => !l.lendo && !l.falhou) });
+    } catch (e) {
+      console.warn(e);
+      lista.falhou = true;
+      setTimeout(agendar, ESPERA_FALHA + 500);
+    } finally { lista.em = Date.now(); lista.lendo = false; agendar(); }
+  };
+  const examinarJaTem = (dono, f) => {
+    const cartas = dono.querySelectorAll('.escolha__grade .opcao');
+    if (!seloNaTroca() || !f.base) { for (const el of cartas) porDesejos(el, []); return; }
+    lerJaTem(dono, f.base);
+    const u = new URLSearchParams(f.base.resto), p = jaTem.get(u.get('for_user_id') || u.get('wanted_user_id'));
+    if (!p) return;
+    const nome = (desejosDaOutra(dono) || {}).nome || 'A outra pessoa';
+    for (const el of cartas) {
+      const c = cartaDaOpcao(el);
+      porDesejos(el, c && Date.now() - p.tem.get(c.characterId) < TTL_JA_TEM ? [{ tipo: 'tem', titulo: nome + ' já tem este personagem' }] : []);
+    }
+  };
   let clienteVisto = null; // o jogo guarda nele a sua lista de desejos, que relê ao abrir a janela
   const examinarDesejos = () => {
     for (const [dono, f] of filtros) {
-      if (f.lado !== 'outra' || !dono.offsetParent) continue;
+      if (!dono.offsetParent) continue;
+      if (f.lado === 'me') { examinarJaTem(dono, f); continue; }
       const d = desejosDaOutra(dono);
       if (!d) { esperarDesejos(dono); continue; }
       for (const el of dono.querySelectorAll('.escolha__grade .opcao')) porDesejos(el, [desejoDaOutra(d, cartaDaOpcao(el))].filter(Boolean));
@@ -5170,7 +5295,7 @@
   // A lista do jogo não diz que cartas cada pessoa tem. A busca é a mesma que ele faz ao abrir a linha dela, 1 por pessoa, e a
   // resposta já traz a contagem de todos os tipos: trocar de tipo não busca de novo. Só busca com um tipo ligado.
   const TIPOS_DA_LISTA = { holo: 'holo', shard: 'shard', lent: 'lent', pix: 'pix', inv: 'inv', prism: 'prism', hal: 'halloween', nat: 'christmas' }; // chave em RARAS -> nome na contagem do site
-  const TTL_RARAS = 30 * 60 * 1000;
+  const TTL_RARAS = PRAZOS.raras;
   const PESSOAS_POR_VEZ = 10;
   const BUSCA_DAS_RARAS = { group_by: 'character', include_summary: 'true', page: '1', wanted_parts: 'both', wanted_only: 'true', unlocked_only: 'true', untradeable_last: 'true', free_only: 'true' };
   const rarasDaPessoa = new Map(); // id da pessoa -> { em, n: contagem por tipo, ou null se o site não deixou ver }
@@ -5178,6 +5303,7 @@
   let meuId = null;
   const guardarRaras = (id, d) => {
     rarasDaPessoa.set(id, { em: Date.now(), n: (d && d.summary && d.summary.by_rarity) || null });
+    guardarCurto('raras', id, rarasDaPessoa.get(id));
   };
   // A busca do script traz 48 cartas, as mais raras primeiro. A do jogo traz 12 e deixa algumas para o fim (untradeable_last),
   // mesmo raras: por isso a carta do tipo escolhido podia não aparecer.
@@ -5186,7 +5312,26 @@
     return `/users/${encodeURIComponent(id)}/cards?${new URLSearchParams({ ...busca, wanted_user_id: eu, per_page: '48', ...mais })}`;
   };
   const cartasDaPessoa = new Map(); // id da pessoa -> { em, total, slots }
-  const guardarCartas = (id, d) => cartasDaPessoa.set(id, { em: Date.now(), total: d.total || 0, slots: d.slots || [] });
+  const guardarCartas = (id, d) => {
+    cartasDaPessoa.set(id, { em: Date.now(), total: d.total || 0, slots: d.slots || [] });
+    guardarCurto('cartas', id, cartasDaPessoa.get(id));
+  };
+  // O que o banco tem de cada pessoa vem para a memória, uma vez por visita: quem já foi visto não gasta busca.
+  const trazidas = new Map(); // id da pessoa -> Promise
+  const trazerPessoas = (ids) => Promise.all(ids.map((id) => {
+    if (!trazidas.has(id)) {
+      trazidas.set(id, Promise.all([['raras', rarasDaPessoa], ['queridas', queridasDaPessoa], ['cartas', cartasDaPessoa]].map(async ([tipo, mapa]) => {
+        const g = await pegarCurto(tipo, id), tenho = mapa.get(id);
+        if (g && !(tenho && tenho.em >= g.em)) mapa.set(id, g);
+      })).catch((e) => console.warn(e)));
+    }
+    return trazidas.get(id);
+  }));
+  const guardarMeuId = (id) => {
+    if (!id || id === meuId) return;
+    meuId = id;
+    guardarCurto('eu', 'id', { em: Date.now(), id });
+  };
   // Linha aberta pela pessoa: o jogo já fez a busca, e o script aproveita. Com outro filtro na busca, a contagem seria outra.
   const buscaDaLinha = (url) => {
     const u = new URL(url), id = (/^\/v1\/users\/([0-9a-f-]{36})\/cards$/i.exec(u.pathname) || [])[1], eu = u.searchParams.get('wanted_user_id');
@@ -5208,7 +5353,7 @@
     guardarDesejos(url, j);
     const b = buscaDaLinha(url);
     if (!b) return;
-    meuId = b.eu;
+    guardarMeuId(b.eu);
     guardarRaras(b.id, j);
   };
   // Ordem das cartas na linha aberta: o tipo ligado no filtro, a raridade (a ordem do site: raras, depois o nível; foil antes da
@@ -5230,6 +5375,7 @@
     let cartas = j.slots;
     if (j.total > cartas.length) {
       try {
+        await comPrazo(trazerPessoas([b.id]), 2000, 'cartas guardadas').catch(() => {});
         const g = cartasDaPessoa.get(b.id);
         const ver = async () => {
           if (!g || Date.now() - g.em > 5 * 60 * 1000) guardarCartas(b.id, await api(buscaDasCartas(b.id, b.eu), true));
@@ -5279,6 +5425,7 @@
       piso: acabou ? -1 : (ultima.wanters_character || 0) + 0.05 * (ultima.wanters_work || 0),
       cartas: [...(antes ? antes.cartas : []), ...slots.map((c) => ({ quer: c.wanters_character || 0, tipo: tipoDaCarta(c) }))],
     });
+    guardarCurto('queridas', id, queridasDaPessoa.get(id));
   };
   // true: tem carta com esse mínimo de corações (e do tipo ligado); false: não tem; null: falta ver
   const temQuerida = (f, id) => {
@@ -5305,7 +5452,7 @@
   const queremACarta = new Map(); // personagem -> { em, lendo, falhou, pessoas: id -> 'personagem' ou 'obra' }
   const lerQueremACarta = async (cid, precisa) => {
     const antes = queremACarta.get(cid);
-    if (antes && (antes.lendo || Date.now() - antes.em < (antes.falhou ? ESPERA_FALHA : 10 * 60 * 1000))) return;
+    if (antes && (antes.lendo || Date.now() - antes.em < (antes.falhou ? ESPERA_FALHA : PRAZOS.querem))) return;
     const q = { em: Date.now(), lendo: true, falhou: false, pessoas: antes ? antes.pessoas : new Map() };
     queremACarta.set(cid, q);
     const novas = new Map();
@@ -5322,6 +5469,8 @@
       return total;
     };
     try {
+      const guardada = !antes && await pegarCurto('querem', cid);
+      if (guardada) { q.em = guardada.em; q.pessoas = guardada.pessoas; return; }
       let filtro = '', total = await ler([0], filtro);
       if (total > MAX_PAGINAS_COM_OBRA) {
         novas.clear(); // sem a lista toda, o selo da obra sairia só em alguns
@@ -5334,7 +5483,7 @@
         p += n;
       }
       if (total === null) queremACarta.delete(cid); // fechou a janela no meio: lê de novo na próxima
-      else q.pessoas = novas;
+      else { q.pessoas = novas; guardarCurto('querem', cid, { em: q.em, pessoas: novas }); }
     } catch (e) {
       console.warn(e);
       q.falhou = true;
@@ -5371,7 +5520,7 @@
   // a cada 100 donos) e cruza com a "Quem quer". A lista já diz as versões e se está travada: os tipos não pedem busca nenhuma.
   const MAX_PAGINAS_DA_BUSCA = 20;
   const donosDaCarta = new Map(); // personagem -> { em, total, pronto, erro, mapa: id da pessoa -> dono }
-  const donosDe = (carta) => { const d = carta && donosDaCarta.get(carta.cid); return d && Date.now() - d.em < 10 * 60 * 1000 ? d : null; };
+  const donosDe = (carta) => { const d = carta && donosDaCarta.get(carta.cid); return d && Date.now() - d.em < PRAZOS.donos ? d : null; };
   const versoesDe = (dono) => (dono.versions || []).map((v) => versaoSolta(v.finish, v.level, v.foil));
   const procurarDonos = async (caixa) => {
     const f = filtrosDeTipo.get(caixa), carta = f && f.carta;
@@ -5385,6 +5534,13 @@
       d.total = r.total || 0;
     };
     try {
+      const guardada = await pegarCurto('donos', carta.cid);
+      if (guardada) {
+        Object.assign(d, { em: guardada.em, total: guardada.total, mapa: guardada.mapa, pronto: true });
+        if (interessa()) aplicarTipo(caixa);
+        return;
+      }
+      if (!interessa()) { donosDaCarta.delete(carta.cid); return; }
       await ler(0);
       const paginas = Math.min(Math.ceil(d.total / DONOS_POR_PAGINA), MAX_PAGINAS_DA_BUSCA);
       for (let pag = 1; pag < paginas; pag += 3) { // de 3 em 3, para não despejar tudo de uma vez no site
@@ -5393,6 +5549,7 @@
         await Promise.all([pag, pag + 1, pag + 2].filter((p) => p < paginas).map(ler));
       }
       d.pronto = true;
+      guardarCurto('donos', carta.cid, { em: d.em, total: d.total, mapa: d.mapa });
     } catch (e) {
       console.warn(e);
       donosDaCarta.delete(carta.cid);
@@ -5576,6 +5733,7 @@
     let erros = 0;
     try {
       while (precisa() && erros < 5) {
+        await trazerPessoas(linhasDaJanela(caixa).map(({ id }) => id).filter(Boolean));
         // Em grupos, no intervalo de sempre; antes, quem tem mais cartas da sua lista. Se o site andou reclamando, grupos menores.
         const quantas = Math.min(siteReclamou() ? 3 : PESSOAS_POR_VEZ, vagasNoMinuto());
         const grupo = faltam()
@@ -5586,10 +5744,11 @@
           continue;
         }
         try {
+          if (!meuId) meuId = ((await pegarCurto('eu', 'id')) || {}).id || null;
           if (!meuId) {
             const eu = await naFila([], () => api('/me'), { precisa, nota: () => 4 });
             if (eu === 'pulado') break;
-            meuId = eu && (eu.id || eu.user_id);
+            guardarMeuId(eu && (eu.id || eu.user_id));
             if (!meuId) throw new Error('cartinha-likes: sem o código do jogador');
           }
           const ver = async ({ id }) => {
@@ -5866,7 +6025,11 @@
       const r = el.getBoundingClientRect(); // a margem interna do quadro também é "el"
       if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) el.close();
     });
-    el.addEventListener('keydown', (ev) => ev.stopPropagation()); // os atalhos do jogo não reagem ao que é digitado
+    el.addEventListener('keydown', (ev) => {
+      ev.stopPropagation(); // os atalhos do jogo não reagem ao que é digitado
+      // Enter salva; Shift+Enter pula linha. isComposing: o Enter que só confirma um acento ou sugestão do teclado não conta
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.target.tagName === 'TEXTAREA') { ev.preventDefault(); el.close(); }
+    });
     el.addEventListener('close', () => {
       if (guardar) for (const { campo, antes, gravar } of campos) {
         const texto = campo.value.trim();
