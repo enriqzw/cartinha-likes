@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.20
-// @novidade     Girar 3 cartas não refaz mais a lista ordenada por corações.
+// @version      4.21
+// @novidade     "Quem tem" mostra quem também quer a carta, e os preços do Leilão aparecem mais rápido.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js

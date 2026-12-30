@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.20
-// @novidade     Girar 3 cartas não refaz mais a lista ordenada por corações.
+// @version      4.21
+// @novidade     "Quem tem" mostra quem também quer a carta, e os preços do Leilão aparecem mais rápido.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -599,7 +599,7 @@
     try { localStorage.setItem('clk-ultima-busca', String(Date.now())); } catch {}
   };
   // O site aceita 300 buscas por minuto (medido em 30/12/2026: recusou na 301ª). As leituras em grupo (filtros da "Quem quer",
-  // filtro e ordem por corações da troca) usam no máximo 200, somando todas as abas; o resto fica para o jogo e para as outras buscas do script.
+  // filtro e ordem por corações da troca, preços do leilão) usam no máximo 200, somando todas as abas; o resto fica para o jogo e para as outras buscas do script.
   const EM_GRUPO_POR_MINUTO = 200;
   const gruposDoMinuto = () => {
     try { return JSON.parse(localStorage.getItem('clk-pessoas-vistas') || '[]').filter(([em]) => em <= Date.now() && Date.now() - em < 60000); } catch { return []; }
@@ -991,41 +991,66 @@
     return incompleto(v) && !(l.grade && daVersao(l.cid, l.versao).length >= BASTAM);
   };
   const incompleto = (v) => !!v && !v.completo && v.paginas < MAX_PAGINAS;
+  // As cartas esperam juntas em "vendasPedidas"; cada tarefa da fila atende até 5 de uma vez, as mais urgentes primeiro.
+  const VENDAS_POR_VEZ = 5;
+  const vendasPedidas = []; // { l, precisa, nota, ok, erro }
+  const pularVendas = (quais) => { for (const x of vendasPedidas.filter(quais)) { vendasPedidas.splice(vendasPedidas.indexOf(x), 1); x.ok('pulado'); } };
+  const pedirVendas = (l, precisa, nota) => new Promise((ok, erro) => {
+    vendasPedidas.push({ l, precisa, nota, ok, erro });
+    const validas = () => vendasPedidas.filter((x) => x.precisa());
+    naFila([], async () => {
+      await sono(80); // a tela pede uma carta logo depois da outra: espera juntar
+      pularVendas((x) => !x.precisa());
+      const quantas = siteReclamou() ? 1 : Math.max(1, Math.min(VENDAS_POR_VEZ, vagasNoMinuto()));
+      const grupo = vendasPedidas.map((x) => ({ x, n: x.nota() })).sort((a, b) => b.n - a.n).slice(0, quantas).map(({ x }) => x);
+      for (const x of grupo) vendasPedidas.splice(vendasPedidas.indexOf(x), 1);
+      const falta = [];
+      for (const x of grupo) if (await vendasGuardadas(x.l)) x.ok(); else falta.push(x);
+      if (!falta.length) return;
+      await esperarVez();
+      if (falta.length > 1) anotarGrupo(falta.length);
+      await Promise.all(falta.map((x) => lerPaginaDeVendas(x.l).then(x.ok, x.erro)));
+    }, { precisa: () => validas().length > 0, nota: () => Math.max(...validas().map((x) => x.nota())) })
+      .then((r) => { if (r === 'pulado') pularVendas(() => true); }, (e) => { for (const x of vendasPedidas.splice(0)) x.erro(e); });
+  });
+  // Outra aba pode ter lido há pouco: aí não gasta busca.
+  const vendasGuardadas = async (l) => {
+    const gravada = await doBanco('#leilao:' + l.cid);
+    if (!gravada || gravada.dias !== DIAS_VENDAS || !(gravada.em > ((vendas.get(l.cid) || {}).em || 0))) return false;
+    vendas.set(l.cid, gravada);
+    return !faltaBuscar(l);
+  };
+  const lerPaginaDeVendas = async (l) => {
+    const antes = vendas.get(l.cid);
+    const vale = antes && Date.now() - antes.em <= (l.validade || TTL_VENDAS);
+    const pag = vale ? antes.paginas + 1 : 1;
+    const d = await api(`/auctions?status=closed&mode=coins&q=${encodeURIComponent(l.nome)}`
+      + (l.wid ? '&work_id=' + encodeURIComponent(l.wid) : '') + '&page=' + pag, true); // quem chama já esperou a vez
+    const porId = new Map(((antes && antes.lista) || []).map((v) => [v.id, v]));
+    for (const a of d.items || []) {
+      // cancelado também pode ter lance: só "sold" é venda
+      if (a.status !== 'sold' || a.mode !== 'coins' || !a.top_bid_amount || !a.card || a.card.character_id !== l.cid) continue;
+      porId.set(a.id, { id: a.id, preco: a.top_bid_amount, versao: versaoDe(a.card), em: Date.parse(a.settled_at || a.ends_at) || 0 });
+    }
+    const limite = Date.now() - JANELA_VENDAS;
+    const itens = d.items || [];
+    const ultimo = itens[itens.length - 1];
+    // Na atualização, se a página 1 já encosta no que estava guardado inteiro, não precisa ler o resto de novo.
+    const emendou = pag === 1 && antes && antes.completo && itens.some((a) => antes.lista.some((v) => v.id === a.id));
+    const novo = {
+      k: '#leilao:' + l.cid, dias: DIAS_VENDAS, em: vale ? antes.em : Date.now(), paginas: pag,
+      completo: !!emendou || !ultimo || pag >= (d.total_pages || 1) || Date.parse(ultimo.settled_at || ultimo.ends_at) < limite,
+      lista: [...porId.values()].filter((v) => v.em >= limite).sort((a, b) => b.em - a.em),
+    };
+    vendas.set(l.cid, novo);
+    vendasErro.delete(l.cid);
+    const db = await banco;
+    if (db) db.transaction('cartas', 'readwrite').objectStore('cartas').put(novo);
+  };
   const buscarVendas = (l, precisa, nota) => {
     const erro = vendasErro.get(l.cid);
     if (vendasP.has(l.cid) || (erro && (erro.n > 3 || erro.ate > Date.now()))) return;
-    const p = naFila([], async () => {
-      const gravada = await doBanco('#leilao:' + l.cid); // outra aba pode ter lido há pouco
-      if (gravada && gravada.dias === DIAS_VENDAS && gravada.em > ((vendas.get(l.cid) || {}).em || 0)) {
-        vendas.set(l.cid, gravada);
-        if (!faltaBuscar(l)) return;
-      }
-      const antes = vendas.get(l.cid);
-      const vale = antes && Date.now() - antes.em <= (l.validade || TTL_VENDAS);
-      const pag = vale ? antes.paginas + 1 : 1;
-      const d = await api(`/auctions?status=closed&mode=coins&q=${encodeURIComponent(l.nome)}`
-        + (l.wid ? '&work_id=' + encodeURIComponent(l.wid) : '') + '&page=' + pag);
-      const porId = new Map(((antes && antes.lista) || []).map((v) => [v.id, v]));
-      for (const a of d.items || []) {
-        // cancelado também pode ter lance: só "sold" é venda
-        if (a.status !== 'sold' || a.mode !== 'coins' || !a.top_bid_amount || !a.card || a.card.character_id !== l.cid) continue;
-        porId.set(a.id, { id: a.id, preco: a.top_bid_amount, versao: versaoDe(a.card), em: Date.parse(a.settled_at || a.ends_at) || 0 });
-      }
-      const limite = Date.now() - JANELA_VENDAS;
-      const itens = d.items || [];
-      const ultimo = itens[itens.length - 1];
-      // Na atualização, se a página 1 já encosta no que estava guardado inteiro, não precisa ler o resto de novo.
-      const emendou = pag === 1 && antes && antes.completo && itens.some((a) => antes.lista.some((v) => v.id === a.id));
-      const novo = {
-        k: '#leilao:' + l.cid, dias: DIAS_VENDAS, em: vale ? antes.em : Date.now(), paginas: pag,
-        completo: !!emendou || !ultimo || pag >= (d.total_pages || 1) || Date.parse(ultimo.settled_at || ultimo.ends_at) < limite,
-        lista: [...porId.values()].filter((v) => v.em >= limite).sort((a, b) => b.em - a.em),
-      };
-      vendas.set(l.cid, novo);
-      vendasErro.delete(l.cid);
-      const db = await banco;
-      if (db) db.transaction('cartas', 'readwrite').objectStore('cartas').put(novo);
-    }, { precisa, nota }).catch((e) => {
+    const p = pedirVendas(l, precisa, nota).catch((e) => {
       console.warn(e);
       const n = ((vendasErro.get(l.cid) || {}).n || 0) + 1;
       vendasErro.set(l.cid, { n, ate: Date.now() + 10000 * n });
@@ -2166,6 +2191,7 @@
     .clk-desejo svg{width:54%;height:54%;fill:currentColor}
     .clk-desejo.clk-na-minha{background:#ff5c8a;color:#a3123f} /* no resumo da troca: a sua lista, com a cor do selo do jogo */
     .clk-desejo.clk-so-obra{background:#17130dd9;border-color:#ff9f1c8c;color:#ffb44d}
+    .donos__direita>.clk-desejo{position:static;flex:none;width:20px;height:20px} /* "Quem tem": a pessoa também quer a carta */
     /* Carta escolhida para a troca: no lugar do contorno e da marca do jogo, uma camada verde leve por cima da carta */
     .opcao.is-ligada{box-shadow:none}
     .opcao.is-ligada>.opcao__marca{display:none}
@@ -5008,6 +5034,7 @@
     examinarFiltro();
     examinarDesejos();
     examinarBusca();
+    examinarQuemTemEQuer();
     examinarTipos();
     alargarQuemQuer();
     examinarAbertas();
@@ -5236,6 +5263,74 @@
     return null;
   };
   const linhasDaJanela = (caixa) => [...caixa.querySelectorAll('.donos > .donos__item')].map((el) => ({ el, id: pessoaDaLinha(el) }));
+  // "Quem tem": o coração (ou a obra) de quem também tem a carta na lista de desejos, do lado das cópias. Vem da lista da "Quem quer",
+  // 1 busca a cada 100 pessoas. Obra muito querida passaria de 40 buscas: aí lê só quem quer o personagem, e o selo da obra não aparece.
+  const MAX_PAGINAS_COM_OBRA = 10, MAX_PAGINAS_DE_DESEJOS = 20;
+  const queremACarta = new Map(); // personagem -> { em, lendo, falhou, pessoas: id -> 'personagem' ou 'obra' }
+  const lerQueremACarta = async (cid, precisa) => {
+    const antes = queremACarta.get(cid);
+    if (antes && (antes.lendo || Date.now() - antes.em < (antes.falhou ? ESPERA_FALHA : 10 * 60 * 1000))) return;
+    const q = { em: Date.now(), lendo: true, falhou: false, pessoas: antes ? antes.pessoas : new Map() };
+    queremACarta.set(cid, q);
+    const novas = new Map();
+    const ler = async (paginas, filtro) => {
+      const res = await naFila([], async () => {
+        await esperarVez();
+        anotarGrupo(paginas.length);
+        return Promise.all(paginas.map((p) => api(`/catalog/${encodeURIComponent(cid)}/wanters?offset=${p * 100}${filtro}`, true)));
+      }, { precisa, nota: () => 9 });
+      if (res === 'pulado') return null;
+      for (const d of res) for (const u of d.wanters || []) if (u.character || u.work) novas.set(u.user_id, u.character ? 'personagem' : 'obra');
+      const total = Math.ceil((res[0].total || 0) / 100);
+      if (filtro || total <= MAX_PAGINAS_COM_OBRA) { for (const [id, tipo] of novas) q.pessoas.set(id, tipo); agendar(); }
+      return total;
+    };
+    try {
+      let filtro = '', total = await ler([0], filtro);
+      if (total > MAX_PAGINAS_COM_OBRA) {
+        novas.clear(); // sem a lista toda, o selo da obra sairia só em alguns
+        filtro = '&scope=character';
+        total = await ler([0], filtro);
+      }
+      for (let p = 1; total !== null && p < Math.min(total, MAX_PAGINAS_DE_DESEJOS);) {
+        const n = siteReclamou() ? 1 : Math.max(1, Math.min(5, vagasNoMinuto(), Math.min(total, MAX_PAGINAS_DE_DESEJOS) - p));
+        if (await ler(Array.from({ length: n }, (_, i) => p + i), filtro) === null) total = null;
+        p += n;
+      }
+      if (total === null) queremACarta.delete(cid); // fechou a janela no meio: lê de novo na próxima
+      else q.pessoas = novas;
+    } catch (e) {
+      console.warn(e);
+      q.falhou = true;
+      q.em = Date.now();
+      setTimeout(agendar, ESPERA_FALHA + 500);
+    } finally { q.lendo = false; agendar(); }
+  };
+  const examinarQuemTemEQuer = () => {
+    for (const caixa of document.querySelectorAll('.modal__caixa')) {
+      if (!/^\s*Quem tem/.test(caixa.textContent)) continue;
+      const carta = cartaNoReact(caixa), cid = carta && (carta.characterId || carta.id);
+      if (!cid) continue;
+      lerQueremACarta(cid, () => caixa.isConnected);
+      const pessoas = (queremACarta.get(cid) || {}).pessoas;
+      for (const { el, id } of linhasDaJanela(caixa)) {
+        const direita = el.querySelector('.donos__direita'), tipo = (pessoas && pessoas.get(id)) || '';
+        if (!direita) continue;
+        let selo = direita.querySelector(':scope > .clk-desejo');
+        if ((selo ? selo.dataset.tipo : '') === tipo) continue;
+        if (selo) selo.remove();
+        if (!tipo) continue;
+        selo = document.createElement('span');
+        selo.className = 'clk-desejo' + (tipo === 'obra' ? ' clk-so-obra' : '');
+        selo.dataset.tipo = tipo;
+        selo.innerHTML = tipo === 'obra' ? ICONE_OBRA : ICONE_QUER;
+        selo.title = tipo === 'obra' ? 'Tem a obra na lista de desejos' : 'Tem este personagem na lista de desejos';
+        selo.setAttribute('role', 'img');
+        selo.setAttribute('aria-label', selo.title);
+        direita.prepend(selo);
+      }
+    }
+  };
   // "Buscar carta": em vez de perguntar as cartas de cada pessoa, pergunta uma vez quem tem a carta (a lista da "Quem tem", 1 busca
   // a cada 100 donos) e cruza com a "Quem quer". A lista já diz as versões e se está travada: os tipos não pedem busca nenhuma.
   const MAX_PAGINAS_DA_BUSCA = 20;
