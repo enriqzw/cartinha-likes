@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.23
-// @novidade     Na troca, um ✓ amarelo mostra as suas cartas que a outra pessoa já tem.
+// @version      4.24
+// @novidade     Dá para desligar a animação de fundir cartas no menu do Tampermonkey.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js

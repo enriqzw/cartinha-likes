@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.23
-// @novidade     Na troca, um ✓ amarelo mostra as suas cartas que a outra pessoa já tem.
+// @version      4.24
+// @novidade     Dá para desligar a animação de fundir cartas no menu do Tampermonkey.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -36,6 +36,7 @@
   // 11) aviso de Troca rápida recusada; começa desligada (o aviso não aparece)
   // 13) (na aba Perfis salvos, não no menu) recados: guardar todos ou só os marcados
   // 12) a fita das Trocas abre a janela de nota ao salvar; desligada, o clique só salva (ou tira) a pessoa
+  // 14) a animação de fundir cartas, uma ou por lote; desligada, vai direto para o resultado
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
@@ -59,6 +60,8 @@
   const todosOsEstilos = () => gmLer('todosOsEstilos', true) !== false;
 
   const quemQuerLarga = () => gmLer('quemQuerLarga', false) === true;
+
+  const animacaoDeFundir = () => gmLer('animacaoDeFundir', true) !== false;
 
   const notaAoSalvar = () => gmLer('notaAoSalvar', true) !== false;
 
@@ -239,6 +242,12 @@
       aplicarSeloNaTroca();
     }));
     grupo('GERAL');
+    menuIds.push(GM_registerMenuCommand(animacaoDeFundir()
+      ? 'Animação de fundir cartas ✓  (desligar)'
+      : 'Animação de fundir cartas — desligada  (ligar)', () => {
+      gmGravar('animacaoDeFundir', !animacaoDeFundir());
+      montarMenu();
+    }));
     const tela = telaAtual();
     menuIds.push(GM_registerMenuCommand(desligadaAqui()
       ? `Ligar nesta tela (${tela})  — está desligada`
@@ -6688,6 +6697,33 @@
     };
     setTimeout(acionar, 0);
   }, true);
+
+  // ---------- fundir sem a animação ----------
+  // Quando a cena entra na página, a fusão já foi feita: o jogo só espera o fim da animação para mostrar o resultado. O script avisa
+  // o fim na hora, antes de ela aparecer. Girar em lote usa a mesma cena da fusão por lote, com outro texto: essa fica como é.
+  const cenaDeFundir = (el) => el.nodeType === 1 && (el.matches('.tcg-fusion-flight')
+    || (el.matches('.tcg-fundir-todas') && /^fus/.test((el.querySelector('.tcg-fundir-todas__rotulo') || {}).textContent || '')));
+  // O som da cena é todo marcado de uma vez, logo antes de ela entrar: guarda o que começou agora, para calar junto.
+  let sonsDeAgora = [];
+  for (const nome of ['AudioScheduledSourceNode', 'AudioBufferSourceNode']) {
+    const base = pagina[nome] && pagina[nome].prototype;
+    if (!base || !Object.prototype.hasOwnProperty.call(base, 'start')) continue;
+    const original = base.start;
+    base.start = function (...a) {
+      if (!sonsDeAgora.length) setTimeout(() => { sonsDeAgora = []; }, 0);
+      sonsDeAgora.push(this);
+      return original.apply(this, a);
+    };
+  }
+  const pularFusao = (ms) => {
+    for (const m of ms) for (const el of m.addedNodes) {
+      if (!cenaDeFundir(el) || animacaoDeFundir() || desligadaAqui()) continue;
+      for (const som of sonsDeAgora) try { som.stop(); } catch {}
+      el.dispatchEvent(new Event('animationend'));
+    }
+  };
+  const vigiarFusao = () => new MutationObserver(pularFusao).observe(document.body, { childList: true });
+  if (document.body) vigiarFusao(); else document.addEventListener('DOMContentLoaded', vigiarFusao);
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
   else iniciar();
