@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.17
-// @novidade     O botão de recusar proposta agora está escrito "Vsf".
+// @version      4.18
+// @novidade     Os filtros da "Quem quer" não ficam mais espremidos.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2103,12 +2103,13 @@
       .modal__caixa[data-clk-larga] .donos[data-clk-colunas]>:not(.donos__item){width:100%}
     }
     /* "Quem quer": tipos de carta rara, no vão à esquerda dos botões do jogo */
-    .clk-raras{flex:1 1 0;min-width:0;display:flex;flex-wrap:wrap;gap:4px}
+    .clk-raras{flex:1 0 100%;min-width:0;display:flex;flex-wrap:wrap;gap:4px}
+    .clk-raras[data-clk-ordem="nao"]{flex:1 1 0}
     /* Campo de ordem do jogo (Relevância / Atividade recente), que só alguns têm: na janela larga fica no vão entre os tipos e os
-       botões, menor e com o texto em até duas linhas; sem esse vão, os tipos ficam com a linha de cima só para eles */
-    .clk-raras:has(~.donos__ordem){flex:1 0 100%}
+       botões, menor e com o texto em até duas linhas; sem esse vão, os tipos ficam com a linha de cima só para eles.
+       Quem diz se o campo existe é o script (data-clk-ordem): com :has(~.donos__ordem) houve quem visse os tipos espremidos */
     @media (min-width:1380px){
-      .modal__caixa[data-clk-larga] .clk-raras:has(~.donos__ordem){flex:0 0 auto;flex-wrap:nowrap}
+      .modal__caixa[data-clk-larga] .clk-raras[data-clk-ordem="sim"]{flex:0 0 auto;flex-wrap:nowrap}
       .modal__caixa[data-clk-larga] .clk-raras~.donos__ordem{flex:1 1 0;min-width:0}
       .modal__caixa[data-clk-larga] .clk-raras~.donos__ordem>.lista-suspensa{height:40px;min-height:0;padding:0 13px 0 6px;font-size:11px;line-height:1.15;
         white-space:normal;background-position:calc(100% - 8px) 50%,calc(100% - 4px) 50%;background-size:4px 4px}
@@ -2339,7 +2340,7 @@
     .clk-filtro input.entrada{width:46px;min-width:0;height:26px;min-height:0;padding:0 4px;font-size:13px;border-radius:8px;box-sizing:border-box;text-align:center}
     .clk-filtro__linha>button{margin-left:auto}
     .clk-filtro__linha>button:not([hidden])~button{margin-left:0}
-    .donos__filtros:not(:has(>.filtros__meio))>.clk-filtro{display:none} /* filtros recolhidos, no celular */
+    .clk-filtro[data-clk-recolhido]{display:none} /* filtros recolhidos, no celular */
     .clk-filtro__rodape>span:empty{display:none}
     .clk-filtro__rodape>button{margin-left:auto}
     .clk-filtro__grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:10px 8px;max-height:270px;overflow-y:auto;
@@ -4991,6 +4992,8 @@
         }
         // carta tirada da troca: o painel de propostas em aberto precisa saber
         if ([...m.removedNodes].some((n) => n.nodeType === 1 && n.matches('.resumo-troca__carta'))) novo = true;
+        // filtros da "Quem quer" recolhidos ou sem o campo de ordem: ver examinarTipos
+        if ([...m.removedNodes].some((n) => n.nodeType === 1 && n.matches('.filtros__meio, .donos__ordem'))) novo = true;
         for (const n of m.addedNodes) {
           if (n.nodeType === 1 && !n.matches('.clk-selo, .clk-media')) { novo = true; marcarCarta(alvo); }
         }
@@ -5445,7 +5448,11 @@
     for (const nome of ['data-clk-fora', 'data-clk-tem', 'data-clk-carta']) for (const el of document.querySelectorAll(`[${nome}]`)) el.removeAttribute(nome);
   };
   const examinarTipos = () => {
-    for (const caixa of filtrosDeTipo.keys()) if (!caixa.isConnected) filtrosDeTipo.delete(caixa);
+    for (const [caixa, f] of filtrosDeTipo) {
+      if (!caixa.isConnected) { filtrosDeTipo.delete(caixa); continue; }
+      const recolhido = !caixa.querySelector('.donos__filtros > .filtros__meio');
+      if (f.cor.hasAttribute('data-clk-recolhido') !== recolhido) f.cor.toggleAttribute('data-clk-recolhido', recolhido);
+    }
     for (const meio of document.querySelectorAll('.modal__caixa .donos__filtros > .filtros__meio')) {
       const caixa = meio.closest('.modal__caixa');
       if (!/^\s*Quem quer/.test(caixa.textContent)) continue;
@@ -5476,6 +5483,8 @@
         });
       }
       if (f.el.parentElement !== meio) meio.prepend(f.el);
+      const ordem = meio.querySelector('.donos__ordem') ? 'sim' : 'nao';
+      if (f.el.dataset.clkOrdem !== ordem) f.el.dataset.clkOrdem = ordem;
       if (f.cor.parentElement !== meio.parentElement) meio.parentElement.append(f.cor);
       if (f.texto.parentElement !== meio.parentElement) meio.parentElement.append(f.texto);
       const campo = meio.parentElement.querySelector('.filtros__topo .entrada-com');
