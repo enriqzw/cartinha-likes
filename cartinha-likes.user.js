@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.25
-// @novidade     A nota do perfil agora tem botões de salvar e cancelar.
+// @version      4.26
+// @novidade     O filtro e a ordem por corações da troca voltaram a funcionar.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -261,7 +261,9 @@
     if (VERSAO) menuIds.push(GM_registerMenuCommand(`Procurar atualização  (instalada: ${VERSAO})`, () => procurarVersao(true)));
   };
 
-  const API = 'https://api.cartinha.net/v1';
+  // Em 30/12/2026 o jogo passou de api.cartinha.net para cartinha.net/v1. Ao ler as buscas dele, valem os dois endereços.
+  const API = 'https://cartinha.net/v1';
+  const DA_API = /^https:\/\/(?:api\.)?cartinha\.net\/v1(?=\/)/;
   // Telas (Catálogo, Coleção) onde a grade do jogo já mostra esses números; lá só as janelas (modais) ganham selo.
   const IGNORAR = [/^\/catalogo/, /^\/colecao/];
   // Partes de qualquer tela onde as cartas não ganham selo.
@@ -555,7 +557,7 @@
       const p = original.call(this);
       try {
         const { url, status, ok } = this;
-        if (url.startsWith(API) && !daExtensao.has(this)) {
+        if (DA_API.test(url) && !daExtensao.has(this)) {
           if (status === 429) pausar(this, 'jogo', url); // o próprio jogo levou bronca: o script também espera
           else if (ok) {
             p.then((v) => lerDoJogo(url, ler(v))).catch(() => {});
@@ -624,7 +626,7 @@
     try { const l = JSON.parse(localStorage.getItem(RECUSAS) || '[]'); return Array.isArray(l) ? l : []; } catch { return []; }
   };
   const anotarRecusa = (quem, busca, pediu) => {
-    const nova = { em: Date.now(), quem, tela: location.pathname, busca: String(busca).replace(API, ''), pediu, versao: VERSAO };
+    const nova = { em: Date.now(), quem, tela: location.pathname, busca: String(busca).replace(DA_API, ''), pediu, versao: VERSAO };
     try { localStorage.setItem(RECUSAS, JSON.stringify([...lerRecusas(), nova].slice(-50))); } catch {}
   };
   function mostrarRecusas() {
@@ -3145,7 +3147,7 @@
   try {
     new PerformanceObserver((l) => {
       for (const { name } of l.getEntries()) {
-        if (!name.startsWith(API)) continue;
+        if (!DA_API.test(name)) continue;
         const d = listaDoJogo(name);
         if (d) pedidosDaLista[d.lado] = d;
       }
