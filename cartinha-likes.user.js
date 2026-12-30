@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.16
-// @novidade     "Quem quer" agora filtra por corações e mostra o que cada pessoa deseja.
+// @version      4.17
+// @novidade     O botão de recusar proposta agora está escrito "Vsf".
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -5576,7 +5576,7 @@
       b = document.createElement('button');
       b.type = 'button';
       b.className = 'botao botao--fantasma clk-vsf' + (rapida ? '' : ' clk-vsf--topo');
-      b.textContent = 'vSF';
+      b.textContent = 'Vsf';
       b.title = 'Recusar na hora, sem recado';
       b.addEventListener('click', (ev) => {
         ev.stopPropagation();
