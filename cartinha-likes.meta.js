@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.14
-// @novidade     "Quem quer" agora filtra quem tem holográfica, Natal e outras raras da sua lista de desejos.
+// @version      4.15
+// @novidade     "Quem quer" agora busca por carta, e o filtro de raras ficou bem mais rápido.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
