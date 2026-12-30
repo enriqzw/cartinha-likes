@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.15
-// @novidade     "Quem quer" agora busca por carta, e o filtro de raras ficou bem mais rápido.
+// @version      4.16
+// @novidade     "Quem quer" agora filtra por corações e mostra o que cada pessoa deseja.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2104,6 +2104,15 @@
     }
     /* "Quem quer": tipos de carta rara, no vão à esquerda dos botões do jogo */
     .clk-raras{flex:1 1 0;min-width:0;display:flex;flex-wrap:wrap;gap:4px}
+    /* Campo de ordem do jogo (Relevância / Atividade recente), que só alguns têm: na janela larga fica no vão entre os tipos e os
+       botões, menor e com o texto em até duas linhas; sem esse vão, os tipos ficam com a linha de cima só para eles */
+    .clk-raras:has(~.donos__ordem){flex:1 0 100%}
+    @media (min-width:1380px){
+      .modal__caixa[data-clk-larga] .clk-raras:has(~.donos__ordem){flex:0 0 auto;flex-wrap:nowrap}
+      .modal__caixa[data-clk-larga] .clk-raras~.donos__ordem{flex:1 1 0;min-width:0}
+      .modal__caixa[data-clk-larga] .clk-raras~.donos__ordem>.lista-suspensa{height:40px;min-height:0;padding:0 13px 0 6px;font-size:11px;line-height:1.15;
+        white-space:normal;background-position:calc(100% - 8px) 50%,calc(100% - 4px) 50%;background-size:4px 4px}
+    }
     .clk-raras>.ficha{min-width:0;min-height:0;height:30px;padding:0 8px;gap:5px;font-size:11px;white-space:nowrap}
     /* "Quem quer": o campo do jogo procura jogador; o do script, no mesmo lugar, procura carta */
     .entrada-com:has(>.clk-modos)>.entrada{padding-right:158px}
@@ -2141,7 +2150,7 @@
     /* Selos do jogo no canto da carta, com fundo colorido: ✓ de "Você tem este personagem" e coração da lista de desejos */
     :is(.mini-selos__tenho,.vaga__voce-tem){background:#1b8f5a;border-color:#ffffff59;color:#fff}
     .mini-selos__desejo{background:#ff5c8a;border-color:#ffffff59;color:#a3123f}
-    /* "Você pede": carta na lista de desejos da outra pessoa. Cheio: ela deseja o personagem; vazado: só a obra */
+    /* "Você pede" e "Quem quer": carta na lista de desejos da outra pessoa. Cheio: ela deseja o personagem; vazado: só a obra */
     .clk-desejo{position:absolute;z-index:3;left:4px;bottom:32px;width:24px;height:24px;box-sizing:border-box;display:grid;place-items:center;
       border-radius:50%;border:1px solid #ffffff59;background:#ff9f1c;color:#4a2500}
     .clk-desejo svg{width:54%;height:54%;fill:currentColor}
@@ -2329,6 +2338,8 @@
     .clk-filtro svg{flex:none;width:1.1em;height:1.1em;fill:#ff6b9a}
     .clk-filtro input.entrada{width:46px;min-width:0;height:26px;min-height:0;padding:0 4px;font-size:13px;border-radius:8px;box-sizing:border-box;text-align:center}
     .clk-filtro__linha>button{margin-left:auto}
+    .clk-filtro__linha>button:not([hidden])~button{margin-left:0}
+    .donos__filtros:not(:has(>.filtros__meio))>.clk-filtro{display:none} /* filtros recolhidos, no celular */
     .clk-filtro__rodape>span:empty{display:none}
     .clk-filtro__rodape>button{margin-left:auto}
     .clk-filtro__grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:10px 8px;max-height:270px;overflow-y:auto;
@@ -3514,6 +3525,12 @@
         const meu = !!(c && meus) && ((meus.personagens || []).some((x) => x.characterId === c.characterId) || (meus.obras || []).some((x) => x.id === c.obraId));
         porDesejos(el, [meu && { tipo: 'meu', titulo: 'Na sua lista de desejos' }, desejoDaOutra(d, c)].filter(Boolean));
       }
+    }
+    // "Quem quer": nas cartas de cada pessoa aberta, só o selo dela (as cartas dali já são as da sua lista)
+    for (const linha of document.querySelectorAll('.modal__caixa .donos__item.is-aberto')) {
+      if (!/^\s*Quem quer/.test(linha.closest('.modal__caixa').textContent)) continue;
+      const d = desejosDaPessoa.get(pessoaDaLinha(linha));
+      for (const el of linha.querySelectorAll('.donos__carta')) porDesejos(el, [desejoDaOutra(d, cartaDaOpcao(el))].filter(Boolean));
     }
   };
 
@@ -5025,7 +5042,19 @@
     if (!id || !eu || [...u.searchParams].length !== Object.keys(BUSCA_DAS_RARAS).length + 1) return null;
     return Object.entries(BUSCA_DAS_RARAS).some(([k, v]) => u.searchParams.get(k) !== v) ? null : { id, eu };
   };
+  // A mesma resposta traz a lista de desejos inteira da pessoa: dela sai o selo laranja nas cartas da linha, sem busca nenhuma.
+  const desejosDaPessoa = new Map(); // id da pessoa -> { nome, personagens, obras }
+  const guardarDesejos = (url, j) => {
+    const id = (/^\/v1\/users\/([0-9a-f-]{36})\/cards$/i.exec(new URL(url).pathname) || [])[1], w = j && j.wishlist;
+    if (!id || !w) return;
+    desejosDaPessoa.set(id, {
+      nome: j.display_name || j.nickname || '',
+      personagens: new Set((w.characters || []).map((c) => c.character_id)),
+      obras: new Set((w.works || []).map((o) => o.id)),
+    });
+  };
   const lerRarasDoJogo = (url, j) => {
+    guardarDesejos(url, j);
     const b = buscaDaLinha(url);
     if (!b) return;
     meuId = b.eu;
@@ -5039,7 +5068,8 @@
     const i = ORDEM_DAS_RARAS.indexOf(tipoDaCarta(c));
     return (i >= 0 ? 100 - i : c.level || 1) * 2 + (c.foil ? 1 : 0);
   };
-  const porRaridade = (cartas, tipo) => [...cartas].sort((a, b) => (tipo ? (tipoDaCarta(b) === tipo) - (tipoDaCarta(a) === tipo) : 0)
+  const porRaridade = (cartas, tipo, min = null) => [...cartas].sort((a, b) => (min !== null ? ((b.wanters_character || 0) >= min) - ((a.wanters_character || 0) >= min) : 0)
+    || (tipo ? (tipoDaCarta(b) === tipo) - (tipoDaCarta(a) === tipo) : 0)
     || pesoDaCarta(b) - pesoDaCarta(a) || (b.wanters_character || 0) - (a.wanters_character || 0));
   // O jogo mostra só as 12 que recebe. Quando a pessoa tem mais, o script vê as outras (1 busca; 2 com mais de 48 cartas) e
   // entrega ao jogo as 12 primeiras da ordem acima. Se algo falhar ou demorar, vão as 12 dele, também em ordem.
@@ -5061,8 +5091,8 @@
         if (vistas.size >= cartas.length) cartas = [...vistas.values()];
       } catch (e) { console.warn(e); }
     }
-    const f = [...filtrosDeTipo].filter(([caixa]) => caixa.isConnected).map(([, x]) => x).find((x) => x.tipo || x.carta);
-    const slots = porRaridade(cartas, f && !f.carta && f.tipo).slice(0, j.slots.length);
+    const f = [...filtrosDeTipo].filter(([caixa]) => caixa.isConnected).map(([, x]) => x).find((x) => filtrando(x) || x.carta);
+    const slots = porRaridade(cartas, f && !f.carta && f.tipo, f && !f.carta ? f.min : null).slice(0, j.slots.length);
     const donos = f && donosDe(f.carta);
     if (!donos || !donos.mapa.has(b.id)) return { ...j, slots };
     // Com uma carta procurada, ela vem na frente, esteja ou não na lista de desejos (1 busca).
@@ -5083,6 +5113,31 @@
       if (u.has_for_viewer === 0) guardarRaras(u.user_id, null);
     }
   };
+  // Filtro de corações: 1 busca por pessoa, as 48 cartas mais queridas dela que estão na sua lista. O site ordena por personagem + 5% da
+  // obra: quem ainda não foi lido não passa da nota da última carta. Só quando essa nota ainda alcança o mínimo é que lê a página seguinte.
+  const PESSOAS_POR_PAGINA = 12, MAX_PAGINAS_POR_PESSOA = 4;
+  const queridasDaPessoa = new Map(); // id da pessoa -> { em, paginas, piso, cartas: [{ quer, tipo }] }
+  const queridasDe = (id) => { const q = queridasDaPessoa.get(id); return q && Date.now() - q.em < TTL_RARAS ? q : null; };
+  const lerQueridas = async (id) => {
+    const antes = queridasDe(id), pagina = (antes ? antes.paginas : 0) + 1;
+    const d = await api(buscaDasCartas(id, meuId, { sort: 'wanted', page: String(pagina) }), true), slots = d.slots || [];
+    guardarRaras(id, d);
+    const ultima = slots[slots.length - 1], acabou = !ultima || pagina * 48 >= (d.total || 0);
+    queridasDaPessoa.set(id, {
+      em: antes ? antes.em : Date.now(), paginas: pagina,
+      piso: acabou ? -1 : (ultima.wanters_character || 0) + 0.05 * (ultima.wanters_work || 0),
+      cartas: [...(antes ? antes.cartas : []), ...slots.map((c) => ({ quer: c.wanters_character || 0, tipo: tipoDaCarta(c) }))],
+    });
+  };
+  // true: tem carta com esse mínimo de corações (e do tipo ligado); false: não tem; null: falta ver
+  const temQuerida = (f, id) => {
+    const r = rarasDe(id), q = queridasDe(id);
+    if (r && (!r.n || (f.tipo && !(r.n[TIPOS_DA_LISTA[f.tipo]] > 0)))) return false;
+    if (!q) return null;
+    if (q.cartas.some((c) => c.quer >= f.min && (!f.tipo || c.tipo === f.tipo))) return true;
+    return q.piso < f.min || q.paginas >= MAX_PAGINAS_POR_PESSOA ? false : null;
+  };
+  const filtrando = (f) => !!f.tipo || f.min !== null;
   const rarasDe = (id) => { const r = rarasDaPessoa.get(id); return r && Date.now() - r.em < TTL_RARAS ? r : null; };
   const pessoaDaLinha = (item) => {
     const nome = Object.keys(item).find((n) => n.startsWith('__reactFiber$'));
@@ -5147,7 +5202,7 @@
       + (d && d.pronto && d.total > MAX_PAGINAS_DA_BUSCA * DONOS_POR_PAGINA ? ` · só vi os primeiros ${MAX_PAGINAS_DA_BUSCA * DONOS_POR_PAGINA} donos` : '')
       + (mais && d && d.pronto ? ' · "Mostrar mais" procura nas próximas' : '');
   };
-  const segurarAltura = (f, caixa) => { if (!f.tipo && !f.carta) f.altura = caixa.offsetHeight; };
+  const segurarAltura = (f, caixa) => { if (!filtrando(f) && !f.carta) f.altura = caixa.offsetHeight; };
   const escolherCarta = (caixa, carta) => {
     const f = filtrosDeTipo.get(caixa);
     if (!f) return;
@@ -5155,7 +5210,7 @@
     f.carta = carta;
     f.erro = '';
     aplicarTipo(caixa);
-    if (carta) procurarDonos(caixa); else if (f.tipo) procurarTipo(caixa);
+    if (carta) procurarDonos(caixa); else if (filtrando(f)) procurarTipo(caixa);
   };
   const sugestoesVistas = new Map(); // o que foi digitado -> cartas
   const porBuscaDeCarta = (caixa, campo) => {
@@ -5242,7 +5297,12 @@
     const tipoDaLista = f.carta ? '' : f.tipo;
     if (lista && (lista.dataset.clkTipo || '') !== tipoDaLista) { if (tipoDaLista) lista.dataset.clkTipo = tipoDaLista; else delete lista.dataset.clkTipo; }
     const linhas = linhasDaJanela(caixa);
-    f.texto.hidden = !f.tipo && !f.carta;
+    f.texto.hidden = !filtrando(f) && !f.carta;
+    if (f.cor.hidden !== !!f.carta) f.cor.hidden = !!f.carta; // carta procurada pelo nome: os corações já são os dela
+    const rotulo = f.min !== null && f.rodando && !f.parado ? 'Parar' : 'Buscar';
+    if (f.buscar.textContent !== rotulo) f.buscar.textContent = rotulo;
+    const restam = f.min !== null && !f.carta && rotulo === 'Buscar' && f.limite < linhas.length;
+    if (f.mais.hidden === restam) f.mais.hidden = !restam;
     // A janela fica no meio da tela: sem segurar a altura, ela se mexeria a cada pessoa achada e o clique cairia fora.
     if (!f.texto.hidden) porEstilo(caixa, 'min-height', `min(${f.altura}px,100vh - 32px)`); else caixa.style.removeProperty('min-height');
     if (f.carta) {
@@ -5252,6 +5312,21 @@
     }
     for (const el of caixa.querySelectorAll('[data-clk-tem]')) el.removeAttribute('data-clk-tem');
     let achadas = 0, vistas = 0;
+    if (f.min !== null) {
+      linhas.forEach(({ el, id }, i) => {
+        const tem = i < f.limite ? (id ? temQuerida(f, id) : false) : null;
+        if (tem !== null) vistas++;
+        if (tem) achadas++;
+        if (el.hasAttribute('data-clk-fora') === !!tem) el.toggleAttribute('data-clk-fora', !tem);
+      });
+      const nome = f.tipo ? Object.keys(RARAS).find((n) => RARAS[n][1] === f.tipo) + ' ' : '', ate = Math.min(f.limite, linhas.length);
+      const texto = `${nome}da sua lista com ${num(f.min)} corações ou mais: ${achadas === 1 ? '1 pessoa' : achadas + ' pessoas'}`
+        + (vistas < ate ? ` · ${f.parado ? 'parei, vi' : (pausaAte() > Date.now() ? 'o site pediu uma pausa, ' : '') + 'vendo'} ${vistas} de ${ate}${f.parado ? '' : '…'}` : ` entre ${ate}`)
+        + (caixa.querySelector('.donos__mais-gente') && vistas === linhas.length ? ' · "Mostrar mais" traz as próximas' : '');
+      const inicial = texto[0].toUpperCase() + texto.slice(1);
+      if (f.texto.textContent !== inicial) f.texto.textContent = inicial;
+      return;
+    }
     for (const { el, id } of linhas) {
       const r = f.tipo && id && rarasDe(id), tem = !!(r && r.n && r.n[TIPOS_DA_LISTA[f.tipo]] > 0);
       if (r) vistas++;
@@ -5271,7 +5346,11 @@
     const f = filtrosDeTipo.get(caixa);
     if (!f || f.rodando) return;
     f.rodando = true;
-    const precisa = () => caixa.isConnected && !!f.tipo && !f.carta && filtrosDeTipo.get(caixa) === f;
+    const precisa = () => caixa.isConnected && (f.min !== null ? !f.parado : !!f.tipo) && !f.carta && filtrosDeTipo.get(caixa) === f;
+    const faltam = () => {
+      const linhas = linhasDaJanela(caixa).filter(({ id }) => id);
+      return f.min === null ? linhas.filter(({ id }) => !rarasDe(id)) : linhasDaJanela(caixa).slice(0, f.limite).filter(({ id }) => id && temQuerida(f, id) === null);
+    };
     let erros = 0;
     try {
       while (precisa() && erros < 5) {
@@ -5279,10 +5358,10 @@
         const devagar = horario('clk-devagar-ate', 60 * 60 * 1000) > Date.now();
         const vagas = PESSOAS_POR_MINUTO - vistasNoMinuto().reduce((t, [, n]) => t + n, 0);
         const quantas = Math.min(devagar ? 3 : PESSOAS_POR_VEZ, vagas);
-        const grupo = linhasDaJanela(caixa).filter(({ id }) => id && !rarasDe(id))
+        const grupo = faltam()
           .sort((a, b) => (temDaLista.get(b.id) || 0) - (temDaLista.get(a.id) || 0)).slice(0, Math.max(0, quantas));
         if (!grupo.length) {
-          if (quantas > 0 || !linhasDaJanela(caixa).some(({ id }) => id && !rarasDe(id))) break;
+          if (quantas > 0 || !faltam().length) break;
           await sono(1000); // já foram as 200 deste minuto
           continue;
         }
@@ -5295,6 +5374,7 @@
           }
           const ver = async ({ id }) => {
             try {
+              if (f.min !== null) { await lerQueridas(id); return; }
               const d = await api(buscaDasCartas(id, meuId), true);
               guardarRaras(id, d);
               guardarCartas(id, d);
@@ -5319,10 +5399,47 @@
         aplicarTipo(caixa);
       }
     } finally { f.rodando = false; }
-    if (erros >= 5 && f.tipo && !f.carta) { f.tipo = ''; aplicarTipo(caixa); mostrarAviso('Não deu para ver as cartas das pessoas agora. Tente de novo daqui a pouco.'); }
+    if (f.min !== null) aplicarTipo(caixa); // o botão volta a "Buscar"
+    if (erros >= 5 && filtrando(f) && !f.carta) { f.tipo = ''; f.min = null; aplicarTipo(caixa); mostrarAviso('Não deu para ver as cartas das pessoas agora. Tente de novo daqui a pouco.'); }
+  };
+  // "a partir de X corações": o mesmo filtro da janela de troca, aqui para achar pessoas. Só busca quando se clica em Buscar.
+  const porFiltroDeCoracoes = (caixa, f) => {
+    const el = f.cor = document.createElement('div');
+    el.className = 'clk-filtro';
+    el.innerHTML = `<div class="clk-filtro__linha">
+        <label title="Só quem tem, da sua lista de desejos, um personagem com pelo menos esse número de corações">${ICONE_QUER}<span>a partir de</span><input class="entrada" inputmode="numeric" maxlength="5" aria-label="Mínimo de corações"></label>
+        <label title="Quantas pessoas ver: cada página são ${PESSOAS_POR_PAGINA} pessoas desta lista, 1 busca por pessoa"><span>Páginas</span><input class="entrada" inputmode="numeric" maxlength="3" value="${PAGINAS_FILTRO}" aria-label="Quantas páginas de pessoas ver"></label>
+        <button type="button" class="ficha" hidden>Buscar mais</button><button type="button" class="ficha">Buscar</button>
+      </div>`;
+    const [coracoes, paginas] = el.querySelectorAll('input');
+    [f.mais, f.buscar] = el.querySelectorAll('button');
+    const comecar = (somar) => {
+      const min = inteiro(coracoes), n = inteiro(paginas);
+      if (min === null) { coracoes.focus(); return; }
+      if (!n) { paginas.focus(); return; }
+      segurarAltura(f, caixa);
+      f.limite = n * PESSOAS_POR_PAGINA + (somar ? f.limite : 0);
+      f.min = min;
+      f.parado = false;
+      procurarTipo(caixa);
+      aplicarTipo(caixa);
+    };
+    f.buscar.addEventListener('click', () => {
+      if (f.min === null || !f.rodando || f.parado) { comecar(false); return; }
+      f.parado = true; // o que já foi achado continua na tela
+      aplicarTipo(caixa);
+    });
+    f.mais.addEventListener('click', () => comecar(true));
+    for (const campo of [coracoes, paginas]) campo.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); comecar(false); } });
+    coracoes.addEventListener('input', () => { // apagou o número: desliga o filtro
+      if (coracoes.value.trim() || f.min === null) return;
+      f.min = null;
+      aplicarTipo(caixa);
+      if (f.tipo) procurarTipo(caixa);
+    });
   };
   const tirarTipos = () => {
-    for (const [caixa, f] of filtrosDeTipo) { f.tipo = ''; f.carta = null; f.el.remove(); f.texto.remove(); caixa.style.removeProperty('min-height'); }
+    for (const [caixa, f] of filtrosDeTipo) { f.tipo = ''; f.min = null; f.carta = null; f.el.remove(); f.cor.remove(); f.texto.remove(); caixa.style.removeProperty('min-height'); }
     filtrosDeTipo.clear();
     for (const el of document.querySelectorAll('.clk-modos, .clk-busca-carta, .clk-sugestoes')) el.remove();
     for (const nome of ['data-clk-fora', 'data-clk-tem', 'data-clk-carta']) for (const el of document.querySelectorAll(`[${nome}]`)) el.removeAttribute(nome);
@@ -5346,7 +5463,8 @@
         texto.className = 'clk-raras__texto';
         texto.setAttribute('role', 'status');
         texto.hidden = true;
-        f = { el, texto, tipo: '', carta: null, erro: '', rodando: false };
+        f = { el, texto, tipo: '', min: null, limite: 0, parado: false, carta: null, erro: '', rodando: false };
+        porFiltroDeCoracoes(caixa, f);
         filtrosDeTipo.set(caixa, f);
         el.addEventListener('click', (ev) => {
           const b = ev.target.closest('button');
@@ -5358,11 +5476,12 @@
         });
       }
       if (f.el.parentElement !== meio) meio.prepend(f.el);
+      if (f.cor.parentElement !== meio.parentElement) meio.parentElement.append(f.cor);
       if (f.texto.parentElement !== meio.parentElement) meio.parentElement.append(f.texto);
       const campo = meio.parentElement.querySelector('.filtros__topo .entrada-com');
       if (campo && !campo.querySelector('.clk-modos')) porBuscaDeCarta(caixa, campo);
       if (f.carta) aplicarTipo(caixa);
-      else if (f.tipo) { aplicarTipo(caixa); procurarTipo(caixa); } // "Mostrar mais" e os outros filtros trazem gente nova
+      else if (filtrando(f)) { aplicarTipo(caixa); procurarTipo(caixa); } // "Mostrar mais" e os outros filtros trazem gente nova
     }
   };
   // ---------- chat sem travar ----------
