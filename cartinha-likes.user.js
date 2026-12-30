@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.13
-// @novidade     A Coleção rola mais leve: a extensão estava deixando a tela travar.
+// @version      4.14
+// @novidade     "Quem quer" agora filtra quem tem holográfica, Natal e outras raras da sua lista de desejos.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -446,7 +446,7 @@
     ? (f) => requestIdleCallback(f, { timeout: 1500 })
     : (f) => setTimeout(f, 50);
 
-  // Lê as respostas da API que o próprio jogo pede (não muda nada nelas). O jogo guarda o fetch antes de o script
+  // Lê as respostas da API que o próprio jogo pede (não muda nada nelas, fora a ordem das cartas na "Quem quer": ver cartasEmOrdem). O jogo guarda o fetch antes de o script
   // rodar, então trocar o fetch não adianta: a leitura é no text()/json() da resposta, por onde todas passam.
   const fetchOriginal = pagina.fetch.bind(pagina);
   const daExtensao = new WeakSet(); // respostas das buscas do script: api() já cuida delas
@@ -481,6 +481,7 @@
     if (caminho === '/auctions') (j.items || []).forEach((a) => { if (a && a.status === 'open') anotarLeilao(a); });
     else if (/^\/auctions\/[0-9a-f-]{36}$/i.test(caminho)) anotarLeilao(j);
     if (caminho === '/catalog') guardarFotos(j);
+    if (caminho.startsWith('/users/')) lerRarasDoJogo(url, j);
     ocioso(() => { varrer(j); agendar(); });
   };
   for (const [nome, ler] of [['text', JSON.parse], ['json', (v) => v]]) {
@@ -491,7 +492,14 @@
         const { url, status, ok } = this;
         if (url.startsWith(API) && !daExtensao.has(this)) {
           if (status === 429) pausar(this, 'jogo', url); // o próprio jogo levou bronca: o script também espera
-          else if (ok) p.then((v) => lerDoJogo(url, ler(v))).catch(() => {});
+          else if (ok) {
+            p.then((v) => lerDoJogo(url, ler(v))).catch(() => {});
+            if (url.includes('/cards?') && buscaDaLinha(url)) {
+              return p.then(async (v) => {
+                try { const j = await cartasEmOrdem(url, ler(v)); return nome === 'text' ? JSON.stringify(j) : j; } catch (e) { console.warn(e); return v; }
+              });
+            }
+          }
         } else if (ok && url === location.origin + '/backend/auth/cartinha-token') { // o jogo renovou: serve para o script
           p.then((v) => { const j = ler(v); if (j && j.token) guardarToken(j); }).catch(() => {});
         }
@@ -2093,6 +2101,28 @@
       .modal__caixa[data-clk-larga] .donos[data-clk-colunas]>*{position:absolute;box-sizing:border-box;width:calc(50% - 2px)}
       .modal__caixa[data-clk-larga] .donos[data-clk-colunas]>:not(.donos__item){width:100%}
     }
+    /* "Quem quer": tipos de carta rara, no vão à esquerda dos botões do jogo */
+    .clk-raras{flex:1 1 0;min-width:0;display:flex;flex-wrap:wrap;gap:4px}
+    .clk-raras>.ficha{min-width:0;min-height:0;height:30px;padding:0 8px;gap:5px;font-size:11px;white-space:nowrap}
+    .clk-raras__texto{margin:0;font-size:13px;color:var(--tinta-2)}
+    .clk-raras__texto[hidden],.donos>.donos__item[data-clk-fora]{display:none!important}
+    .donos[data-clk-tipo="holo"] .donos__cartas>:has(.tcg-lvl-holo){order:-1}
+    .donos[data-clk-tipo="shard"] .donos__cartas>:has(.tcg-lvl-shard){order:-1}
+    .donos[data-clk-tipo="lent"] .donos__cartas>:has(.tcg-lvl-lent){order:-1}
+    .donos[data-clk-tipo="pix"] .donos__cartas>:has(.tcg-lvl-pix){order:-1}
+    .donos[data-clk-tipo="inv"] .donos__cartas>:has(.tcg-lvl-inv){order:-1}
+    .donos[data-clk-tipo="prism"] .donos__cartas>:has(.tcg-lvl-prism){order:-1}
+    .donos[data-clk-tipo="hal"] .donos__cartas>:has(.tcg-lvl-hal){order:-1}
+    .donos[data-clk-tipo="nat"] .donos__cartas>:has(.tcg-lvl-nat){order:-1}
+    /* a linha aberta mostra só 12 cartas: a do tipo escolhido pode ter ficado de fora */
+    .donos[data-clk-tipo="holo"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-holo))::before,
+    .donos[data-clk-tipo="shard"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-shard))::before,
+    .donos[data-clk-tipo="lent"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-lent))::before,
+    .donos[data-clk-tipo="pix"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-pix))::before,
+    .donos[data-clk-tipo="inv"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-inv))::before,
+    .donos[data-clk-tipo="prism"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-prism))::before,
+    .donos[data-clk-tipo="hal"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-hal))::before,
+    .donos[data-clk-tipo="nat"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-nat))::before{content:"A carta deste tipo não coube aqui: está no perfil";grid-column:1/-1;order:-2;font-size:12px;color:var(--tinta-2)}
     /* Selos do jogo no canto da carta, com fundo colorido: ✓ de "Você tem este personagem" e coração da lista de desejos */
     :is(.mini-selos__tenho,.vaga__voce-tem){background:#1b8f5a;border-color:#ffffff59;color:#fff}
     .mini-selos__desejo{background:#ff5c8a;border-color:#ffffff59;color:#a3123f}
@@ -4836,7 +4866,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarTipos(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -4854,6 +4884,7 @@
     examinarFiltro();
     examinarDesejos();
     examinarBusca();
+    examinarTipos();
     alargarQuemQuer();
     examinarAbertas();
     examinarLado();
@@ -4912,6 +4943,7 @@
       // idem: a "Quem quer" já abre larga, em vez de crescer depois
       if (ms.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && (n.matches('.modal') || n.querySelector('.modal'))))) {
         porCss();
+        if (!desligadaAqui()) try { examinarTipos(); } catch (e) { console.warn(e); }
         alargarQuemQuer();
         // os painéis dos lados entram junto com a janela, na mesma imagem da tela
         if (!desligadaAqui()) try { examinarAbertas(); examinarLado(); } catch (e) { console.warn(e); }
@@ -4944,6 +4976,178 @@
     procurarMedianas();
     setInterval(procurarMedianas, 5 * 60 * 1000);
     document.addEventListener('visibilitychange', procurarMedianas);
+  };
+  // ---------- "Quem quer": só quem tem carta rara de um tipo na sua lista de desejos ----------
+  // A lista do jogo não diz que cartas cada pessoa tem. A busca é a mesma que ele faz ao abrir a linha dela, 1 por pessoa, e a
+  // resposta já traz a contagem de todos os tipos: trocar de tipo não busca de novo. Só busca com um tipo ligado.
+  const TIPOS_DA_LISTA = { holo: 'holo', shard: 'shard', lent: 'lent', pix: 'pix', inv: 'inv', prism: 'prism', hal: 'halloween', nat: 'christmas' }; // chave em RARAS -> nome na contagem do site
+  const TTL_RARAS = 30 * 60 * 1000;
+  const BUSCA_DAS_RARAS = { group_by: 'character', include_summary: 'true', page: '1', wanted_parts: 'both', wanted_only: 'true', unlocked_only: 'true', untradeable_last: 'true', free_only: 'true' };
+  const rarasDaPessoa = new Map(); // id da pessoa -> { em, n: contagem por tipo, ou null se o site não deixou ver }
+  const filtrosDeTipo = new Map(); // .modal__caixa -> { el, texto, tipo, rodando }
+  let meuId = null;
+  const guardarRaras = (id, d) => {
+    rarasDaPessoa.set(id, { em: Date.now(), n: (d && d.summary && d.summary.by_rarity) || null });
+  };
+  // A busca do script traz 48 cartas, as mais raras primeiro. A do jogo traz 12 e deixa algumas para o fim (untradeable_last),
+  // mesmo raras: por isso a carta do tipo escolhido podia não aparecer.
+  const buscaDasCartas = (id, eu, mais = {}) => {
+    const { untradeable_last: _, ...busca } = BUSCA_DAS_RARAS;
+    return `/users/${encodeURIComponent(id)}/cards?${new URLSearchParams({ ...busca, wanted_user_id: eu, per_page: '48', ...mais })}`;
+  };
+  const cartasDaPessoa = new Map(); // id da pessoa -> { em, total, slots }
+  const guardarCartas = (id, d) => cartasDaPessoa.set(id, { em: Date.now(), total: d.total || 0, slots: d.slots || [] });
+  // Linha aberta pela pessoa: o jogo já fez a busca, e o script aproveita. Com outro filtro na busca, a contagem seria outra.
+  const buscaDaLinha = (url) => {
+    const u = new URL(url), id = (/^\/v1\/users\/([0-9a-f-]{36})\/cards$/i.exec(u.pathname) || [])[1], eu = u.searchParams.get('wanted_user_id');
+    if (!id || !eu || [...u.searchParams].length !== Object.keys(BUSCA_DAS_RARAS).length + 1) return null;
+    return Object.entries(BUSCA_DAS_RARAS).some(([k, v]) => u.searchParams.get(k) !== v) ? null : { id, eu };
+  };
+  const lerRarasDoJogo = (url, j) => {
+    const b = buscaDaLinha(url);
+    if (!b) return;
+    meuId = b.eu;
+    guardarRaras(b.id, j);
+  };
+  // Ordem das cartas na linha aberta: o tipo ligado no filtro, a raridade (a ordem do site: raras, depois o nível; foil antes da
+  // comum do mesmo nível) e, no empate, mais corações.
+  const ORDEM_DAS_RARAS = ['holo', 'shard', 'lent', 'pix', 'inv', 'prism', 'hal', 'nat'];
+  const tipoDaCarta = (c) => tipoDaVersao(versaoSolta(c.finish, c.level, c.foil));
+  const pesoDaCarta = (c) => {
+    const i = ORDEM_DAS_RARAS.indexOf(tipoDaCarta(c));
+    return (i >= 0 ? 100 - i : c.level || 1) * 2 + (c.foil ? 1 : 0);
+  };
+  const porRaridade = (cartas, tipo) => [...cartas].sort((a, b) => (tipo ? (tipoDaCarta(b) === tipo) - (tipoDaCarta(a) === tipo) : 0)
+    || pesoDaCarta(b) - pesoDaCarta(a) || (b.wanters_character || 0) - (a.wanters_character || 0));
+  // O jogo mostra só as 12 que recebe. Quando a pessoa tem mais, o script vê as outras (1 busca; 2 com mais de 48 cartas) e
+  // entrega ao jogo as 12 primeiras da ordem acima. Se algo falhar ou demorar, vão as 12 dele, também em ordem.
+  const cartasEmOrdem = async (url, j) => {
+    const b = buscaDaLinha(url);
+    if (!b || !j || !Array.isArray(j.slots) || desligadaAqui()) return j;
+    let cartas = j.slots;
+    if (j.total > cartas.length) {
+      try {
+        const g = cartasDaPessoa.get(b.id);
+        const ver = async () => {
+          if (!g || Date.now() - g.em > 5 * 60 * 1000) guardarCartas(b.id, await api(buscaDasCartas(b.id, b.eu), true));
+          const c = cartasDaPessoa.get(b.id);
+          if (c.total > c.slots.length && !c.queridas) c.queridas = (await api(buscaDasCartas(b.id, b.eu, { sort: 'wanted' }), true)).slots || [];
+          return [...c.slots, ...(c.queridas || [])];
+        };
+        const vistas = new Map();
+        for (const c of await comPrazo(ver(), 5000, 'cartas da pessoa')) vistas.set(c.character_id + '|' + versaoSolta(c.finish, c.level, c.foil), c);
+        if (vistas.size >= cartas.length) cartas = [...vistas.values()];
+      } catch (e) { console.warn(e); }
+    }
+    const ligado = [...filtrosDeTipo].find(([caixa, f]) => caixa.isConnected && f.tipo);
+    return { ...j, slots: porRaridade(cartas, ligado && ligado[1].tipo).slice(0, j.slots.length) };
+  };
+  const rarasDe = (id) => { const r = rarasDaPessoa.get(id); return r && Date.now() - r.em < TTL_RARAS ? r : null; };
+  const pessoaDaLinha = (item) => {
+    const nome = Object.keys(item).find((n) => n.startsWith('__reactFiber$'));
+    for (let f = nome && item[nome], n = 0; f && n < 4; f = f.return, n++) {
+      const p = f.memoizedProps && f.memoizedProps.pessoa;
+      if (p && p.id) return p.id;
+    }
+    return null;
+  };
+  const linhasDaJanela = (caixa) => [...caixa.querySelectorAll('.donos > .donos__item')].map((el) => ({ el, id: pessoaDaLinha(el) }));
+  const aplicarTipo = (caixa) => {
+    const f = filtrosDeTipo.get(caixa);
+    if (!f) return;
+    for (const b of f.el.children) { const v = String(b.dataset.tipo === f.tipo); if (b.getAttribute('aria-pressed') !== v) b.setAttribute('aria-pressed', v); }
+    const lista = caixa.querySelector('.donos');
+    if (lista && (lista.dataset.clkTipo || '') !== f.tipo) { if (f.tipo) lista.dataset.clkTipo = f.tipo; else delete lista.dataset.clkTipo; }
+    const linhas = linhasDaJanela(caixa);
+    let achadas = 0, vistas = 0;
+    for (const { el, id } of linhas) {
+      const r = f.tipo && id && rarasDe(id), tem = !!(r && r.n && r.n[TIPOS_DA_LISTA[f.tipo]] > 0);
+      if (r) vistas++;
+      if (tem) achadas++;
+      const fora = !!f.tipo && !tem;
+      if (el.hasAttribute('data-clk-fora') !== fora) el.toggleAttribute('data-clk-fora', fora);
+    }
+    f.texto.hidden = !f.tipo;
+    // A janela fica no meio da tela: sem segurar a altura, ela se mexeria a cada pessoa achada e o clique cairia fora.
+    if (f.tipo) porEstilo(caixa, 'min-height', `min(${f.altura}px,100vh - 32px)`); else caixa.style.removeProperty('min-height');
+    if (!f.tipo) return;
+    const nome = Object.keys(RARAS).find((n) => RARAS[n][1] === f.tipo);
+    const mais = caixa.querySelector('.donos__mais-gente');
+    const texto = `${nome} da sua lista de desejos: ${achadas === 1 ? '1 pessoa' : achadas + ' pessoas'}`
+      + (vistas < linhas.length ? ` · ${pausaAte() > Date.now() ? 'o site pediu uma pausa, ' : ''}vendo ${vistas} de ${linhas.length}…` : ` entre ${linhas.length}`)
+      + (mais && vistas === linhas.length ? ' · "Mostrar mais" procura nas próximas' : '');
+    if (f.texto.textContent !== texto) f.texto.textContent = texto;
+  };
+  const procurarTipo = async (caixa) => {
+    const f = filtrosDeTipo.get(caixa);
+    if (!f || f.rodando) return;
+    f.rodando = true;
+    const precisa = () => caixa.isConnected && !!f.tipo && filtrosDeTipo.get(caixa) === f;
+    let erros = 0;
+    try {
+      while (precisa() && erros < 5) {
+        const proxima = linhasDaJanela(caixa).find(({ id }) => id && !rarasDe(id));
+        if (!proxima) break;
+        try {
+          if (!meuId) {
+            const eu = await naFila([], () => api('/me'), { precisa, nota: () => 4 });
+            if (eu === 'pulado') break;
+            meuId = eu && (eu.id || eu.user_id);
+            if (!meuId) throw new Error('cartinha-likes: sem o código do jogador');
+          }
+          const d = await naFila([], () => (rarasDe(proxima.id) ? null : api(buscaDasCartas(proxima.id, meuId))), { precisa, nota: () => 4 });
+          if (d === 'pulado') break;
+          if (d) { guardarRaras(proxima.id, d); guardarCartas(proxima.id, d); }
+          erros = 0;
+        } catch (e) {
+          console.warn(e);
+          if (/: (403|404) em /.test(e.message)) guardarRaras(proxima.id, null); // coleção fechada: conta como quem não tem
+          else erros++; // o api() já espera a pausa do site antes da próxima
+        }
+        aplicarTipo(caixa);
+      }
+    } finally { f.rodando = false; }
+    if (erros >= 5 && f.tipo) { f.tipo = ''; aplicarTipo(caixa); mostrarAviso('Não deu para ver as cartas das pessoas agora. Tente de novo daqui a pouco.'); }
+  };
+  const tirarTipos = () => {
+    for (const [caixa, f] of filtrosDeTipo) { f.tipo = ''; f.el.remove(); f.texto.remove(); caixa.style.removeProperty('min-height'); }
+    filtrosDeTipo.clear();
+    for (const el of document.querySelectorAll('[data-clk-fora]')) el.removeAttribute('data-clk-fora');
+  };
+  const examinarTipos = () => {
+    for (const caixa of filtrosDeTipo.keys()) if (!caixa.isConnected) filtrosDeTipo.delete(caixa);
+    for (const meio of document.querySelectorAll('.modal__caixa .donos__filtros > .filtros__meio')) {
+      const caixa = meio.closest('.modal__caixa');
+      if (!/^\s*Quem quer/.test(caixa.textContent)) continue;
+      let f = filtrosDeTipo.get(caixa);
+      if (!f) {
+        const el = document.createElement('div'), texto = document.createElement('p');
+        el.className = 'clk-raras';
+        el.setAttribute('role', 'group');
+        el.setAttribute('aria-label', 'Só quem tem, da sua lista de desejos');
+        el.innerHTML = Object.keys(TIPOS_DA_LISTA).map((tipo) => {
+          const [nome, [, , sigla]] = Object.entries(RARAS).find(([, r]) => r[1] === tipo);
+          const frase = `Só quem tem ${nome} da sua lista de desejos`;
+          return `<button type="button" class="ficha" data-tipo="${tipo}" aria-pressed="false" aria-label="${frase}" title="${frase}"><i class="ficha__ponto tcg-lvl-${tipo}"></i>${sigla}</button>`;
+        }).join('');
+        texto.className = 'clk-raras__texto';
+        texto.setAttribute('role', 'status');
+        texto.hidden = true;
+        f = { el, texto, tipo: '', rodando: false };
+        filtrosDeTipo.set(caixa, f);
+        el.addEventListener('click', (ev) => {
+          const b = ev.target.closest('button');
+          if (!b) return;
+          if (!f.tipo) f.altura = caixa.offsetHeight;
+          f.tipo = f.tipo === b.dataset.tipo ? '' : b.dataset.tipo;
+          aplicarTipo(caixa);
+          procurarTipo(caixa);
+        });
+      }
+      if (f.el.parentElement !== meio) meio.prepend(f.el);
+      if (f.texto.parentElement !== meio.parentElement) meio.parentElement.append(f.texto);
+      if (f.tipo) { aplicarTipo(caixa); procurarTipo(caixa); } // "Mostrar mais" e os outros filtros trazem gente nova
+    }
   };
   // ---------- chat sem travar ----------
   // O site deixa todas as mensagens na página e, a cada mensagem que chega e a cada rolagem, o navegador recalcula o visual de
