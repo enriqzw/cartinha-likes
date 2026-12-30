@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.12
-// @novidade     No perfil, um campo de nota embaixo do botão: "Salvar perfil" guarda os dois.
+// @version      4.13
+// @novidade     A Coleção rola mais leve: a extensão estava deixando a tela travar.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js

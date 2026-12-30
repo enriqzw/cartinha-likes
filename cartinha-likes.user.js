@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.12
-// @novidade     No perfil, um campo de nota embaixo do botão: "Salvar perfil" guarda os dois.
+// @version      4.13
+// @novidade     A Coleção rola mais leve: a extensão estava deixando a tela travar.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2495,7 +2495,8 @@
     .clk-salvar-troca svg{width:22px;height:22px}
     .clk-salvar-troca.clk-salvar-troca[aria-pressed=true]{color:var(--marca-forte)}
     .pessoa__texto:has(>.clk-salvar-troca){display:grid;grid-template-columns:minmax(0,max-content) minmax(28px,1fr);column-gap:4px}
-    .pessoa__texto:has(>.clk-salvar-troca)>:not(.pessoa__nome,.clk-salvar-troca){grid-column:1/-1}
+    /* o que vem depois da fita. Não usar ":has(…)>:not(…)" aqui: vale para qualquer elemento, e o navegador reconferia a página toda a cada rolagem */
+    .pessoa__texto>.clk-salvar-troca~*{grid-column:1/-1}
     /* no Histórico não sobra largura: fica solta no vão do meio, encostada na pessoa, sem encurtar o nome */
     .troca-feita-item a.pessoa:has(>.clk-salvar-troca){position:relative}
     .troca-feita-item a.pessoa>.clk-salvar-troca{position:absolute;top:50%;left:calc(100% + 2px);margin:-14px 0 0}
