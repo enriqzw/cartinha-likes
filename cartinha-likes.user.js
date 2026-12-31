@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.39
-// @novidade     Lista de desejos: botão para ordenar por mais likes.
+// @version      4.40
+// @novidade     Na "Quem tem", a fita de salvar o perfil ao lado do nome de cada pessoa.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -5935,14 +5935,15 @@
   };
   const filtrando = (f) => !!f.tipo || f.min !== null;
   const rarasDe = (id) => { const r = rarasDaPessoa.get(id); return r && Date.now() - r.em < TTL_RARAS ? r : null; };
-  const pessoaDaLinha = (item) => {
+  const donoDaLinha = (item) => {
     const nome = Object.keys(item).find((n) => n.startsWith('__reactFiber$'));
     for (let f = nome && item[nome], n = 0; f && n < 4; f = f.return, n++) {
       const p = f.memoizedProps && f.memoizedProps.pessoa;
-      if (p && p.id) return p.id;
+      if (p && p.id) return p;
     }
     return null;
   };
+  const pessoaDaLinha = (item) => (donoDaLinha(item) || {}).id || null;
   const linhasDaJanela = (caixa) => [...caixa.querySelectorAll('.donos > .donos__item')].map((el) => ({ el, id: pessoaDaLinha(el) }));
   // "Quem tem": o coração (ou a obra) de quem também tem a carta na lista de desejos, do lado das cópias. Vem da lista da "Quem quer",
   // 1 busca a cada 100 pessoas. Obra muito querida daria até 40 buscas por personagem: aí lê só quem quer o personagem, e quem quer
@@ -7032,6 +7033,39 @@
     if (!antes) mudar(dadosDoPerfil(p, Date.now()));
     abrirNota(p.id, p.nome || p.apelido, '@' + p.apelido, { tirar: () => mudar(null), desfazer: () => { if (!antes) mudar(null); } });
   };
+  const criarFita = (pessoaDaVez) => { // pessoaDaVez: lida no clique, porque o jogo reaproveita o cartão e a linha para outra pessoa
+    const b = criarEl('button', 'botao botao--fantasma clk-salvar-troca');
+    b.addEventListener('click', (ev) => {
+      ev.preventDefault(); // nas Trocas está dentro do link do perfil; na "Quem tem", dentro da linha que abre
+      ev.stopPropagation();
+      const atual = pessoaDaVez();
+      if (atual) (notaAoSalvar() ? abrirNotaDaTroca : alternarSalvo)(atual);
+    });
+    return b;
+  };
+  const pintarFita = (b, p, salvos) => {
+    const salvo = String(!!salvos[p.id]), nome = (notaAoSalvar() ? (salvo === 'true' ? 'Salvo. Abrir a nota: ' : 'Salvar perfil e escrever nota: ') : salvo === 'true' ? 'Tirar dos salvos: ' : 'Salvar perfil: ') + (p.nome || p.apelido);
+    if (b.getAttribute('aria-pressed') !== salvo) { b.setAttribute('aria-pressed', salvo); b.innerHTML = salvo === 'true' ? FITA_CHEIA : FITA; }
+    if (b.title !== nome) { b.title = nome; b.setAttribute('aria-label', nome); }
+  };
+  const examinarSalvarNaQuemTem = () => {
+    let salvos = null;
+    for (const caixa of document.querySelectorAll('.modal__caixa')) {
+      if (!/^\s*Quem tem/.test(caixa.textContent)) continue;
+      const eu = document.querySelector('.casca__eu .pessoa__apelido');
+      for (const item of caixa.querySelectorAll('.donos > .donos__item')) {
+        const p = donoDaLinha(item), nomeDela = item.querySelector('.donos__linha .pessoa__nome');
+        let b = item.querySelector('.clk-salvar-troca');
+        if (!p || !p.apelido || !nomeDela || (eu && eu.textContent.trim() === '@' + p.apelido)) { if (b) b.remove(); continue; }
+        if (!b) {
+          b = criarFita(() => donoDaLinha(item));
+          const linha = nomeDela.closest('.pessoa__linha');
+          if (linha) linha.append(b); else nomeDela.after(b); // sem etiquetas, o nome fica solto
+        }
+        pintarFita(b, p, salvos || (salvos = lerSalvos()));
+      }
+    }
+  };
   const examinarSalvarNasTrocas = () => {
     if (telaAtual() !== '/trocas') return;
     const salvos = lerSalvos();
@@ -7044,21 +7078,13 @@
       if (b && !(link && link.contains(b))) { b.remove(); b = null; }
       if (!link) continue;
       if (!b) {
-        b = criarEl('button', 'botao botao--fantasma clk-salvar-troca');
-        b.addEventListener('click', (ev) => {
-          ev.preventDefault(); // está dentro do link do perfil
-          ev.stopPropagation();
-          const atual = pessoaDaTroca(cartao); // o jogo reaproveita o cartão para outra troca
-          if (atual) (notaAoSalvar() ? abrirNotaDaTroca : alternarSalvo)(atual);
-        });
+        b = criarFita(() => pessoaDaTroca(cartao));
         const linha = link.querySelector('.pessoa__linha'), nomeDela = link.querySelector('.pessoa__nome');
         if (cartao.matches('.troca-feita-item') || !nomeDela) link.append(b);
         else if (linha) linha.append(b); // nome com etiquetas: depois delas
         else nomeDela.after(b);
       }
-      const salvo = String(!!salvos[p.id]), nome = (notaAoSalvar() ? (salvo === 'true' ? 'Salvo. Abrir a nota: ' : 'Salvar perfil e escrever nota: ') : salvo === 'true' ? 'Tirar dos salvos: ' : 'Salvar perfil: ') + (p.nome || p.apelido);
-      if (b.getAttribute('aria-pressed') !== salvo) { b.setAttribute('aria-pressed', salvo); b.innerHTML = salvo === 'true' ? FITA_CHEIA : FITA; }
-      if (b.title !== nome) { b.title = nome; b.setAttribute('aria-label', nome); }
+      pintarFita(b, p, salvos);
     }
   };
   // O balão no pé de cada troca do Histórico: salva os recados dela. Quando houve contraproposta, os das propostas de antes vêm numa busca,
@@ -7193,6 +7219,7 @@
     }
     acertarSalvos();
     examinarSalvarNasTrocas();
+    examinarSalvarNaQuemTem();
     examinarBaloes();
     const acoes = document.querySelector('.perfil__acoes'), p = acoes && perfilAberto(), eu = document.querySelector('.casca__eu .pessoa__apelido');
     let b = document.querySelector('.clk-salvar'), campo = document.querySelector('.clk-nota-perfil'), linha = campo && campo.parentElement;
