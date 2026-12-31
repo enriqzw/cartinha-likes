@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.40
-// @novidade     Na "Quem tem", a fita de salvar o perfil ao lado do nome de cada pessoa.
+// @version      4.41
+// @novidade     Nova opção no menu: comparar os likes, a renda e as raridades de cada proposta nas Trocas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -39,6 +39,7 @@
   // 13) (na aba Perfis salvos, não no menu) recados: guardar todos ou só os marcados
   // 12) a fita das Trocas abre a janela de nota ao salvar; desligada, o clique só salva (ou tira) a pessoa
   // 14) a animação de fundir cartas, uma ou por lote; desligada, vai direto para o resultado
+  // 16) likes, renda e raridades de cada proposta em Trocas; começa desligada
   // 15) desligar o script só nesta aba, em qualquer tela; as outras abas continuam como estão
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
@@ -71,6 +72,8 @@
   const animacaoDeFundir = () => gmLer('animacaoDeFundir', true) !== false;
 
   const notaAoSalvar = () => gmLer('notaAoSalvar', true) !== false;
+
+  const compararTrocas = () => gmLer('compararTrocas', false) === true;
 
   const propostasNaCarta = () => gmLer('propostasNaCarta', true) !== false;
 
@@ -185,6 +188,13 @@
     const grupo = (nome) => menuIds.push(GM_registerMenuCommand(`━━  ${nome}  ━━`, () => {}, { autoClose: false }));
     // Em cada grupo, da mais nova para a mais antiga: opção nova entra sempre no topo do grupo dela.
     grupo('TROCAS');
+    menuIds.push(GM_registerMenuCommand(compararTrocas()
+      ? 'Propostas: comparar likes, renda e raridades ✓  (desligar)'
+      : 'Propostas: comparar likes, renda e raridades — desligado  (ligar)', () => {
+      gmGravar('compararTrocas', !compararTrocas());
+      montarMenu();
+      agendar();
+    }));
     menuIds.push(GM_registerMenuCommand(notaAoSalvar()
       ? 'Fita de salvar: abrir a janela de nota ✓  (só salvar direto)'
       : 'Fita de salvar: abrir a janela de nota — desligado  (ligar)', () => {
@@ -2534,6 +2544,26 @@
     .proposta .clk-vsf.clk-vsf--topo{flex:none;height:26px;min-height:0;padding:0 11px;border-radius:99px;font-size:13px;line-height:1}
     .proposta .clk-vsf.clk-vsf{background:#c62828;border-color:#c62828;color:#fff}
     .proposta .clk-vsf.clk-vsf:hover{background:#a81f1f;border-color:#a81f1f}
+    .clk-diferencas{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+    .clk-diferencas>.pilula{color:var(--tinta)}
+    .clk-diferencas svg{width:15px;height:15px;fill:#ff6b9a}
+    .clk-diferencas .moeda{flex:none;width:15px;height:15px;margin:0}
+    .clk-diferencas b{font-size:15px;font-weight:800}
+    .clk-diferencas b[data-tom=bom]{color:var(--ok)}
+    .clk-diferencas b[data-tom=ruim]{color:var(--erro)}
+    .proposta__lado:has(>.clk-raridades){position:relative}
+    .clk-raridades{position:absolute;right:5px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:5px;
+      box-sizing:border-box;padding-left:4px;font-size:12.5px;font-weight:600;line-height:1.15;text-align:left}
+    .clk-raridade{display:flex;align-items:center;gap:5px}
+    .clk-raridade>i{flex:none}
+    .clk-raridades:not([data-cabe=nome]) :is(.clk-raridade__nome,i),.clk-raridades[data-cabe=nome] .clk-raridade__sigla{display:none}
+    .clk-raridades:not([data-cabe=nome]){gap:2px;padding-left:0;font-size:11px;white-space:nowrap}
+    .clk-raridades[data-cabe=nada]{visibility:hidden}
+    /* o nome na cor do jogo, clareada para ler no fundo escuro; Natal, Halloween e Prismática como nos ícones de proposta */
+    .clk-raridade[class*=tcg-lvl]>span{color:color-mix(in srgb,var(--f2) 65%,var(--f1))}
+    .clk-raridade.tcg-lvl-nat>span{color:#ff5a5f}
+    .clk-raridade.tcg-lvl-hal>span{color:#b45ce6}
+    .clk-raridade.tcg-lvl-prism>span{color:transparent;background:linear-gradient(90deg,#ff5f6d,#ffc371,#f9f871,#47e5bc,#4fa7ff,#a66cff) text}
     .clk-filtro{display:grid;gap:10px;min-width:0;font-size:13px;color:var(--tinta-2)}
     .clk-filtro [hidden]{display:none!important}
     .clk-filtro__linha,.clk-filtro__rodape{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
@@ -5671,7 +5701,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -5697,6 +5727,7 @@
     examinarLado();
     examinarEmTroca();
     examinarVsf();
+    examinarDiferencas();
     examinarNotas();
     examinarSalvos();
     examinarChat();
@@ -6527,6 +6558,91 @@
       });
       if (rapida) rodape.prepend(b); else tipo.before(b); // nas normais o rodapé já está cheio: vai no topo, menor
     }
+  };
+
+  // ---------- likes, renda e raridades de cada proposta ----------
+  // Embaixo das cartas: quanto você ganha ou perde de likes (do personagem) e de renda por janela. Dentro da caixa de cada lado, à direita das cartas, as raridades. Os números já vêm na proposta, sem busca.
+  const propostaDoCartao = (cartao) => {
+    for (let f = fibraDe(cartao), n = 0; f && n < 4; f = f.return, n++) if (f.memoizedProps && f.memoizedProps.troca) return f.memoizedProps.troca;
+    return null;
+  };
+  const likesDoLado = (cartas) => cartas.reduce((t, c) => t + c.queremPersonagem * Math.max(1, (c.cardIds || []).length), 0);
+  // As raridades de um lado, uma por linha, da mais rara para a mais comum. A ordem é a da renda na tabela "Os números" das regras
+  // do jogo, que segue as chances de sair: cada nível rende 3 vezes o anterior, e a foil, o dobro. Halloween, que já acabou, antes de Natal.
+  const PESO_DA_RARA = { prism: 150, inv: 125, pix: 100, lent: 75, holo: 50, shard: 25, hal: 5.2, nat: 5.1 };
+  const raridadesDoLado = (cartas) => {
+    const grupos = new Map();
+    for (const c of cartas) {
+      const rara = Object.entries(RARAS).find(([, x]) => x[0] === c.variant), nivel = c.level || 1;
+      const outra = !rara && c.variant && c.variant !== 'standard'; // ex.: Prêmio, que rende 100
+      const nome = (rara ? rara[0] : outra ? 'Especial' : 'Nível\u00a0' + (ROMANOS[nivel - 1] || nivel)) + (c.foil ? ' foil' : '');
+      const sigla = (rara ? rara[1][2] : outra ? 'ESP' : ROMANOS[nivel - 1] || nivel) + (c.foil ? '\u00a0foil' : '');
+      const g = grupos.get(nome) || { nome, sigla, classe: rara ? rara[1][1] : outra ? '' : nivel, ordem: (rara ? PESO_DA_RARA[rara[1][1]] : outra ? 100 : 3 ** (nivel - 1)) * (c.foil ? 2 : 1), n: 0 };
+      g.n += Math.max(1, (c.cardIds || []).length);
+      grupos.set(nome, g);
+    }
+    return [...grupos.values()].sort((a, b) => b.ordem - a.ordem).map((g) => {
+      const quantas = g.n > 1 ? `<b>${g.n}</b>\u00a0` : '';
+      return `<span class="clk-raridade${g.classe ? ' tcg-lvl-' + g.classe : ''}" title="${g.n > 1 ? g.n + ' ' : ''}${g.nome}">${g.classe ? `<i class="ficha__ponto tcg-lvl-${g.classe}"></i>` : ''}`
+        + `<span class="clk-raridade__nome">${quantas}${g.nome}</span><span class="clk-raridade__sigla">${quantas}${g.sigla}</span></span>`;
+    }).join('');
+  };
+  // Ao lado das cartas, sem mover nada: se os nomes não cabem no que sobra da caixa, viram as siglas do jogo; se nem elas cabem, somem.
+  const arrumarRaridades = (lados) => {
+    const partes = lados.map((lado) => ({ lado, el: lado.querySelector(':scope > .clk-raridades'), monte: lado.querySelector('.monte') })).filter((x) => x.el && x.monte);
+    const naoCabe = ({ el }) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+    for (const { el } of partes) el.dataset.cabe = 'nome';
+    for (const x of partes) {
+      const caixa = x.lado.getBoundingClientRect(), monte = x.monte.getBoundingClientRect();
+      x.esquerda = Math.max(monte.left, ...[...x.monte.children].map((c) => c.getBoundingClientRect().right)) - caixa.left;
+      x.topo = monte.top - caixa.top;
+      x.altura = monte.height;
+    }
+    for (const { el, esquerda, topo, altura } of partes) el.style.cssText = `left:${esquerda + 6}px;top:${topo}px;height:${altura}px`;
+    const curtos = partes.filter(naoCabe);
+    for (const { el } of curtos) el.dataset.cabe = 'sigla';
+    const semLugar = curtos.filter(({ el }) => el.scrollWidth > el.clientWidth + 1); // na altura, pode passar um pouco
+    for (const { el } of semLugar) el.dataset.cabe = 'nada';
+  };
+  const olheiroDosLados = new ResizeObserver((itens) => arrumarRaridades(itens.map((x) => x.target).filter((x) => x.isConnected)));
+  const tirarRaridades = (el) => { olheiroDosLados.unobserve(el.parentElement); el.remove(); };
+  const tirarDiferencas = () => {
+    for (const el of document.querySelectorAll('.clk-diferencas')) el.remove();
+    for (const el of document.querySelectorAll('.clk-raridades')) tirarRaridades(el);
+  };
+  const examinarDiferencas = () => {
+    if (!compararTrocas()) { tirarDiferencas(); return; }
+    const mudaram = [];
+    for (const cartao of document.querySelectorAll('.tela .proposta')) {
+      const mesa = cartao.querySelector(':scope > .proposta__mesa'), t = mesa && propostaDoCartao(cartao);
+      const da = (t && t.gives) || [], recebe = (t && t.gets) || [];
+      const lados = mesa ? [...mesa.querySelectorAll(':scope > .proposta__lado')] : [];
+      let el = cartao.querySelector(':scope > .clk-diferencas');
+      if (!da.length || !recebe.length || lados.length !== 2) { // Troca rápida só tem um lado: não há o que comparar
+        if (el) el.remove();
+        for (const x of cartao.querySelectorAll('.clk-raridades')) tirarRaridades(x);
+        continue;
+      }
+      const pilulas = [];
+      const por = (nome, antes, depois) => { if (Number.isFinite(antes) && Number.isFinite(depois)) pilulas.push({ nome, antes, depois, dif: depois - antes }); };
+      por('Likes', likesDoLado(da), likesDoLado(recebe));
+      por('Renda', t.valorDa, t.valorRecebe);
+      if (!el) { el = document.createElement('div'); el.className = 'clk-diferencas'; }
+      if (mesa.nextElementSibling !== el) mesa.after(el);
+      const html = pilulas.map(({ nome, antes, depois, dif }) => `<span class="pilula" title="${nome}: você dá ${num(antes)} e recebe ${num(depois)}">`
+        + `${nome === 'Likes' ? ICONE_QUER : '<i class="moeda" aria-hidden="true"></i>'}<b${dif ? ` data-tom="${dif > 0 ? 'bom' : 'ruim'}"` : ''}>${dif > 0 ? '+' : ''}${num(dif)}</b></span>`).join('');
+      if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+      lados.forEach((lado, i) => {
+        const raridades = raridadesDoLado(i ? recebe : da);
+        let r = lado.querySelector(':scope > .clk-raridades');
+        if (r && r.dataset.html === raridades) return;
+        if (!r) { r = document.createElement('span'); r.className = 'clk-raridades'; lado.append(r); olheiroDosLados.observe(lado); }
+        r.dataset.html = raridades;
+        r.innerHTML = raridades;
+        mudaram.push(lado);
+      });
+    }
+    if (mudaram.length) arrumarRaridades(mudaram);
   };
 
   // ---------- notas dos amigos ----------

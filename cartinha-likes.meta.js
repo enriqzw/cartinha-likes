@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.40
-// @novidade     Na "Quem tem", a fita de salvar o perfil ao lado do nome de cada pessoa.
+// @version      4.41
+// @novidade     Nova opção no menu: comparar os likes, a renda e as raridades de cada proposta nas Trocas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
