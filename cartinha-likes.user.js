@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.26
-// @novidade     O filtro e a ordem por corações da troca voltaram a funcionar.
+// @version      4.27
+// @novidade     Livrinho da obra na "Quem tem" até nas mais populares, e as cartas voltam a aparecer nos avisos.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -328,6 +328,7 @@
   // jogando (a lista de desejos, os amigos): só servem para a mesma conta, que é o apelido no menu do jogo.
   const PRAZOS = {
     querem: 3600 * 1000,       // quem quer a carta, na "Quem tem"
+    queremobra: 6 * 3600 * 1000, // quem quer a obra inteira: lista longa, que vale para todos os personagens dela
     donos: 10 * 60 * 1000,     // quem tem a carta, no "Buscar carta"
     raras: 30 * 60 * 1000,     // de cada pessoa da "Quem quer": quantas de cada tipo...
     queridas: 30 * 60 * 1000,  // ...as mais desejadas...
@@ -1646,7 +1647,7 @@
       arrumar();
       return t;
     };
-    return { mostrar, fechar, arrumar, tirar: (qual) => { for (const t of itens.filter(qual)) fechar(t); } };
+    return { mostrar, fechar, arrumar, temDe: (el) => itens.some((t) => t.origem === el), tirar: (qual) => { for (const t of itens.filter(qual)) fechar(t); } };
   })();
   // Versão enxuta de um aviso (do jogo ou atrasado): carta pequena, "o que houve · personagem" e os números numa linha.
   const enxugar = (aviso) => {
@@ -1806,6 +1807,13 @@
   const RECENTE = 15 * 60 * 1000; // folga para o relógio do computador
   const MAX_CARTAS = 4;           // de cada lado; o resto vira "+3"
   const trocasUsadas = new Set(); // duas propostas à mesma pessoa: cada aviso fica com uma
+  // O jogo apaga o aviso dele em 9 s, mesmo com a aba escondida; a cópia na pilha espera a pessoa voltar. Enquanto uma das duas
+  // existir, as cartas ainda interessam: o que entra no original, mesmo fora da página, passa para a cópia.
+  const avisoVale = (el) => el.isConnected || pilha.temDe(el);
+  // Desde quando a troca do aviso pode ter acabado: se a aba estava escondida (ou acabou de voltar), desde que foi escondida.
+  let escondeuEm = document.hidden ? Date.now() : 0, voltouEm = 0;
+  document.addEventListener('visibilitychange', () => { if (document.hidden) escondeuEm = Date.now(); else voltouEm = Date.now(); });
+  const avisoDesde = () => (escondeuEm && (document.hidden || Date.now() - voltouEm < 60000) ? escondeuEm : Date.now()) - RECENTE;
   // Avisos que chegam juntos dividem a mesma busca.
   const buscaDividida = (caminho) => {
     let p = null, esperando = [];
@@ -1817,7 +1825,7 @@
         p = null; // quem chegar daqui em diante precisa de uma busca nova
         esperando = [];
         return api(caminho);
-      }, { precisa: () => esperando.some((x) => x.isConnected), nota: () => 10 }))
+      }, { precisa: () => esperando.some(avisoVale), nota: () => 10 }))
         .then((d) => { if (d === 'pulado') { p = null; esperando = []; } return d; });
       return p;
     };
@@ -1825,10 +1833,10 @@
   const pedirHistorico = buscaDividida('/me/trades/history');
   const pedirPendentes = buscaDividida('/me/trades/pending');
   const semEspacos = (t) => String(t || '').replace(/\s+/g, ' ').trim();
-  const acharTroca = (d, eu, nome, status) => (d && d.items || []).filter((t) => t.status === status && !trocasUsadas.has(t.id)
+  const acharTroca = (d, eu, nome, status, desde) => (d && d.items || []).filter((t) => t.status === status && !trocasUsadas.has(t.id)
     && t.initiator && t.initiator.nickname === eu && t.receiver
     && [t.receiver.display_name, t.receiver.nickname, '@' + t.receiver.nickname].some((n) => semEspacos(n) === nome)
-    && Math.abs(Date.now() - Date.parse(t.completed_at)) < RECENTE)
+    && Date.parse(t.completed_at) > desde && Date.parse(t.completed_at) < Date.now() + RECENTE)
     .sort((a, b) => Date.parse(b.completed_at) - Date.parse(a.completed_at))[0];
   const ladoDaTroca = (rotulo, cartas, maximo = MAX_CARTAS) => {
     const lado = document.createElement('span'), nome = document.createElement('small'), fila = document.createElement('span');
@@ -1869,7 +1877,7 @@
     const tipo = AVISO_DE_TROCA[titulo];
     el.dataset.clkTroca = tipo.tom; // a cor do título não espera a busca
     const nome = semEspacos(texto.split(tipo.frase)[0]);
-    const precisa = () => el.isConnected;
+    const precisa = () => avisoVale(el), desde = avisoDesde();
     const esconder = titulo === 'Proposta recusada' && !recusasRapidas(), qual = esconder && tipoDaRecusa(nome);
     if (qual === 'rapida') { el.setAttribute('data-clk-espera', ''); return; }
     const soltar = () => { if (!('clkRapida' in el.dataset)) el.removeAttribute('data-clk-espera'); };
@@ -1879,7 +1887,7 @@
       try {
         const d = await pedirHistorico(el);
         const eu = await meuApelido(precisa);
-        const t = acharTroca(d, eu, nome, tipo.status);
+        const t = acharTroca(d, eu, nome, tipo.status, desde);
         if (!t) continue;
         trocasUsadas.add(t.id);
         if (esconder && foiRapida(t)) { // se já tinha aparecido, sai
@@ -1926,7 +1934,7 @@
           && tipo.frase(n, x).some((f) => texto.startsWith(semEspacos(f)))))
         .sort((a, b) => Date.parse(b.moved_at || b.created_at) - Date.parse(a.moved_at || a.created_at))[0];
       const corpo = el.querySelector('.aviso__corpo');
-      if (!t || !corpo || !el.isConnected) return;
+      if (!t || !corpo || !avisoVale(el)) return;
       trocasUsadas.add(t.id);
       const bloco = document.createElement('span');
       bloco.className = 'clk-troca';
@@ -5467,13 +5475,51 @@
   };
   const linhasDaJanela = (caixa) => [...caixa.querySelectorAll('.donos > .donos__item')].map((el) => ({ el, id: pessoaDaLinha(el) }));
   // "Quem tem": o coração (ou a obra) de quem também tem a carta na lista de desejos, do lado das cópias. Vem da lista da "Quem quer",
-  // 1 busca a cada 100 pessoas. Obra muito querida passaria de 40 buscas: aí lê só quem quer o personagem, e o selo da obra não aparece.
+  // 1 busca a cada 100 pessoas. Obra muito querida daria até 40 buscas por personagem: aí lê só quem quer o personagem, e quem quer
+  // a obra vem de lerQueremAObra: a lista inteira de um personagem qualquer dela, lida uma vez para todos os outros.
+  // (O site tem /works/<obra>/wanters, mas ela só entrega as 100 primeiras pessoas.)
   const MAX_PAGINAS_COM_OBRA = 10, MAX_PAGINAS_DE_DESEJOS = 20;
-  const queremACarta = new Map(); // personagem -> { em, lendo, falhou, pessoas: id -> 'personagem' ou 'obra' }
+  const queremACarta = new Map(); // personagem -> { em, lendo, falhou, semObra, pessoas: id -> 'personagem' ou 'obra' }
+  const MAX_PAGINAS_DA_OBRA = 80;
+  const queremAObra = new Map(); // obra -> { em, lendo, falhou, pronta, cid, pagina, pessoas: Set de ids }
+  const lerQueremAObra = async (wid, cid, precisa) => {
+    let o = queremAObra.get(wid);
+    if (o && (o.lendo || (o.falhou && Date.now() - o.falhou < ESPERA_FALHA) || (o.pronta && Date.now() - o.em < PRAZOS.queremobra))) return;
+    // leitura interrompida (janela fechada, recusa) continua da página em que parou, se for o mesmo personagem
+    if (!o || Date.now() - o.em >= PRAZOS.queremobra) o = { em: Date.now(), pronta: false, cid, pagina: 0, pessoas: new Set() };
+    if (o.cid !== cid) { o.cid = cid; o.pagina = 0; }
+    o.lendo = true;
+    o.falhou = 0;
+    queremAObra.set(wid, o);
+    try {
+      const guardada = !o.pagina && await pegarCurto('queremobra', wid);
+      if (guardada) { Object.assign(o, { em: guardada.em, pessoas: guardada.pessoas, pronta: true }); return; }
+      for (let total = o.pagina + 1; o.pagina < Math.min(total, MAX_PAGINAS_DA_OBRA);) {
+        while (vagasNoMinuto() <= 0 && precisa()) await sono(2000); // lista longa: espera o minuto ter folga
+        const res = await naFila([], async () => {
+          await esperarVez();
+          const n = !o.pagina || siteReclamou() ? 1 : Math.max(1, Math.min(5, vagasNoMinuto(), Math.min(total, MAX_PAGINAS_DA_OBRA) - o.pagina));
+          anotarGrupo(n);
+          return Promise.all(Array.from({ length: n }, (_, i) => api(`/catalog/${encodeURIComponent(cid)}/wanters?offset=${(o.pagina + i) * 100}`, true)));
+        }, { precisa, nota: () => 8 });
+        if (res === 'pulado') return;
+        for (const d of res) for (const u of d.wanters || []) if (u.work) o.pessoas.add(u.user_id);
+        total = Math.ceil((res[0].total || 0) / 100);
+        o.pagina += res.length;
+        agendar();
+      }
+      o.pronta = true;
+      guardarCurto('queremobra', wid, { em: o.em, pessoas: o.pessoas });
+    } catch (e) {
+      console.warn(e);
+      o.falhou = Date.now();
+      setTimeout(agendar, ESPERA_FALHA + 500);
+    } finally { o.lendo = false; agendar(); }
+  };
   const lerQueremACarta = async (cid, precisa) => {
     const antes = queremACarta.get(cid);
     if (antes && (antes.lendo || Date.now() - antes.em < (antes.falhou ? ESPERA_FALHA : PRAZOS.querem))) return;
-    const q = { em: Date.now(), lendo: true, falhou: false, pessoas: antes ? antes.pessoas : new Map() };
+    const q = { em: Date.now(), lendo: true, falhou: false, semObra: !!antes && antes.semObra, pessoas: antes ? antes.pessoas : new Map() };
     queremACarta.set(cid, q);
     const novas = new Map();
     const ler = async (paginas, filtro) => {
@@ -5490,10 +5536,12 @@
     };
     try {
       const guardada = !antes && await pegarCurto('querem', cid);
-      if (guardada) { q.em = guardada.em; q.pessoas = guardada.pessoas; return; }
+      // sem "semObra" é de uma versão antiga, que não dizia se a obra ficou de fora
+      if (guardada && 'semObra' in guardada) { q.em = guardada.em; q.pessoas = guardada.pessoas; q.semObra = guardada.semObra; return; }
       let filtro = '', total = await ler([0], filtro);
       if (total > MAX_PAGINAS_COM_OBRA) {
-        novas.clear(); // sem a lista toda, o selo da obra sairia só em alguns
+        novas.clear(); // sem a lista toda, o selo da obra sairia só em alguns: ele vem da lista da obra
+        q.semObra = true;
         filtro = '&scope=character';
         total = await ler([0], filtro);
       }
@@ -5503,7 +5551,7 @@
         p += n;
       }
       if (total === null) queremACarta.delete(cid); // fechou a janela no meio: lê de novo na próxima
-      else { q.pessoas = novas; guardarCurto('querem', cid, { em: q.em, pessoas: novas }); }
+      else { q.pessoas = novas; guardarCurto('querem', cid, { em: q.em, pessoas: novas, semObra: q.semObra }); }
     } catch (e) {
       console.warn(e);
       q.falhou = true;
@@ -5517,9 +5565,12 @@
       const carta = cartaNoReact(caixa), cid = carta && (carta.characterId || carta.id);
       if (!cid) continue;
       lerQueremACarta(cid, () => caixa.isConnected);
-      const pessoas = (queremACarta.get(cid) || {}).pessoas;
+      const { pessoas, semObra, lendo } = queremACarta.get(cid) || {};
+      const wid = semObra && (carta.obraId || ([...refs.values()].find((x) => x.cid === cid && x.wid) || {}).wid);
+      if (wid && !lendo) lerQueremAObra(wid, cid, () => caixa.isConnected); // primeiro os corações
+      const daObra = wid && queremAObra.get(wid);
       for (const { el, id } of linhasDaJanela(caixa)) {
-        const direita = el.querySelector('.donos__direita'), tipo = (pessoas && pessoas.get(id)) || '';
+        const direita = el.querySelector('.donos__direita'), tipo = (pessoas && pessoas.get(id)) || (daObra && !lendo && daObra.pessoas.has(id) ? 'obra' : '');
         if (!direita) continue;
         let selo = direita.querySelector(':scope > .clk-desejo');
         if ((selo ? selo.dataset.tipo : '') === tipo) continue;
