@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.43
-// @novidade     Comparação das Trocas: as cartas da sua lista de desejos que você recebe, com destaque nas que você não tem.
+// @version      4.44
+// @novidade     Comparação das Trocas: destaque também quando você ganha likes e a renda empata.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2594,7 +2594,7 @@
     .clk-desejadas small{display:block;font-size:10px;font-weight:400;color:var(--tinta-2);overflow:hidden;text-overflow:ellipsis}
     .clk-diferencas b[data-tom=bom]{color:var(--ok)}
     .clk-diferencas b[data-tom=ruim]{color:var(--erro)}
-    /* mais likes e mais renda: contorno por sombra, que não muda o tamanho do cartão */
+    /* mais likes, sem perder renda: contorno por sombra, que não muda o tamanho do cartão */
     .proposta[data-clk-vantagem]{border-color:var(--ok);box-shadow:0 0 0 1px var(--ok),0 0 18px color-mix(in srgb,var(--ok) 45%,transparent)}
     .proposta__lado:has(>.clk-raridades){position:relative}
     .clk-raridades{position:absolute;right:5px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:5px;
@@ -6832,7 +6832,7 @@
       const por = (nome, antes, depois) => { if (Number.isFinite(antes) && Number.isFinite(depois)) pilulas.push({ nome, antes, depois, dif: depois - antes }); };
       por('Likes', likesDoLado(da), likesDoLado(recebe));
       por('Renda', t.valorDa, t.valorRecebe);
-      cartao.toggleAttribute('data-clk-vantagem', pilulas.length === 2 && pilulas.every((x) => x.dif > 0)); // ganha nos dois: destaque em volta
+      cartao.toggleAttribute('data-clk-vantagem', pilulas.length === 2 && pilulas[0].dif > 0 && pilulas[1].dif >= 0); // ganha likes sem perder renda: destaque em volta
       if (!el) {
         el = document.createElement('div');
         el.className = 'clk-diferencas';
