@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.42
-// @novidade     Troca: mediana das cartas escolhidas à direita da janela (ligue no menu) e destaque nas propostas vantajosas.
+// @version      4.43
+// @novidade     Comparação das Trocas: as cartas da sua lista de desejos que você recebe, com destaque nas que você não tem.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -192,8 +192,8 @@
     // Em cada grupo, da mais nova para a mais antiga: opção nova entra sempre no topo do grupo dela.
     grupo('TROCAS');
     menuIds.push(GM_registerMenuCommand(compararTrocas()
-      ? 'Propostas: comparar likes, renda e raridades ✓  (desligar)'
-      : 'Propostas: comparar likes, renda e raridades — desligado  (ligar)', () => {
+      ? 'Propostas: comparar likes, renda, raridades e desejos ✓  (desligar)'
+      : 'Propostas: comparar likes, renda, raridades e desejos — desligado  (ligar)', () => {
       gmGravar('compararTrocas', !compararTrocas());
       montarMenu();
       agendar();
@@ -316,7 +316,7 @@
   // Telas (Catálogo, Coleção) onde a grade do jogo já mostra esses números; lá só as janelas (modais) ganham selo.
   const IGNORAR = [/^\/catalogo/, /^\/colecao/];
   // Partes de qualquer tela onde as cartas não ganham selo.
-  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-pilha, .clk-filtro, .clk-abertas, .clk-medianas, .clk-estilos, .clk-sugestoes, .busca-carta__item';
+  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-pilha, .clk-filtro, .clk-abertas, .clk-medianas, .clk-desejadas, .clk-estilos, .clk-sugestoes, .busca-carta__item';
   const TTL = 12 * 3600 * 1000;  // depois de 12 h, mostra o guardado e atualiza por trás
   const INTERVALO = 1500;        // no mínimo 1,5 s entre uma busca e outra do script
   const DEVAGAR = 5 * 60 * 1000;  // depois de uma pausa, fica este tempo com o dobro do intervalo
@@ -430,6 +430,13 @@
   const meusNiveis = new Map();
   const guardarMeusNiveis = (j) => {
     for (const c of (j && Array.isArray(j.characters) && j.characters) || []) if ('highest_level_owned' in c) meusNiveis.set(c.character_id || c.id, c.highest_level_owned);
+  };
+  // A sua lista de desejos: o jogo a baixa ao abrir e a recebe inteira de novo a cada coração posto ou tirado. Nenhuma busca a mais.
+  let meusDesejos = null;
+  const guardarMeusDesejos = (j) => {
+    if (!j || !Array.isArray(j.characters) || !Array.isArray(j.works)) return;
+    meusDesejos = { personagens: new Set(j.characters.map((c) => c.character_id || c.id)), obras: new Set(j.works.map((o) => o.id)) };
+    if (compararTrocas()) agendar();
   };
   // Na vez da carta: ela pode ter chegado por outra busca, ou por outra aba, enquanto esperava.
   const jaChegou = async (k) => {
@@ -592,7 +599,7 @@
       while (historicoVisto.size > 1000) historicoVisto.delete(historicoVisto.keys().next().value);
     }
     if (caminho === '/works') { obrasP = Promise.resolve(mapaDasObras(j)); obrasEm = Date.now(); return; }
-    if (caminho.startsWith('/me/wishlist')) { conferirDesejos(caminho, j); guardarMeusNiveis(j); }
+    if (caminho.startsWith('/me/wishlist')) { conferirDesejos(caminho, j); guardarMeusNiveis(j); guardarMeusDesejos(j); }
     if (caminho === '/me/trades/pending') guardarPendentes(j);
     if (/^\/me\/trades\/(pending|history|[0-9a-f-]{36}\/previous)$/i.test(caminho)) ocioso(() => { try { guardarRecados([...(j.sent || []), ...(j.received || []), ...(j.items || [])]); } catch (e) { console.warn(e); } });
     if (/^\/me\/minigames\/mais-ou-menos(\/|$)/.test(caminho)) lerMaisOuMenos(j);
@@ -2554,11 +2561,37 @@
     .proposta .clk-vsf.clk-vsf--topo{flex:none;height:26px;min-height:0;padding:0 11px;border-radius:99px;font-size:13px;line-height:1}
     .proposta .clk-vsf.clk-vsf{background:#c62828;border-color:#c62828;color:#fff}
     .proposta .clk-vsf.clk-vsf:hover{background:#a81f1f;border-color:#a81f1f}
-    .clk-diferencas{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+    .clk-diferencas{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px}
     .clk-diferencas>.pilula{color:var(--tinta)}
+    /* o "Você ganha 5 selinhos por janela" do jogo repete o número da comparação */
+    .proposta:has(>.clk-diferencas .moeda) .proposta__saldo{display:none}
     .clk-diferencas svg{width:15px;height:15px;fill:#ff6b9a}
     .clk-diferencas .moeda{flex:none;width:15px;height:15px;margin:0}
     .clk-diferencas b{font-size:15px;font-weight:800}
+    .clk-desejadas{flex:1 0 100%;display:flex;flex-wrap:wrap;justify-content:center;gap:6px 4px;font-size:12px}
+    .clk-ordem-desejadas{display:inline-flex;border:1px solid var(--linha-forte);border-radius:8px;overflow:hidden}
+    .clk-ordem-desejadas>button{display:flex;align-items:center;gap:3px;height:24px;padding:0 7px;border:0;background:none;color:var(--tinta-2);font-family:inherit;font-size:11.5px;font-weight:600;line-height:1;white-space:pre;cursor:pointer}
+    .clk-ordem-desejadas>button+button{border-left:1px solid var(--linha-forte)}
+    .clk-ordem-desejadas>button:hover{color:var(--tinta)}
+    .clk-ordem-desejadas>button[aria-pressed=true]{background:var(--marca-fraca);color:var(--ok)}
+    .clk-ordem-desejadas svg{flex:none;width:12px;height:12px}
+    .clk-desejadas>span{box-sizing:border-box;display:flex;align-items:center;gap:3px;max-width:170px;padding:3px;border:1px solid var(--linha);border-radius:8px;color:var(--tinta-2)}
+    .clk-diferencas:not([data-todas]) .clk-desejadas>[data-resto],.clk-diferencas:not([data-todas]) .clk-desejadas__mais>:last-child,.clk-diferencas[data-todas] .clk-desejadas__mais>:first-child{display:none}
+    .clk-desejadas__mais{min-height:38px;padding:3px 9px;border:1px solid var(--linha-forte);border-radius:8px;background:none;color:var(--tinta);font:inherit;font-weight:700;cursor:pointer}
+    .clk-desejadas__mais:hover{border-color:var(--ok)}
+    .clk-desejadas>span[data-falta]{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--tinta);font-weight:700}
+    .clk-desejadas img{flex:none;width:21px;height:30px;border-radius:4px;object-fit:cover}
+    .clk-desejadas>span:not([data-falta]) :is(img,svg){opacity:.6}
+    .clk-desejadas svg{flex:none;width:12px;height:12px}
+    .clk-desejadas>span>.clk-desejadas__likes{flex:none;display:flex;flex-direction:column;align-items:center;gap:2px;padding:0;line-height:1}
+    .clk-desejadas>span[data-obra] .clk-desejadas__likes>svg{fill:#c9a7ff}
+    .clk-desejadas .clk-desejadas__likes b{display:flex;align-items:center;gap:1px;font-size:9.5px;font-weight:700;letter-spacing:-.2px;color:#ff6b9a}
+    .clk-desejadas .clk-desejadas__likes b svg{width:8px;height:8px}
+    .clk-desejadas>span>span{min-width:0;padding-right:2px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .clk-desejadas .clk-raridade{gap:3px}
+    .clk-desejadas .clk-raridade>i{width:8px;height:8px}
+    .clk-desejadas .clk-raridade>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+    .clk-desejadas small{display:block;font-size:10px;font-weight:400;color:var(--tinta-2);overflow:hidden;text-overflow:ellipsis}
     .clk-diferencas b[data-tom=bom]{color:var(--ok)}
     .clk-diferencas b[data-tom=ruim]{color:var(--erro)}
     /* mais likes e mais renda: contorno por sombra, que não muda o tamanho do cartão */
@@ -6682,14 +6715,18 @@
   // As raridades de um lado, uma por linha, da mais rara para a mais comum. A ordem é a da renda na tabela "Os números" das regras
   // do jogo, que segue as chances de sair: cada nível rende 3 vezes o anterior, e a foil, o dobro. Halloween, que já acabou, antes de Natal.
   const PESO_DA_RARA = { prism: 150, inv: 125, pix: 100, lent: 75, holo: 50, shard: 25, hal: 5.2, nat: 5.1 };
+  const pesoDaRaridade = (c) => {
+    const rara = Object.values(RARAS).find((x) => x[0] === c.variant), outra = !rara && c.variant && c.variant !== 'standard'; // outra: ex. Prêmio, que rende 100
+    return (rara ? PESO_DA_RARA[rara[1]] : outra ? 100 : 3 ** ((c.level || 1) - 1)) * (c.foil ? 2 : 1);
+  };
   const raridadesDoLado = (cartas) => {
     const grupos = new Map();
     for (const c of cartas) {
       const rara = Object.entries(RARAS).find(([, x]) => x[0] === c.variant), nivel = c.level || 1;
-      const outra = !rara && c.variant && c.variant !== 'standard'; // ex.: Prêmio, que rende 100
+      const outra = !rara && c.variant && c.variant !== 'standard';
       const nome = (rara ? rara[0] : outra ? 'Especial' : 'Nível\u00a0' + (ROMANOS[nivel - 1] || nivel)) + (c.foil ? ' foil' : '');
       const sigla = (rara ? rara[1][2] : outra ? 'ESP' : ROMANOS[nivel - 1] || nivel) + (c.foil ? '\u00a0foil' : '');
-      const g = grupos.get(nome) || { nome, sigla, classe: rara ? rara[1][1] : outra ? '' : nivel, ordem: (rara ? PESO_DA_RARA[rara[1][1]] : outra ? 100 : 3 ** (nivel - 1)) * (c.foil ? 2 : 1), n: 0 };
+      const g = grupos.get(nome) || { nome, sigla, classe: rara ? rara[1][1] : outra ? '' : nivel, ordem: pesoDaRaridade(c), n: 0 };
       g.n += Math.max(1, (c.cardIds || []).length);
       grupos.set(nome, g);
     }
@@ -6718,6 +6755,60 @@
   };
   const olheiroDosLados = new ResizeObserver((itens) => arrumarRaridades(itens.map((x) => x.target).filter((x) => x.isConnected)));
   const tirarRaridades = (el) => { olheiroDosLados.unobserve(el.parentElement); el.remove(); };
+  // Das cartas que você recebe, quais estão na sua lista: com a foto, da mais rara para a mais comum (sem contar a foil) ou
+  // na ordem escolhida. Em verde, as de personagem que você ainda não tem. O ícone diz o que está na lista: coração, o personagem; livro, só a obra. Se você tem, o próprio jogo diz em cada carta da proposta.
+  const corDaRaridade = (c) => {
+    const rara = Object.values(RARAS).find((x) => x[0] === c.variant);
+    return rara ? 'tcg-lvl-' + rara[1] : c.variant && c.variant !== 'standard' ? '' : 'tcg-lvl-' + (c.level || 1);
+  };
+  // A ordem delas, igual em todas as propostas, escolhida nos botões ao lado dos likes e da renda. No empate vale a outra (raridade ou likes).
+  const ordemDesejadas = () => {
+    const o = gmLer('ordemDesejadas', null) || {};
+    return { por: o.por === 'likes' ? 'likes' : 'raridade', inversa: o.inversa === true, faltam: o.faltam === true };
+  };
+  const compararDesejadas = () => {
+    const o = ordemDesejadas(), sinal = o.inversa ? -1 : 1;
+    const raridade = (x, y) => y.peso - x.peso, likes = (x, y) => (y.likes || 0) - (x.likes || 0);
+    const [primeiro, depois] = o.por === 'likes' ? [likes, raridade] : [raridade, likes];
+    return (x, y) => (o.faltam && y.falta - x.falta) || sinal * primeiro(x, y) || depois(x, y);
+  };
+  const botoesDaOrdem = () => {
+    const o = ordemDesejadas();
+    const botao = (ordem, ligado, texto, dica) => `<button type="button" data-ordem="${ordem}" aria-pressed="${ligado}" title="${dica}" aria-label="${dica}">${texto}</button>`;
+    const seta = (ordem) => o.por === ordem ? (o.inversa ? ' ↑' : ' ↓') : '';
+    const dica = (ordem, mais, menos) => o.por !== ordem ? `Ordenar: ${mais} primeiro` : `${o.inversa ? menos : mais} primeiro (clique para inverter)`;
+    return '<span class="clk-ordem-desejadas">' + botao('raridade', o.por === 'raridade', 'Raras' + seta('raridade'), dica('raridade', 'mais raras', 'menos raras'))
+      + botao('likes', o.por === 'likes', ICONE_QUER + seta('likes'), dica('likes', 'mais likes', 'menos likes'))
+      + botao('faltam', o.faltam, 'Faltam', 'As que você não tem primeiro') + '</span>';
+  };
+  const mudarOrdemDesejadas = (ordem) => {
+    const o = ordemDesejadas();
+    if (ordem === 'faltam') o.faltam = !o.faltam; // vale junto com a raridade ou os likes
+    else if (o.por === ordem) o.inversa = !o.inversa;
+    else { o.por = ordem; o.inversa = false; }
+    gmGravar('ordemDesejadas', o);
+    examinarDiferencas();
+  };
+  const MAX_DESEJADAS = 8; // as outras ficam escondidas, e o botão "+3" as mostra
+  const desejadasDoLado = (cartas) => {
+    if (!meusDesejos) return '';
+    const seguro = (x) => String(x).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+    const vistas = new Map();
+    for (const c of cartas) {
+      const soObra = !meusDesejos.personagens.has(c.characterId);
+      if (soObra && !meusDesejos.obras.has(c.obraId)) continue;
+      const k = c.characterId + '|' + versaoNaTela(c), g = vistas.get(k) || { nome: seguro(c.nome), obra: seguro(c.serieNome || ''), foto: seguro(fotoDaCarta(c)), soObra, falta: c.euTenho === false, cor: corDaRaridade(c), likes: c.queremPersonagem, peso: pesoDaRaridade({ ...c, foil: false }), n: 0 };
+      g.n += Math.max(1, (c.cardIds || []).length);
+      vistas.set(k, g);
+    }
+    if (!vistas.size) return '';
+    const todas = [...vistas.values()].sort(compararDesejadas());
+    const nome = (g) => g.nome + (g.n > 1 ? ' ×' + g.n : ''), resto = todas.slice(MAX_DESEJADAS);
+    return `${todas.length > 1 ? botoesDaOrdem() : ''}<div class="clk-desejadas">`
+      + todas.map((g, i) => `<span${i < MAX_DESEJADAS ? '' : ' data-resto'}${g.falta ? ' data-falta' : ''}${g.soObra ? ' data-obra' : ''} title="${nome(g)}${g.obra ? ` (${g.obra})` : ''}: ${g.soObra ? 'a obra está' : 'está'} na sua lista de desejos, e você ${g.falta ? 'não tem' : 'já tem'} este personagem${Number.isFinite(g.likes) ? `. ${num(g.likes)} ${g.likes === 1 ? 'quer' : 'querem'} este personagem` : ''}">`
+        + `<img src="${g.foto}" alt=""${i < MAX_DESEJADAS ? '' : ' loading="lazy"'}><span class="clk-desejadas__likes">${g.soObra ? ICONE_OBRA : ICONE_QUER}${Number.isFinite(g.likes) ? `<b>${g.soObra ? ICONE_QUER : ''}${num(g.likes)}</b>` : ''}</span><span><span class="clk-raridade ${g.cor}">${g.cor ? `<i class="ficha__ponto ${g.cor}"></i>` : ''}<span>${nome(g)}</span></span>${g.obra ? `<small>${g.obra}</small>` : ''}</span></span>`).join('')
+      + (resto.length ? `<button type="button" class="clk-desejadas__mais" title="${resto.map(nome).join(', ')}"><span>+${num(resto.length)}</span><span>Ver menos</span></button>` : '') + '</div>';
+  };
   const tirarDiferencas = () => {
     for (const el of document.querySelectorAll('.clk-diferencas')) el.remove();
     for (const el of document.querySelectorAll('.clk-raridades')) tirarRaridades(el);
@@ -6742,10 +6833,20 @@
       por('Likes', likesDoLado(da), likesDoLado(recebe));
       por('Renda', t.valorDa, t.valorRecebe);
       cartao.toggleAttribute('data-clk-vantagem', pilulas.length === 2 && pilulas.every((x) => x.dif > 0)); // ganha nos dois: destaque em volta
-      if (!el) { el = document.createElement('div'); el.className = 'clk-diferencas'; }
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'clk-diferencas';
+        el.addEventListener('click', (ev) => { // o "+3": aberto fica marcado aqui, que não se refaz quando os números mudam
+          const ordem = ev.target.closest('.clk-ordem-desejadas>button');
+          if (ordem) { ev.stopPropagation(); mudarOrdemDesejadas(ordem.dataset.ordem); return; }
+          if (!ev.target.closest('.clk-desejadas__mais')) return;
+          ev.stopPropagation();
+          ev.currentTarget.toggleAttribute('data-todas');
+        });
+      }
       if (mesa.nextElementSibling !== el) mesa.after(el);
       const html = pilulas.map(({ nome, antes, depois, dif }) => `<span class="pilula" title="${nome}: você dá ${num(antes)} e recebe ${num(depois)}">`
-        + `${nome === 'Likes' ? ICONE_QUER : '<i class="moeda" aria-hidden="true"></i>'}<b${dif ? ` data-tom="${dif > 0 ? 'bom' : 'ruim'}"` : ''}>${dif > 0 ? '+' : ''}${num(dif)}</b></span>`).join('');
+        + `${nome === 'Likes' ? ICONE_QUER : '<i class="moeda" aria-hidden="true"></i>'}<b${dif ? ` data-tom="${dif > 0 ? 'bom' : 'ruim'}"` : ''}>${dif > 0 ? '+' : ''}${num(dif)}</b></span>`).join('') + desejadasDoLado(recebe);
       if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
       lados.forEach((lado, i) => {
         const raridades = raridadesDoLado(i ? recebe : da);
