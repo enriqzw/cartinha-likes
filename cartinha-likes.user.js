@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.36
-// @novidade     Na Lista de desejos, os filtros de raridade do Catálogo: mostram só os seus desejados que alguém tem naquela raridade.
+// @version      4.37
+// @novidade     No Catálogo, ao escolher um tipo (Natal, Holográfica, Nível V...), as cartas já aparecem com a moldura dele.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -4331,15 +4331,20 @@
     const chaveDela = RARAS[nome][1];
     return { caixa: ficha.parentElement, nome, campo: 'has' + chaveDela[0].toUpperCase() + chaveDela.slice(1) };
   };
-  // Com o filtro ligado, cada carta aparece na raridade escolhida: uma cópia entra no lugar dela, só quando chega perto da tela.
+  const tipoDoCatalogo = () => { // o tipo escolhido (nível ou raridade; Foil não tem moldura própria), com ou sem obra: { nome }
+    const ficha = NO_CATALOGO.test(location.pathname) && document.querySelector('.tela > .filtros__fichas .ficha[aria-pressed="true"]:not(.clk-da-rara)');
+    const nome = ficha ? ficha.textContent.replace(/[\d.]+\s*$/, '').trim() : '';
+    return RARAS[nome] || ROMANOS.some((x) => nome === 'Nível ' + x) ? { nome } : null;
+  };
+  // Com um tipo escolhido, cada carta aparece na moldura dele: uma cópia entra no lugar dela, só quando chega perto da tela.
   // A foto daquela raridade já veio com o Catálogo.
   const naRara = new IntersectionObserver((itens) => {
-    const r = raraDosDesejos() || (filtroRaras && raraDoCatalogo());
+    const r = raraDosDesejos() || tipoDoCatalogo();
     for (const { target: vaga, isIntersecting } of itens) {
       if (!isIntersecting) continue;
       naRara.unobserve(vaga);
       const original = vaga.querySelector(':scope > .vaga__abrir > .carta:not(.clk-na-rara)'), carta = cartaDaVaga(vaga);
-      if (!r || !original || !carta || !vaga.hasAttribute('data-clk-fica')) continue;
+      if (!r || !original || !carta || (vaga.parentElement.hasAttribute('data-clk-so-raras') && !vaga.hasAttribute('data-clk-fica'))) continue;
       const copia = noEstilo(original, r.nome, true, false, fotosPorPersonagem.get(carta.characterId));
       tirarDaRara(vaga);
       if (!copia) continue;
@@ -4492,6 +4497,7 @@
           if (filtroRaras) baterRaras(); else if (!ordens.has('tela')) chamarMais(null);
           refazerCatalogo(); // as que ninguém tem entram ou saem
           examinarRaras();
+          examinarMolduras();
         });
         return b;
       });
@@ -4506,8 +4512,6 @@
       conta[qual]++;
       vaga.toggleAttribute('data-clk-fica', qual === filtroRaras);
       vaga.toggleAttribute('data-clk-ninguem', filtroRaras === 'faltam' && !!comResto && comResto.ids.has(carta.characterId));
-      const copia = vaga.querySelector('.clk-na-rara');
-      if (qual !== filtroRaras) { naRara.unobserve(vaga); if (copia) copia.remove(); } else if (!copia || copia.dataset.rara !== r.nome) naRara.observe(vaga);
     }
     if (grade) grade.toggleAttribute('data-clk-so-raras', !!filtroRaras);
     lerInteira(false);
@@ -4523,6 +4527,18 @@
       b.title = i ? `Só os personagens que você ainda não tem em ${r.nome}, mesmo que tenha em outra versão. No fim, os que ninguém tem ainda` : `Só os personagens que você já tem em ${r.nome}`;
       b.setAttribute('aria-pressed', String(filtroRaras === qual));
     });
+  };
+  // A moldura do tipo escolhido em cada carta do Catálogo; as escondidas por "Já tenho" e "Faltam" ficam sem.
+  const examinarMolduras = () => {
+    if (!NO_CATALOGO.test(location.pathname)) return;
+    const tipo = tipoDoCatalogo();
+    if (!tipo && !document.querySelector('.clk-na-rara')) return;
+    const { grade } = partesDaLista('tela');
+    for (const vaga of grade ? grade.querySelectorAll(':scope > .vaga') : []) {
+      const copia = vaga.querySelector('.clk-na-rara');
+      if (!tipo || (filtroRaras && !vaga.hasAttribute('data-clk-fica'))) { naRara.unobserve(vaga); if (copia) copia.remove(); }
+      else if (!copia || copia.dataset.rara !== tipo.nome) naRara.observe(vaga);
+    }
   };
   // Trocar de ficha pode não pôr carta nova na tela: confere depois do clique também.
   document.addEventListener('click', (ev) => { if (ev.target.closest && ev.target.closest('.filtros__fichas')) agendar(); }, true);
@@ -5647,6 +5663,7 @@
     examinarChat();
     examinarOrdem();
     examinarRaras();
+    examinarMolduras();
     examinarOlho();
     for (const img of document.querySelectorAll(seletor)) {
       const k = chave(img.currentSrc || img.src);

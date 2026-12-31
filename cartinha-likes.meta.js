@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.36
-// @novidade     Na Lista de desejos, os filtros de raridade do Catálogo: mostram só os seus desejados que alguém tem naquela raridade.
+// @version      4.37
+// @novidade     No Catálogo, ao escolher um tipo (Natal, Holográfica, Nível V...), as cartas já aparecem com a moldura dele.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
