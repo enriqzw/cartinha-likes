@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.37
-// @novidade     No Catálogo, ao escolher um tipo (Natal, Holográfica, Nível V...), as cartas já aparecem com a moldura dele.
+// @version      4.38
+// @novidade     As medianas do leilão e o aviso de versão nova voltam a atualizar.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -13,6 +13,8 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        unsafeWindow
+// @grant        GM_xmlhttpRequest
+// @connect      raw.githubusercontent.com
 // ==/UserScript==
 
 (() => {
@@ -89,6 +91,14 @@
   const CHECAGEM = 3600 * 1000;
   // "@novidade" do cabeçalho: uma frase sobre o que mudou, mostrada no aviso de versão nova e uma vez depois de atualizar.
   const novidadeDe = (cabecalho) => ((cabecalho || '').match(/^\/\/ @novidade[ \t]+(\S.*?)\s*$/m) || [])[1] || '';
+  // O site só deixa a página falar com os endereços dele, então o que vem do GitHub é baixado pelo Tampermonkey (@connect no cabeçalho).
+  const lerDoGitHub = (url) => new Promise((ok, erro) => {
+    if (typeof GM_xmlhttpRequest !== 'function') { erro(new Error('sem GM_xmlhttpRequest')); return; }
+    const falhou = (motivo) => () => erro(new Error('GitHub: ' + motivo));
+    GM_xmlhttpRequest({ method: 'GET', url, anonymous: true, timeout: 30000,
+      onload: (r) => { if (r.status === 200) ok(r.responseText); else falhou(r.status)(); },
+      onerror: falhou('sem resposta'), ontimeout: falhou('demorou demais'), onabort: falhou('cancelado') });
+  });
   const maisNova = (a, b) => { // 3.10 é mais nova que 3.9
     const x = a.split('.').map(Number), y = b.split('.').map(Number);
     for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
@@ -142,9 +152,7 @@
     if (!VERSAO) return;
     checouEm = Date.now();
     try {
-      const resp = await fetch(ENDERECO.replace('.user.js', '.meta.js'), { // só o cabeçalho, com o número da versão
-        credentials: 'omit', referrerPolicy: 'no-referrer' });
-      const cabecalho = resp.ok ? await resp.text() : '';
+      const cabecalho = await lerDoGitHub(ENDERECO.replace('.user.js', '.meta.js')); // só o cabeçalho, com o número da versão
       const m = cabecalho.match(/^\/\/ @version\s+(\d+(?:\.\d+)*)\s*$/m);
       if (!m) throw new Error('sem versão');
       if (maisNova(m[1], VERSAO)) {
@@ -3943,8 +3951,7 @@
         t.oncomplete = t.onerror = t.onabort = ok;
       });
       await gravar(antes); // as outras abas não procuram junto
-      const resp = await fetch(ARQUIVO_MEDIANAS, { credentials: 'omit', referrerPolicy: 'no-referrer' });
-      const d = resp.ok && await resp.json();
+      const d = JSON.parse(await lerDoGitHub(ARQUIVO_MEDIANAS));
       if (!d || !d.m || !(d.em > ((antes && antes.em) || 0))) return;
       await gravar({ em: d.em, m: d.m });
       medianasEm = 0; // relê na próxima vez que ordenar
