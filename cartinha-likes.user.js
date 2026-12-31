@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.33
-// @novidade     No Catálogo, "Faltam" mostra também as cartas que ninguém tem ainda na raridade escolhida.
+// @version      4.34
+// @novidade     A "Quem tem" avisa enquanto ainda está carregando quem quer a carta.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2338,6 +2338,9 @@
     .clk-desejo.clk-ja-tem svg{width:82%;height:82%;fill:none;stroke:currentColor;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
     .clk-desejo.clk-so-obra{background:#17130dd9;border-color:#ff9f1c8c;color:#ffb44d}
     .donos__direita>.clk-desejo{position:static;flex:none;width:20px;height:20px} /* "Quem tem": a pessoa também quer a carta */
+    /* "Quem tem": aviso enquanto a lista de quem quer a carta não chega inteira. Espera um pouco, para não piscar com a lista guardada */
+    .modal__caixa[data-clk-lendo-desejos] .modal__sub::after{content:" · carregando desejos…";color:#ffb44d;animation:clk-surgir .2s .4s both}
+    @keyframes clk-surgir{from{opacity:0}}
     .donos__sinal--proposta.is-com-a-carta[data-clk-vazado]{background:var(--painel-2);color:var(--marca)} /* o contorno verde do jogo fica */
     /* Carta escolhida para a troca: no lugar do contorno e da marca do jogo, uma camada verde leve por cima da carta */
     .opcao.is-ligada{box-shadow:none}
@@ -3708,7 +3711,10 @@
     const vezes = esperasDosDesejos.get(onde) || 0;
     if (vezes < 15) { esperasDosDesejos.set(onde, vezes + 1); setTimeout(agendar, 1000); }
   };
-  const tirarDesejos = () => { for (const e of document.querySelectorAll('.clk-desejo')) e.remove(); };
+  const tirarDesejos = () => {
+    for (const e of document.querySelectorAll('.clk-desejo')) e.remove();
+    for (const e of document.querySelectorAll('[data-clk-lendo-desejos]')) e.removeAttribute('data-clk-lendo-desejos');
+  };
   // O selo da outra pessoa nesta carta, ou null.
   const desejoDaOutra = (d, c) => {
     const tipo = !d || !c ? '' : d.personagens.has(c.characterId) ? 'personagem' : d.obras.has(c.obraId) ? 'obra' : '';
@@ -5807,14 +5813,15 @@
   };
   const examinarQuemTemEQuer = () => {
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
-      if (!/^\s*Quem tem/.test(caixa.textContent)) continue;
-      const carta = cartaNoReact(caixa), cid = carta && (carta.characterId || carta.id);
-      if (!cid) continue;
+      const carta = /^\s*Quem tem/.test(caixa.textContent) ? cartaNoReact(caixa) : null, cid = carta && (carta.characterId || carta.id);
+      if (!cid) { caixa.removeAttribute('data-clk-lendo-desejos'); continue; }
       lerQueremACarta(cid, () => caixa.isConnected);
-      const { pessoas, semObra, lendo } = queremACarta.get(cid) || {};
+      const { pessoas, semObra, lendo, falhou } = queremACarta.get(cid) || {};
       const wid = semObra && (carta.obraId || ([...refs.values()].find((x) => x.cid === cid && x.wid) || {}).wid);
       if (wid && !lendo) lerQueremAObra(wid, cid, () => caixa.isConnected); // primeiro os corações
       const daObra = wid && queremAObra.get(wid);
+      // depois de uma falha a leitura recomeça sozinha: até lá a lista segue incompleta, e o aviso fica
+      caixa.toggleAttribute('data-clk-lendo-desejos', !!(lendo || falhou || (daObra && (daObra.lendo || daObra.falhou))));
       for (const { el, id } of linhasDaJanela(caixa)) {
         const direita = el.querySelector('.donos__direita'), tipo = (pessoas && pessoas.get(id)) || (daObra && !lendo && daObra.pessoas.has(id) ? 'obra' : '');
         if (!direita) continue;
