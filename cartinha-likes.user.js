@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.28
-// @novidade     Em "Quem tem", o ícone de troca só fica cheio quando você propôs uma troca manual.
+// @version      4.29
+// @novidade     Menos recusas do site: a extensão respeita o limite novo de buscas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -660,19 +660,27 @@
     for (;;) {
       const devagar = horario('clk-devagar-ate', 20 * 60 * 1000) > Date.now() ? 2 : 1;
       const espera = Math.max(ultimaBusca() + INTERVALO * devagar, pausaAte()) - Date.now();
-      if (espera <= 0) break;
-      await sono(espera);
+      if (espera <= 0 && vagasNoMinuto() > 0) break;
+      await sono(espera > 0 ? espera : 1000); // sem vaga no minuto: olha de novo daqui a pouco
     }
     try { localStorage.setItem('clk-ultima-busca', String(Date.now())); } catch {}
   };
-  // O site aceita 300 buscas por minuto (medido em 30/12/2026: recusou na 301ª). As leituras em grupo (filtros da "Quem quer",
-  // filtro e ordem por corações da troca, preços do leilão) usam no máximo 200, somando todas as abas; o resto fica para o jogo e para as outras buscas do script.
-  const EM_GRUPO_POR_MINUTO = 200;
-  const gruposDoMinuto = () => {
+  // O site aceita 120 buscas por minuto em cartinha.net/v1 (medido em 30/12/2026: recusou na 121ª; no endereço antigo eram 300).
+  // A conta junta tudo, de todas as abas: as do script entram em api(), na hora de sair, e as do jogo quando aparecem no registro do
+  // navegador. O script para em TETO_POR_MINUTO: o resto fica para o jogo, que gasta umas 25 só para abrir uma tela.
+  const TETO_POR_MINUTO = 85;
+  const buscasDoMinuto = () => {
     try { return JSON.parse(localStorage.getItem('clk-pessoas-vistas') || '[]').filter(([em]) => em <= Date.now() && Date.now() - em < 60000); } catch { return []; }
   };
-  const anotarGrupo = (n) => { try { localStorage.setItem('clk-pessoas-vistas', JSON.stringify([...gruposDoMinuto(), [Date.now(), n]])); } catch {} };
-  const vagasNoMinuto = () => EM_GRUPO_POR_MINUTO - gruposDoMinuto().reduce((t, [, n]) => t + n, 0);
+  const anotarBuscas = (novas) => { try { localStorage.setItem('clk-pessoas-vistas', JSON.stringify([...buscasDoMinuto(), ...novas])); } catch {} };
+  const vagasNoMinuto = () => TETO_POR_MINUTO - buscasDoMinuto().reduce((t, [, n]) => t + n, 0);
+  const minhasBuscas = new Set(); // endereços pedidos por api(), já contados: não contam de novo quando aparecem no registro
+  try {
+    new PerformanceObserver((l) => {
+      const doJogo = l.getEntries().filter(({ name }) => DA_API.test(name) && !minhasBuscas.delete(name));
+      if (doJogo.length) anotarBuscas(doJogo.map((e) => [Math.floor(performance.timeOrigin + e.startTime), 1]));
+    }).observe({ type: 'resource', buffered: true });
+  } catch (e) { console.warn('cartinha-likes: sem o registro de buscas, as do jogo não entram na conta', e); }
   const siteReclamou = () => horario('clk-devagar-ate', 20 * 60 * 1000) > Date.now();
 
   // "jaVai": sem o intervalo entre buscas (o Mais ou menos dá 10 s por palpite), mas nunca durante uma pausa.
@@ -681,6 +689,8 @@
     else if (pausaAte() > Date.now()) throw new Error('cartinha-likes: buscas em pausa');
     // a pessoa pode ter desligado a tela enquanto a busca esperava a vez
     if (desligadaAqui()) throw new Error('cartinha-likes: tela desligada, busca cancelada');
+    anotarBuscas([[Date.now(), 1]]); // antes de qualquer espera: quem sai junto já conta
+    minhasBuscas.add(new URL(API + caminho).href);
     const chaveApi = await comPrazo(pegarToken(), 15000, 'token');
     const r = await comPrazo(fetchOriginal(API + caminho, { headers: { Authorization: 'Bearer ' + chaveApi } }), 15000, caminho);
     daExtensao.add(r);
@@ -693,10 +703,10 @@
   };
 
   // Selos das cartas: até 5 buscas juntas a cada vez. Aparecem em quase toda tela, então a folga é maior que a das outras
-  // leituras em grupo: com 120 buscas no último minuto, ou com o site reclamando, volta a ser uma por vez.
-  const SELOS_POR_VEZ = 5, SELOS_POR_MINUTO = 120;
+  // leituras em grupo: com 50 buscas no último minuto, ou com o site reclamando, volta a ser uma por vez.
+  const SELOS_POR_VEZ = 5, SELOS_POR_MINUTO = 50;
   const quantosSelos = () => siteReclamou() ? 1
-    : Math.max(1, Math.min(SELOS_POR_VEZ, SELOS_POR_MINUTO - (EM_GRUPO_POR_MINUTO - vagasNoMinuto())));
+    : Math.max(1, Math.min(SELOS_POR_VEZ, SELOS_POR_MINUTO - (TETO_POR_MINUTO - vagasNoMinuto())));
   const selosEsperando = [];
   let soltandoSelos = false;
   const soltarSelos = async () => {
@@ -705,7 +715,6 @@
     while (selosEsperando.length) {
       await esperarVez();
       const vao = selosEsperando.splice(0, quantosSelos());
-      anotarGrupo(vao.length);
       for (const ir of vao) ir();
     }
     soltandoSelos = false;
@@ -1116,7 +1125,6 @@
       for (const x of grupo) if (await vendasGuardadas(x.l)) x.ok(); else falta.push(x);
       if (!falta.length) return;
       await esperarVez();
-      if (falta.length > 1) anotarGrupo(falta.length);
       await Promise.all(falta.map((x) => lerPaginaDeVendas(x.l).then(x.ok, x.erro)));
     }, { precisa: () => validas().length > 0, nota: () => Math.max(...validas().map((x) => x.nota())) })
       .then((r) => { if (r === 'pulado') pularVendas(() => true); }, (e) => { for (const x of vendasPedidas.splice(0)) x.erro(e); });
@@ -3282,7 +3290,6 @@
   const idDaVaga = (c) => c.id || [c.character_id, versaoDe(c)].join('|');
   // Pede os próximos blocos juntos e junta na ordem da lista. Se um falhar, os de antes dele já valeram.
   const pedirLotes = async (l, quantos = 1) => {
-    anotarGrupo(quantos);
     const res = await Promise.allSettled(Array.from({ length: quantos }, (_, i) => {
       const u = new URLSearchParams(l.nome);
       u.set('page', String(l.buscas + 1 + i));
@@ -3329,7 +3336,7 @@
     try {
       while (vale() && falta()) {
         try {
-          if (vagasNoMinuto() < 1) { await sono(1000); continue; } // já foram as 200 deste minuto
+          if (vagasNoMinuto() < 1) { await sono(1000); continue; } // já foram as buscas deste minuto
           const feito = await naFila([], async () => {
             if (siteReclamou()) await sono(Math.max(0, ultimaBusca() + INTERVALO_FILTRO - Date.now()));
             await esperarVez();
@@ -3560,14 +3567,13 @@
       try {
         const { caminho, resto, q } = f.base;
         const devagar = siteReclamou(), vagas = vagasNoMinuto();
-        if (vagas < 1) { await sono(1000); continue; } // já foram as 200 deste minuto
+        if (vagas < 1) { await sono(1000); continue; } // já foram as buscas deste minuto
         // o primeiro bloco vai sozinho: é ele que diz o tamanho da lista
         const quantos = !f.buscas ? 1 : Math.min(devagar ? 1 : LOTES_POR_VEZ, vagas, ate - f.buscas, Math.ceil(f.total / 60) - f.buscas);
         const res = await naFila([], async () => {
           if (devagar) await sono(Math.max(0, ultimaBusca() + INTERVALO_FILTRO - Date.now()));
           await esperarVez();
           if (!vale()) return 'pulado';
-          anotarGrupo(quantos);
           return Promise.allSettled(Array.from({ length: quantos }, (_, i) =>
             api(`${caminho}?${resto}${q ? '&q=' + encodeURIComponent(q) : ''}&page=${f.buscas + 1 + i}&per_page=60`, true)));
         }, { precisa: vale, nota: () => 4 });
@@ -3727,7 +3733,6 @@
         u.set('page', String(pag));
         const d = await naFila([], async () => {
           await esperarVez();
-          anotarGrupo(1);
           return api(base.caminho + '?' + u, true);
         }, { precisa, nota: () => 8 });
         if (d === 'pulado') { p.listas = p.listas.filter((l) => l !== lista); return; } // fechou ou mudou a lista: lê na próxima
@@ -4072,7 +4077,7 @@
   // Em "Girar cartas", escolher a primeira carta faz o jogo trocar a lista pela do nível dela, e girar (ou limpar) traz a outra de volta.
   // A cada troca ele recomeça da página 1, e a lista toda se refazia aos poucos. Aqui, se só o nível mudou, o script pede de uma vez
   // todas as páginas: as que o jogo já tem guardadas aparecem na hora, enquanto ele as confere. Conta no limite das leituras
-  // em grupo (EM_GRUPO_POR_MINUTO); sem vaga nele, não pede: aí vale o passo de INTERVALO_ORDEM.
+  // em grupo (TETO_POR_MINUTO); sem vaga nele, não pede: aí vale o passo de INTERVALO_ORDEM.
   const NO_GIRAR = /^\/troca-3/;
   let vigiaDoGirar = null;
   const paginasDoGirar = () => { // o estado da lista no React do jogo: { chave, n } e, logo depois, as páginas
@@ -4105,7 +4110,6 @@
     o.repor = false;
     if (l.n >= total) return;
     if (pausaAte() > Date.now() || siteReclamou() || total > vagasNoMinuto()) return;
-    anotarGrupo(total);
     l.pedir(total);
   };
   const vigiarGirar = () => {
@@ -5501,7 +5505,6 @@
         const res = await naFila([], async () => {
           await esperarVez();
           const n = !o.pagina || siteReclamou() ? 1 : Math.max(1, Math.min(5, vagasNoMinuto(), Math.min(total, MAX_PAGINAS_DA_OBRA) - o.pagina));
-          anotarGrupo(n);
           return Promise.all(Array.from({ length: n }, (_, i) => api(`/catalog/${encodeURIComponent(cid)}/wanters?offset=${(o.pagina + i) * 100}`, true)));
         }, { precisa, nota: () => 8 });
         if (res === 'pulado') return;
@@ -5527,7 +5530,6 @@
     const ler = async (paginas, filtro) => {
       const res = await naFila([], async () => {
         await esperarVez();
-        anotarGrupo(paginas.length);
         return Promise.all(paginas.map((p) => api(`/catalog/${encodeURIComponent(cid)}/wanters?offset=${p * 100}${filtro}`, true)));
       }, { precisa, nota: () => 9 });
       if (res === 'pulado') return null;
@@ -5829,7 +5831,7 @@
           .sort((a, b) => (temDaLista.get(b.id) || 0) - (temDaLista.get(a.id) || 0)).slice(0, Math.max(0, quantas));
         if (!grupo.length) {
           if (quantas > 0 || !faltam().length) break;
-          await sono(1000); // já foram as 200 deste minuto
+          await sono(1000); // já foram as buscas deste minuto
           continue;
         }
         try {
@@ -5853,7 +5855,6 @@
           };
           const res = await naFila([], async () => {
             await esperarVez();
-            anotarGrupo(grupo.length);
             return Promise.allSettled(grupo.map(ver));
           }, { precisa, nota: () => 4 });
           if (res === 'pulado') break;
