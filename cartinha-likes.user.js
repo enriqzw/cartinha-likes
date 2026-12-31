@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.27
-// @novidade     Livrinho da obra na "Quem tem" até nas mais populares, e as cartas voltam a aparecer nos avisos.
+// @version      4.28
+// @novidade     Em "Quem tem", o ícone de troca só fica cheio quando você propôs uma troca manual.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2309,6 +2309,7 @@
     .clk-desejo.clk-ja-tem svg{width:82%;height:82%;fill:none;stroke:currentColor;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
     .clk-desejo.clk-so-obra{background:#17130dd9;border-color:#ff9f1c8c;color:#ffb44d}
     .donos__direita>.clk-desejo{position:static;flex:none;width:20px;height:20px} /* "Quem tem": a pessoa também quer a carta */
+    .donos__sinal--proposta.is-com-a-carta[data-clk-vazado]{background:var(--painel-2);color:var(--marca)} /* o contorno verde do jogo fica */
     /* Carta escolhida para a troca: no lugar do contorno e da marca do jogo, uma camada verde leve por cima da carta */
     .opcao.is-ligada{box-shadow:none}
     .opcao.is-ligada>.opcao__marca{display:none}
@@ -5205,7 +5206,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarTipos(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarTipos(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -5224,6 +5225,7 @@
     examinarDesejos();
     examinarBusca();
     examinarQuemTemEQuer();
+    examinarSinais();
     examinarTipos();
     alargarQuemQuer();
     examinarAbertas();
@@ -5585,6 +5587,22 @@
         selo.setAttribute('aria-label', selo.title);
         direita.prepend(selo);
       }
+    }
+  };
+  // O jogo enche de verde o sinal de troca de quem tem qualquer proposta em aberto com esta carta. Aqui ele só fica cheio se você
+  // propôs uma troca manual com ela; Troca rápida e proposta recebida ficam só com o contorno. Sai da lista que o jogo já baixa.
+  const tirarSinais = () => { for (const x of document.querySelectorAll('[data-clk-vazado]')) x.removeAttribute('data-clk-vazado'); };
+  const examinarSinais = () => {
+    const d = pendentesDoJogo.d;
+    if (!d) return;
+    for (const caixa of document.querySelectorAll('.modal__caixa')) {
+      const sinais = caixa.querySelectorAll('.donos__item .donos__sinal--proposta');
+      if (!sinais.length) continue;
+      const carta = cartaNoReact(caixa), cid = carta && (carta.characterId || carta.id);
+      if (!cid) continue;
+      const manuais = new Set((d.sent || []).filter((t) => !t.counter_only && t.receiver
+        && [...(t.offered_cards || []), ...(t.wanted_cards || [])].some((c) => c && c.character_id === cid)).map((t) => t.receiver.id));
+      for (const x of sinais) x.toggleAttribute('data-clk-vazado', !manuais.has(pessoaDaLinha(x.closest('.donos__item'))));
     }
   };
   // "Buscar carta": em vez de perguntar as cartas de cada pessoa, pergunta uma vez quem tem a carta (a lista da "Quem tem", 1 busca
