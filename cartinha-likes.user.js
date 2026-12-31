@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.35
-// @novidade     Na Lista de desejos: ícone do tipo que você já tem de cada carta, e um botão de olho que apaga um pouco essas cartas.
+// @version      4.36
+// @novidade     Na Lista de desejos, os filtros de raridade do Catálogo: mostram só os seus desejados que alguém tem naquela raridade.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -394,8 +394,10 @@
     }
     if (marca && localStorage.getItem(DESEJOS_VISTOS) === marca) return;
     try { localStorage.setItem(DESEJOS_VISTOS, marca); } catch {}
+    desejosPorRara.clear();
     limparCurtos(['raras', 'queridas', 'cartas'], true).catch((e) => console.warn(e));
   };
+  const desejosPorRara = new Map(); // raridade -> os seus desejados que alguém tem nela, para os filtros da Lista de desejos
   // O maior nível que você tem de cada desejado, ou null se só tem versão especial (na tela o jogo troca null por 1).
   const meusNiveis = new Map();
   const guardarMeusNiveis = (j) => {
@@ -570,13 +572,15 @@
     if (caminho === '/auctions') (j.items || []).forEach((a) => { if (a && a.status === 'open') anotarLeilao(a); });
     else if (/^\/auctions\/[0-9a-f-]{36}$/i.test(caminho)) anotarLeilao(j);
     if (caminho === '/catalog') guardarFotos(j);
+    // Com uma raridade ou o foil ligados no Catálogo, "owners" é só quem tem naquela raridade: não vale como o total do personagem.
+    const parcial = caminho === '/catalog' && /[?&](owned_as|foil)=/.test(url);
     if (caminho === '/me/cards') { // "Só os que <pessoa> tem" ligado na troca
       const id = new URL(url).searchParams.get('owned_by_user_id');
       if (id) for (const c of j.slots || []) jaTemDe(id).tem.set(c.character_id, Date.now());
     }
     if (caminho.startsWith('/users/')) lerRarasDoJogo(url, j);
     if (/^\/catalog\/[0-9a-f-]{36}\/wanters$/i.test(caminho)) lerQuemQuer(j);
-    ocioso(() => { varrer(j); agendar(); });
+    ocioso(() => { varrer(parcial ? (j.entries || []).map((e) => ({ ...e, owners: undefined })) : j); agendar(); });
   };
   for (const [nome, ler] of [['text', JSON.parse], ['json', (v) => v]]) {
     const original = pagina.Response.prototype[nome];
@@ -2626,6 +2630,9 @@
     /* Lista de desejos com o olho ligado: os que você já tem */
     .vaga[data-clk-tenho]>:not(.clk-meus-tipos){opacity:.3!important}
     .clk-olho{margin-right:8px}
+    .clk-raras-desejos{margin:0 0 14px}
+    .vaga__canto--donos[data-clk-donos]{font-size:0}
+    .vaga__canto--donos[data-clk-donos]::after{content:attr(data-clk-donos);font-size:12px}
     .clk-meus-tipos{position:absolute;z-index:4;cursor:pointer;top:32px;right:-6px;display:grid;gap:4px}
     .clk-meus-tipos>.ficha__ponto{display:grid;place-items:center;width:22px;height:22px;margin:0;border:2px solid #111;box-sizing:border-box;
       color:#fff;font-size:9px;font-style:normal;font-weight:900;line-height:1;text-shadow:0 1px 2px #000,0 0 2px #000}
@@ -4327,7 +4334,7 @@
   // Com o filtro ligado, cada carta aparece na raridade escolhida: uma cópia entra no lugar dela, só quando chega perto da tela.
   // A foto daquela raridade já veio com o Catálogo.
   const naRara = new IntersectionObserver((itens) => {
-    const r = filtroRaras && raraDoCatalogo();
+    const r = raraDosDesejos() || (filtroRaras && raraDoCatalogo());
     for (const { target: vaga, isIntersecting } of itens) {
       if (!isIntersecting) continue;
       naRara.unobserve(vaga);
@@ -4523,11 +4530,15 @@
   // Em cada carta que você tem, uma bolinha por tipo (o maior nível e as raridades), as mesmas dos filtros do jogo. E um botão de olho que
   // apaga um pouco essas cartas; a escolha fica guardada. O jogo já manda tudo isso na lista: nenhuma busca.
   const CAMPOS_RARAS = { shard: 'hasShard', holo: 'hasHolo', lent: 'hasLent', pix: 'hasPix', inv: 'hasInv', prism: 'hasPrism', hal: 'hasHal', nat: 'hasNat' };
+  const meuNivel = (carta) => { // 0: você não tem carta de nível dela
+    if (!carta || !carta.owned) return 0;
+    if (meusNiveis.has(carta.characterId)) return meusNiveis.get(carta.characterId) || 0;
+    return carta.level > 1 || !Object.values(CAMPOS_RARAS).some((x) => carta[x]) ? carta.level : 0;
+  };
   const porMeusTipos = (vaga, carta) => {
     let el = vaga.querySelector(':scope > .clk-meus-tipos');
     const raras = carta && carta.owned ? Object.entries(RARAS).filter(([, x]) => carta[CAMPOS_RARAS[x[1]]]).map(([nome, x]) => [x[1], nome, '']) : [];
-    let nivel = 0;
-    if (carta && carta.owned) nivel = meusNiveis.has(carta.characterId) ? meusNiveis.get(carta.characterId) : carta.level > 1 || !raras.length ? carta.level : 0;
+    const nivel = meuNivel(carta);
     const tipos = [...(nivel ? [[nivel, 'Nível ' + ROMANOS[nivel - 1], ROMANOS[nivel - 1]]] : []), ...raras];
     if (!tipos.length) { if (el) el.remove(); return; }
     const sinal = tipos.map((x) => x[0]).join();
@@ -4543,14 +4554,97 @@
   };
   const ICONE_OLHO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
     + '<path d="M2 12s3.600-7 10-7 10 7 10 7-3.600 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+  // Os filtros de raridade do Catálogo, só para os seus desejados: ficam os que alguém tem naquela raridade, com a moldura dela e com
+  // quantas pessoas a têm. O site responde de 60 em 60 (3 a 5 buscas para uns 260 desejados), guardado por PRAZO_DESEJOS_RARA.
+  const PRAZO_DESEJOS_RARA = 5 * 60 * 1000;
+  const fichasDosDesejos = () => [...ROMANOS.map((r, i) => ['Nível ' + r, 'n' + (i + 1), i + 1]),
+    ...['Holográfica', 'Lenticular', 'Estilhaçada', 'Pixelada', 'Finalização corrompida', 'Prismática', 'Halloween', 'Natal'].map((nome) => [nome, RARAS[nome][0], RARAS[nome][1]])];
+  let raraEscolhida = null; // { nome, recorte, classe, donos: Map personagem -> quantas pessoas, paginas, lidas, em }
+  const raraDosDesejos = () => telaAtual() === '/desejos' ? raraEscolhida : null;
+  const lerDesejosDaRara = async (o) => {
+    if (o.lendo) return;
+    o.lendo = true;
+    try {
+      while (raraDosDesejos() === o && (!o.paginas || o.lidas < o.paginas)) {
+        const busca = new URLSearchParams({ wished: 'true', obtained: 'true', owned_as: o.recorte, page: o.lidas + 1, per_page: 60 });
+        const d = await naFila([], () => api('/catalog?' + busca), { precisa: () => raraDosDesejos() === o, nota: () => 9 });
+        if (d === 'pulado') break;
+        guardarFotos(d);
+        for (const e of d.entries || []) o.donos.set(e.character_id, e.owners || 0);
+        o.paginas = d.total_pages || 1;
+        o.lidas++;
+        o.em = Date.now();
+        examinarOlho();
+      }
+    } catch (e) {
+      console.warn(e);
+      setTimeout(() => { if (raraDosDesejos() === o) lerDesejosDaRara(o); }, 10000);
+    } finally { o.lendo = false; }
+  };
+  const escolherRara = (nome, recorte, classe) => {
+    if (raraEscolhida && raraEscolhida.nome === nome) raraEscolhida = null;
+    else {
+      let o = desejosPorRara.get(recorte);
+      if (!o || (o.lidas && Date.now() - o.em > PRAZO_DESEJOS_RARA)) desejosPorRara.set(recorte, o = { nome, recorte, classe, donos: new Map(), paginas: 0, lidas: 0, em: 0, lendo: false });
+      raraEscolhida = o;
+      lerDesejosDaRara(o);
+    }
+    examinarOlho();
+  };
+  const porFichasDeRara = (lugar) => {
+    const acoes = lugar.closest('.lista-acoes');
+    let caixa = acoes.parentElement.querySelector(':scope > .clk-raras-desejos');
+    if (!caixa) {
+      caixa = document.createElement('div');
+      caixa.className = 'filtros__fichas clk-raras-desejos';
+      for (const [nome, recorte, classe] of fichasDosDesejos()) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ficha';
+        b.dataset.nome = nome;
+        b.title = `Só os desejados que alguém tem em ${nome}`;
+        b.innerHTML = `<i class="ficha__ponto tcg-lvl-${classe}"></i><span>${nome}</span><span class="ficha__conta"></span>`;
+        b.addEventListener('click', () => escolherRara(nome, recorte, classe));
+        caixa.append(b);
+      }
+      acoes.after(caixa);
+    }
+    const o = raraEscolhida;
+    for (const b of caixa.children) {
+      const ligada = !!o && b.dataset.nome === o.nome;
+      b.setAttribute('aria-pressed', String(ligada));
+      const conta = !ligada ? '' : o.paginas && o.lidas >= o.paginas ? num([...document.querySelectorAll('.tela .grade-cartas > .vaga[data-clk-fica]')].length) : '…';
+      if (b.lastElementChild.textContent !== conta) b.lastElementChild.textContent = conta;
+    }
+  };
+  // Uma carta da lista com a raridade escolhida: fica ou some, ganha a moldura e o número de quem a tem.
+  const porNaRara = (vaga, carta) => {
+    const o = raraEscolhida && raraEscolhida.lidas ? raraEscolhida : null, fica = !!o && !!carta && o.donos.has(carta.characterId);
+    vaga.toggleAttribute('data-clk-fica', fica);
+    const donos = vaga.querySelector(':scope > .vaga__canto--donos'), copia = vaga.querySelector('.clk-na-rara');
+    if (donos) { if (fica) donos.dataset.clkDonos = num(o.donos.get(carta.characterId)); else delete donos.dataset.clkDonos; }
+    if (!fica) { naRara.unobserve(vaga); if (copia) copia.remove(); } else if (!copia || copia.dataset.rara !== o.nome) naRara.observe(vaga);
+  };
+  const jaTenho = (carta) => { // com uma raridade escolhida, vale ter naquela raridade
+    if (!carta || !carta.owned) return false;
+    if (!raraEscolhida) return true;
+    const { classe } = raraEscolhida;
+    return typeof classe === 'number' ? meuNivel(carta) === classe : !!carta[CAMPOS_RARAS[classe]];
+  };
   const apagarOsQueTenho = () => gmLer('apagarOsQueTenho', false) === true;
   const tirarOlho = () => {
-    for (const e of document.querySelectorAll('.clk-olho, .clk-meus-tipos')) e.remove();
+    for (const e of document.querySelectorAll('.clk-olho, .clk-meus-tipos, .clk-raras-desejos')) e.remove();
+    if (raraEscolhida) {
+      raraEscolhida = null;
+      for (const e of document.querySelectorAll('.clk-na-rara')) e.remove();
+      for (const e of document.querySelectorAll('[data-clk-donos]')) delete e.dataset.clkDonos;
+      for (const e of document.querySelectorAll('[data-clk-so-raras]')) e.removeAttribute('data-clk-so-raras');
+    }
     for (const e of document.querySelectorAll('[data-clk-tenho]')) e.removeAttribute('data-clk-tenho');
   };
   const examinarOlho = () => {
     const lugar = telaAtual() === '/desejos' && document.querySelector('.tela .lista-acoes .lista-acoes__meio');
-    if (!lugar) { if (document.querySelector('.clk-olho, .clk-meus-tipos, [data-clk-tenho]')) tirarOlho(); return; }
+    if (!lugar) { if (raraEscolhida || document.querySelector('.clk-olho, .clk-meus-tipos, [data-clk-tenho]')) tirarOlho(); return; }
     let b = lugar.querySelector(':scope > .clk-olho');
     if (!b) {
       b = document.createElement('button');
@@ -4567,8 +4661,11 @@
     for (const vaga of document.querySelectorAll('.tela .grade-cartas > .vaga')) {
       const carta = cartaDaVaga(vaga);
       porMeusTipos(vaga, carta);
-      vaga.toggleAttribute('data-clk-tenho', ligado && !!carta && !!carta.owned);
+      porNaRara(vaga, carta);
+      vaga.toggleAttribute('data-clk-tenho', ligado && jaTenho(carta));
     }
+    for (const g of document.querySelectorAll('.tela .grade-cartas')) g.toggleAttribute('data-clk-so-raras', !!raraEscolhida && raraEscolhida.lidas > 0);
+    porFichasDeRara(lugar);
   };
   // Clicar no botão ligado desliga; clicar no outro troca de ordem.
   const alternarOrdem = (mediana) => {
