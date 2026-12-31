@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.38
-// @novidade     As medianas do leilão e o aviso de versão nova voltam a atualizar.
+// @version      4.39
+// @novidade     Lista de desejos: botão para ordenar por mais likes.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -3865,6 +3865,7 @@
   const NO_PERFIL = /^\/jogadores\/[^/]/;
   const NA_COLECAO = /^\/(colecao|jogadores\/[^/])/, NO_CATALOGO = /^\/catalogo/;
   const COM_BARRA = /^\/(colecao|jogadores\/[^/]|troca-3|desmontar)/; // e "Girar cartas (3 por 1)" e Desmontar: a mesma barra de ordem
+  const NOS_DESEJOS = /^\/desejos/; // a mesma barra, mas os likes não vêm nas cartas: ver lerLikesDosDesejos
   const telaDaOrdem = () => NO_PERFIL.test(location.pathname) ? location.pathname : telaAtual(); // ir a outro perfil desliga a ordem
   const MAXIMO_CATALOGO = 1000;
   const INTERVALO_ORDEM = 1500;  // entre um pedido de mais cartas e outro
@@ -3880,14 +3881,44 @@
   const ordens = new Map();
   let relogioDaOrdem = null, vigiaDaOrdem = null;
 
-  const barraDaOrdem = () => COM_BARRA.test(location.pathname) ? document.querySelector('.tela .filtros .lista-acoes__modo')
+  const barraDaOrdem = () => NOS_DESEJOS.test(location.pathname) ? document.querySelector('.tela .lista-acoes .lista-acoes__modo')
+    : COM_BARRA.test(location.pathname) ? document.querySelector('.tela .filtros .lista-acoes__modo')
     : NO_CATALOGO.test(location.pathname) && document.querySelector('.tela > .filtros .catalogo-filtros');
   const partesDaLista = (dono) => {
-    const corpo = dono === 'tela' ? document.querySelector('.tela .perfil-lado__principal') || document.querySelector('.tela') : dono.querySelector(':scope > .obra__corpo');
+    const corpo = dono === 'tela' ? (NOS_DESEJOS.test(location.pathname) && document.querySelector('.tela .secao:has(>.grade-cartas)'))
+      || document.querySelector('.tela .perfil-lado__principal') || document.querySelector('.tela') : dono.querySelector(':scope > .obra__corpo');
     return { grade: corpo && corpo.querySelector(':scope > .grade-cartas'), fim: corpo && corpo.querySelector(':scope > .sentinela') };
   };
   const gradeDaOrdem = () => partesDaLista('tela').grade;
+  // Na Lista de desejos o jogo não diz os likes: o Catálogo, só com os desejados, responde de 60 em 60 (4 buscas para uns 220). Lê ao
+  // ligar a ordem e guarda por PRAZO_LIKES_DESEJOS. Quem faltar (posto na lista depois) vale pelo selo da carta, quando ele aparecer.
+  const PRAZO_LIKES_DESEJOS = 10 * 60 * 1000;
+  const likesDosDesejos = { mapa: new Map(), em: 0, lendo: false };
+  const ordemNosDesejos = () => NOS_DESEJOS.test(location.pathname) && ordens.has('tela');
+  const lerLikesDosDesejos = async () => {
+    const l = likesDosDesejos;
+    if (l.lendo || Date.now() - l.em < PRAZO_LIKES_DESEJOS) return;
+    l.lendo = true;
+    try {
+      for (let pag = 1, paginas = 1; pag <= paginas; pag++) {
+        const busca = new URLSearchParams({ wished: 'true', page: pag, per_page: 60 });
+        const d = await naFila([], () => api('/catalog?' + busca), { precisa: ordemNosDesejos, nota: () => 9 });
+        if (d === 'pulado') return; // desligou no meio: a próxima vez lê de novo
+        for (const e of d.entries || []) l.mapa.set(e.character_id, e.wanters_character || 0);
+        paginas = d.total_pages || 1;
+        ordenarCartas();
+      }
+      l.em = Date.now();
+    } catch (e) {
+      console.warn(e);
+      setTimeout(() => { if (ordemNosDesejos()) lerLikesDosDesejos(); }, 10000);
+    } finally { l.lendo = false; }
+  };
   const coracoesDaCarta = (vaga) => {
+    if (NOS_DESEJOS.test(location.pathname)) {
+      const carta = cartaDaVaga(vaga), n = carta && likesDosDesejos.mapa.get(carta.characterId), selo = vaga.querySelector('.clk-selo .clk-q');
+      return n ?? (selo ? Number(selo.textContent.replace(/\D/g, '')) || 0 : null); // ainda sem número: vai para o fim
+    }
     const selo = vaga.querySelector('.vaga__canto--querem:not(.vaga__canto--querem-obra)');
     return selo ? Number((selo.title || selo.textContent).replace(/\D/g, '')) || 0 : 0; // sem selo, ninguém quer
   };
@@ -4205,13 +4236,14 @@
       o.chamada = lendo && !vez;
       if (o.chamada) vez = { fim, grade };
       const b = botaoDaOrdem(o.dono);
-      if (b) b.classList.toggle('is-lendo', lendo);
+      if (b) b.classList.toggle('is-lendo', lendo || (o.tela === '/desejos' && likesDosDesejos.lendo));
     }
     chamarMais(vez && vez.fim, vez && vez.grade);
     if (!ordens.size) { clearInterval(relogioDaOrdem); relogioDaOrdem = null; }
   };
   const ligarLista = (dono, mediana = false) => {
     ordens.set(dono, { dono, mediana, tela: telaDaOrdem(), inverso: false, quantas: -1, paradas: 0, chamada: false });
+    if (NOS_DESEJOS.test(location.pathname)) lerLikesDosDesejos();
     if (!relogioDaOrdem) relogioDaOrdem = setInterval(baterOrdem, INTERVALO_ORDEM);
     baterOrdem();
     examinarOrdem();
