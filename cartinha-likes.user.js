@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.34
-// @novidade     A "Quem tem" avisa enquanto ainda está carregando quem quer a carta.
+// @version      4.35
+// @novidade     Na Lista de desejos: ícone do tipo que você já tem de cada carta, e um botão de olho que apaga um pouco essas cartas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -396,6 +396,11 @@
     try { localStorage.setItem(DESEJOS_VISTOS, marca); } catch {}
     limparCurtos(['raras', 'queridas', 'cartas'], true).catch((e) => console.warn(e));
   };
+  // O maior nível que você tem de cada desejado, ou null se só tem versão especial (na tela o jogo troca null por 1).
+  const meusNiveis = new Map();
+  const guardarMeusNiveis = (j) => {
+    for (const c of (j && Array.isArray(j.characters) && j.characters) || []) if ('highest_level_owned' in c) meusNiveis.set(c.character_id || c.id, c.highest_level_owned);
+  };
   // Na vez da carta: ela pode ter chegado por outra busca, ou por outra aba, enquanto esperava.
   const jaChegou = async (k) => {
     if (fresco(k)) return true;
@@ -557,7 +562,7 @@
       while (historicoVisto.size > 1000) historicoVisto.delete(historicoVisto.keys().next().value);
     }
     if (caminho === '/works') { obrasP = Promise.resolve(mapaDasObras(j)); obrasEm = Date.now(); return; }
-    if (caminho.startsWith('/me/wishlist')) conferirDesejos(caminho, j);
+    if (caminho.startsWith('/me/wishlist')) { conferirDesejos(caminho, j); guardarMeusNiveis(j); }
     if (caminho === '/me/trades/pending') guardarPendentes(j);
     if (/^\/me\/trades\/(pending|history|[0-9a-f-]{36}\/previous)$/i.test(caminho)) ocioso(() => { try { guardarRecados([...(j.sent || []), ...(j.received || []), ...(j.items || [])]); } catch (e) { console.warn(e); } });
     if (/^\/me\/minigames\/mais-ou-menos(\/|$)/.test(caminho)) lerMaisOuMenos(j);
@@ -2618,6 +2623,12 @@
     .obra:has(.sentinela.clk-chamar){content-visibility:visible!important;contain:none!important}
     .catalogo-filtros>.clk-ordem{color:var(--marca)}
     .catalogo-filtros>.clk-ordem[hidden]{display:none}
+    /* Lista de desejos com o olho ligado: os que você já tem */
+    .vaga[data-clk-tenho]>:not(.clk-meus-tipos){opacity:.3!important}
+    .clk-olho{margin-right:8px}
+    .clk-meus-tipos{position:absolute;z-index:4;cursor:pointer;top:32px;right:-6px;display:grid;gap:4px}
+    .clk-meus-tipos>.ficha__ponto{display:grid;place-items:center;width:22px;height:22px;margin:0;border:2px solid #111;box-sizing:border-box;
+      color:#fff;font-size:9px;font-style:normal;font-weight:900;line-height:1;text-shadow:0 1px 2px #000,0 0 2px #000}
     /* Catálogo: "Já tenho" e "Faltam" na raridade escolhida */
     .grade-cartas[data-clk-so-raras]>.vaga:not([data-clk-fica]){display:none}
     /* com as cartas escondidas, o fim da lista ficaria sempre à vista e o jogo pediria uma página atrás da outra: fica longe até a vez dela (escondido não serve: mede 0, e o jogo acha que está na tela) */
@@ -4508,6 +4519,57 @@
   };
   // Trocar de ficha pode não pôr carta nova na tela: confere depois do clique também.
   document.addEventListener('click', (ev) => { if (ev.target.closest && ev.target.closest('.filtros__fichas')) agendar(); }, true);
+  // ---------- Lista de desejos: o que você já tem ----------
+  // Em cada carta que você tem, uma bolinha por tipo (o maior nível e as raridades), as mesmas dos filtros do jogo. E um botão de olho que
+  // apaga um pouco essas cartas; a escolha fica guardada. O jogo já manda tudo isso na lista: nenhuma busca.
+  const CAMPOS_RARAS = { shard: 'hasShard', holo: 'hasHolo', lent: 'hasLent', pix: 'hasPix', inv: 'hasInv', prism: 'hasPrism', hal: 'hasHal', nat: 'hasNat' };
+  const porMeusTipos = (vaga, carta) => {
+    let el = vaga.querySelector(':scope > .clk-meus-tipos');
+    const raras = carta && carta.owned ? Object.entries(RARAS).filter(([, x]) => carta[CAMPOS_RARAS[x[1]]]).map(([nome, x]) => [x[1], nome, '']) : [];
+    let nivel = 0;
+    if (carta && carta.owned) nivel = meusNiveis.has(carta.characterId) ? meusNiveis.get(carta.characterId) : carta.level > 1 || !raras.length ? carta.level : 0;
+    const tipos = [...(nivel ? [[nivel, 'Nível ' + ROMANOS[nivel - 1], ROMANOS[nivel - 1]]] : []), ...raras];
+    if (!tipos.length) { if (el) el.remove(); return; }
+    const sinal = tipos.map((x) => x[0]).join();
+    if (el && el.dataset.tipos === sinal) return;
+    if (!el) {
+      el = document.createElement('span');
+      el.className = 'clk-meus-tipos';
+      el.addEventListener('click', () => vaga.querySelector('.vaga__abrir')?.click()); // é como clicar na carta
+      vaga.append(el);
+    }
+    el.dataset.tipos = sinal;
+    el.innerHTML = tipos.map(([classe, nome, texto]) => `<i class="ficha__ponto tcg-lvl-${classe}" title="Você tem: ${nome}">${texto}</i>`).join('');
+  };
+  const ICONE_OLHO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
+    + '<path d="M2 12s3.600-7 10-7 10 7 10 7-3.600 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+  const apagarOsQueTenho = () => gmLer('apagarOsQueTenho', false) === true;
+  const tirarOlho = () => {
+    for (const e of document.querySelectorAll('.clk-olho, .clk-meus-tipos')) e.remove();
+    for (const e of document.querySelectorAll('[data-clk-tenho]')) e.removeAttribute('data-clk-tenho');
+  };
+  const examinarOlho = () => {
+    const lugar = telaAtual() === '/desejos' && document.querySelector('.tela .lista-acoes .lista-acoes__meio');
+    if (!lugar) { if (document.querySelector('.clk-olho, .clk-meus-tipos, [data-clk-tenho]')) tirarOlho(); return; }
+    let b = lugar.querySelector(':scope > .clk-olho');
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ficha ficha--icone clk-olho';
+      b.innerHTML = ICONE_OLHO;
+      b.addEventListener('click', () => { gmGravar('apagarOsQueTenho', !apagarOsQueTenho()); examinarOlho(); });
+      lugar.prepend(b);
+    }
+    const ligado = apagarOsQueTenho();
+    b.setAttribute('aria-pressed', String(ligado));
+    b.title = ligado ? 'Mostrar normalmente os que você já tem' : 'Apagar um pouco os que você já tem';
+    b.setAttribute('aria-label', 'Apagar um pouco os que você já tem');
+    for (const vaga of document.querySelectorAll('.tela .grade-cartas > .vaga')) {
+      const carta = cartaDaVaga(vaga);
+      porMeusTipos(vaga, carta);
+      vaga.toggleAttribute('data-clk-tenho', ligado && !!carta && !!carta.owned);
+    }
+  };
   // Clicar no botão ligado desliga; clicar no outro troca de ordem.
   const alternarOrdem = (mediana) => {
     const o = ordens.get('tela');
@@ -5457,7 +5519,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarTipos(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -5488,6 +5550,7 @@
     examinarChat();
     examinarOrdem();
     examinarRaras();
+    examinarOlho();
     for (const img of document.querySelectorAll(seletor)) {
       const k = chave(img.currentSrc || img.src);
       if (!k || vistos.get(img) === k) continue; // já tratada: a conferência mais barata vem primeiro
