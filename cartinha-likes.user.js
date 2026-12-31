@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.31
-// @novidade     No Catálogo, escolha uma obra e uma raridade (Natal, Holográfica...) para ver as que você já tem e as que faltam.
+// @version      4.32
+// @novidade     No Catálogo, "Já tenho" e "Faltam" mostram as cartas com a moldura da raridade escolhida.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2619,6 +2619,9 @@
     .grade-cartas[data-clk-so-raras]>.vaga:not([data-clk-fica]){display:none}
     /* com as cartas escondidas, o fim da lista ficaria sempre à vista e o jogo pediria uma página atrás da outra: fica longe até a vez dela (escondido não serve: mede 0, e o jogo acha que está na tela) */
     .grade-cartas[data-clk-so-raras]~.sentinela:not(.clk-chamar){position:fixed;top:400vh;left:0;width:1px}
+    .ficha.clk-da-rara{border-color:var(--marca-forte);color:var(--marca-forte)}
+    .ficha.clk-da-rara[aria-pressed="true"]{border-color:transparent;background:var(--gema,var(--marca)) border-box;color:var(--sobre-marca,#111)}
+    .vaga__abrir>.carta:has(~.clk-na-rara){display:none}
     .clk-da-rara>b{font-weight:700;font-variant-numeric:tabular-nums}
     .clk-da-rara>b:empty{display:none}
     /* ordem por mediana: "850 (12 vendas)" é a mediana e o número de vendas */
@@ -4303,8 +4306,28 @@
     const chaveDela = RARAS[nome][1];
     return { caixa: ficha.parentElement, nome, campo: 'has' + chaveDela[0].toUpperCase() + chaveDela.slice(1) };
   };
+  // Com o filtro ligado, cada carta aparece na raridade escolhida: uma cópia entra no lugar dela, só quando chega perto da tela.
+  // A foto daquela raridade já veio com o Catálogo.
+  const naRara = new IntersectionObserver((itens) => {
+    const r = filtroRaras && raraDoCatalogo();
+    for (const { target: vaga, isIntersecting } of itens) {
+      if (!isIntersecting) continue;
+      naRara.unobserve(vaga);
+      const original = vaga.querySelector(':scope > .vaga__abrir > .carta:not(.clk-na-rara)'), carta = cartaDaVaga(vaga);
+      if (!r || !original || !carta || !vaga.hasAttribute('data-clk-fica')) continue;
+      const copia = noEstilo(original, r.nome, true, false, fotosPorPersonagem.get(carta.characterId));
+      tirarDaRara(vaga);
+      if (!copia) continue;
+      copia.classList.add('clk-na-rara');
+      copia.dataset.rara = r.nome;
+      original.parentElement.append(copia);
+    }
+  }, { rootMargin: '600px' });
+  const tirarDaRara = (vaga) => { for (const x of vaga.querySelectorAll('.clk-na-rara')) x.remove(); };
   const tirarRaras = () => {
     filtroRaras = '';
+    naRara.disconnect();
+    for (const x of document.querySelectorAll('.clk-na-rara')) x.remove();
     if (relogioDasRaras) { clearInterval(relogioDasRaras); relogioDasRaras = null; if (!ordens.has('tela')) chamarMais(null); }
     for (const b of document.querySelectorAll('.clk-da-rara')) b.remove();
     for (const g of document.querySelectorAll('[data-clk-so-raras]')) g.removeAttribute('data-clk-so-raras');
@@ -4352,6 +4375,8 @@
       const qual = carta[r.campo] ? 'tenho' : 'faltam';
       conta[qual]++;
       vaga.toggleAttribute('data-clk-fica', qual === filtroRaras);
+      const copia = vaga.querySelector('.clk-na-rara');
+      if (qual !== filtroRaras) { naRara.unobserve(vaga); if (copia) copia.remove(); } else if (!copia || copia.dataset.rara !== r.nome) naRara.observe(vaga);
     }
     if (grade) grade.toggleAttribute('data-clk-so-raras', !!filtroRaras);
     // O número só aparece com a obra inteira na tela: antes disso seria menor que o certo.
