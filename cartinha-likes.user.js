@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.32
-// @novidade     No Catálogo, "Já tenho" e "Faltam" mostram as cartas com a moldura da raridade escolhida.
+// @version      4.33
+// @novidade     No Catálogo, "Faltam" mostra também as cartas que ninguém tem ainda na raridade escolhida.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2622,6 +2622,7 @@
     .ficha.clk-da-rara{border-color:var(--marca-forte);color:var(--marca-forte)}
     .ficha.clk-da-rara[aria-pressed="true"]{border-color:transparent;background:var(--gema,var(--marca)) border-box;color:var(--sobre-marca,#111)}
     .vaga__abrir>.carta:has(~.clk-na-rara){display:none}
+    .vaga[data-clk-ninguem]::after{content:"ninguém tem";position:absolute;z-index:3;right:-4px;bottom:26px;padding:3px 8px;border:1px solid var(--linha-forte);border-radius:99px;background:rgba(0,0,0,.85);color:#fff;font-size:11px;font-weight:700;line-height:1.3;pointer-events:none}
     .clk-da-rara>b{font-weight:700;font-variant-numeric:tabular-nums}
     .clk-da-rara>b:empty{display:none}
     /* ordem por mediana: "850 (12 vendas)" é a mediana e o número de vendas */
@@ -4326,6 +4327,7 @@
   const tirarDaRara = (vaga) => { for (const x of vaga.querySelectorAll('.clk-na-rara')) x.remove(); };
   const tirarRaras = () => {
     filtroRaras = '';
+    comResto = null;
     naRara.disconnect();
     for (const x of document.querySelectorAll('.clk-na-rara')) x.remove();
     if (relogioDasRaras) { clearInterval(relogioDasRaras); relogioDasRaras = null; if (!ordens.has('tela')) chamarMais(null); }
@@ -4337,12 +4339,115 @@
     const m = topo.match(/ de ([\d.]+) personage/) || topo.match(/Faltam? ([\d.]+) personage/);
     return m ? Number(m[1].replace(/\D/g, '')) : 0;
   };
+  // As que ninguém tem ainda: com a raridade ligada, o jogo só lista quem alguém já tem nela. Em "Faltam", o resto da obra entra no fim da
+  // última página, na memória em que o jogo guarda as páginas do Catálogo (api._catalogo, um Map de pedido -> página). A obra que cabe
+  // numa página já está lá desde que foi aberta; a maior, o script lê de 60 em 60.
+  let consultaRara = null; // o último pedido do jogo com raridade: { base (a obra, sem a raridade), pag }
+  let inteira = { base: '', cartas: [], lidas: 0, quantas: 0, total: 0, lendo: false, falhouEm: 0 }; // a obra toda
+  let apiDoCatalogo = null, comResto = null; // comResto: a última página entregue com o resto, para não refazer à toa
+  const lerConsulta = (pedido) => {
+    const u = new URLSearchParams(String(pedido).split('|')[0]), pag = Number(u.get('page')) || 1;
+    if (!u.get('work_id') || !u.get('obtained') || !Object.values(RARAS).some((x) => x[0] === u.get('owned_as'))) return null;
+    if (u.get('unlocked') || u.get('friends_have') || u.get('foil')) return null; // nesses filtros, só entra quem alguém tem
+    const rara = u.get('owned_as');
+    for (const nome of ['obtained', 'owned_as', 'page', 'per_page']) u.delete(nome);
+    return { base: u.toString(), pag, rara };
+  };
+  const vigiarCatalogo = (mapa) => {
+    const ler = (pedido) => {
+      const p = Map.prototype.get.call(mapa, pedido); // pode ser uma já com o resto, que o jogo regravou
+      return p && p.items && p.items.some((c) => c.clkNinguem) ? { ...p, items: p.items.filter((c) => !c.clkNinguem) } : p;
+    };
+    mapa.get = (pedido) => {
+      const p = ler(pedido);
+      try {
+        const q = lerConsulta(pedido);
+        if (!q) return p;
+        consultaRara = q;
+        if (comResto && (comResto.rara !== q.rara || comResto.base !== q.base)) comResto = null; // era de outra raridade ou obra
+        if (filtroRaras !== 'faltam' || inteira.base !== q.base || !inteira.cartas.length) return p;
+        if (!p || !p.items || p.carregando || q.pag !== (p.totalPages || 1)) return p;
+        const sinal = [pedido, p.em, !!p.renovando, inteira.base, inteira.lidas].join(' ');
+        if (comResto && comResto.sinal === sinal) return comResto.p;
+        const temDono = new Set(p.items.map((c) => c.characterId));
+        for (let i = 1; i < q.pag; i++) for (const c of (ler(String(pedido).replace(/([?&]|^)page=\d+/, '$1page=' + i)) || {}).items || []) temDono.add(c.characterId);
+        const resto = inteira.cartas.filter((c) => !temDono.has(c.characterId)).map((c) => ({ ...c, donos: 0, clkNinguem: true }));
+        comResto = { sinal, rara: q.rara, base: q.base, ids: new Set(resto.map((c) => c.characterId)), p: { ...p, items: [...p.items, ...resto] } };
+        return comResto.p;
+      } catch (e) { console.warn(e); return p; }
+    };
+  };
+  // O objeto do jogo com a memória do Catálogo: alguma peça da tela o guarda. Procurado uma vez só.
+  const acharApi = () => {
+    if (apiDoCatalogo) return apiDoCatalogo;
+    let f = fibraDe(document.querySelector('.tela > .filtros__fichas'));
+    while (f && f.return) f = f.return;
+    const serve = (v) => !!v && typeof v === 'object' && typeof v.toCatalogItem === 'function' && v._catalogo instanceof pagina.Map;
+    const pilhaDeFibras = f ? [f] : [];
+    for (let n = 0; pilhaDeFibras.length && n < 20000; n++) {
+      const x = pilhaDeFibras.pop();
+      if (x.sibling) pilhaDeFibras.push(x.sibling);
+      if (x.child) pilhaDeFibras.push(x.child);
+      if (typeof x.type !== 'function') continue;
+      if (x.memoizedProps && serve(x.memoizedProps.api)) return apiDoCatalogo = x.memoizedProps.api;
+      for (let h = x.memoizedState, i = 0; h && typeof h === 'object' && 'next' in h && i < 100; h = h.next, i++) {
+        const m = h.memoizedState;
+        if (!m || typeof m !== 'object') continue;
+        const achada = [m, m.current, m.current && m.current.valor, ...(Array.isArray(m.deps) ? m.deps : [])].find(serve);
+        if (achada) return apiDoCatalogo = achada;
+      }
+    }
+    return null;
+  };
+  const refazerCatalogo = () => { // a tela pede as páginas de novo à memória, sem busca
+    let x = fibraDe(document.querySelector('.tela > .filtros__fichas'));
+    for (let n = 0; x && n < 25; x = x.return, n++) {
+      if (typeof x.type !== 'function') continue;
+      for (let h = x.memoizedState, i = 0; h && typeof h === 'object' && 'next' in h && i < 80; h = h.next, i++) {
+        const m = h.queue && h.queue.lastRenderedState;
+        if (m && typeof m === 'object' && typeof m.chave === 'string' && Number.isInteger(m.n)) { h.queue.dispatch({ ...m }); return; }
+      }
+    }
+  };
+  // Um passo da leitura da obra toda: uma página por vez. Sem "todas", só a primeira, que já diz o total.
+  const lerInteira = (todas) => {
+    const doJogo = acharApi();
+    if (!doJogo || !doJogo._catalogo) return;
+    if (!Object.prototype.hasOwnProperty.call(doJogo._catalogo, 'get')) { vigiarCatalogo(doJogo._catalogo); refazerCatalogo(); }
+    if (!consultaRara) return;
+    const { base } = consultaRara;
+    if (inteira.base !== base) inteira = { base, cartas: [], lidas: 0, quantas: 0, total: 0, lendo: false, falhouEm: 0 };
+    const o = inteira;
+    if (o.lendo || (o.quantas && o.lidas >= o.quantas) || (!todas && o.total) || Date.now() - o.falhouEm < 10000) return;
+    const chegou = () => { if (inteira !== o) return; if (filtroRaras === 'faltam') refazerCatalogo(); agendar(); };
+    if (!o.lidas) {
+      const aberta = doJogo._catalogo.get(base + '&page=1&per_page=48');
+      if (aberta && aberta.items && !aberta.carregando && aberta.total) {
+        o.total = aberta.total;
+        if ((aberta.totalPages || 1) === 1) Object.assign(o, { cartas: aberta.items, lidas: 1, quantas: 1 });
+        chegou();
+        return;
+      }
+    }
+    o.lendo = true;
+    naFila([], () => api(`/catalog?${base}&page=${o.lidas + 1}&per_page=60`), { precisa: () => inteira === o && !!raraDoCatalogo(), nota: () => 9 }).then((d) => {
+      if (d === 'pulado') return;
+      o.cartas = [...o.cartas, ...(d.entries || []).map((e) => doJogo.toCatalogItem(e))];
+      o.total = d.total || 0;
+      o.quantas = d.total_pages || 1;
+      o.lidas++;
+    }).catch((e) => { console.warn(e); o.falhouEm = Date.now(); }).finally(() => { o.lendo = false; chegou(); });
+  };
+  const totalDaInteira = () => consultaRara && inteira.base === consultaRara.base ? inteira.total : 0;
   // Traz o resto da obra, uma página a cada INTERVALO_ORDEM. Com a ordem por corações ligada, é ela que faz isso.
   const baterRaras = () => {
     if (desligadaAqui() || !raraDoCatalogo()) { tirarRaras(); return; }
-    if (document.hidden || ordens.has('tela')) return;
+    if (document.hidden) return;
     const { grade, fim } = partesDaLista('tela'), total = totalDoCatalogo();
-    const lendo = grade && fim && !(total && grade.querySelectorAll(':scope > .vaga').length >= total)
+    const chegaram = !!total && !!grade && grade.querySelectorAll(':scope > .vaga').length >= total;
+    if (chegaram && filtroRaras === 'faltam') lerInteira(true);
+    if (ordens.has('tela')) return;
+    const lendo = grade && fim && !chegaram
       && pausaAte() <= Date.now() && vagasNoMinuto() > 0; // minuto cheio: tenta na batida seguinte
     chamarMais(lendo ? fim : null, grade);
   };
@@ -4361,6 +4466,7 @@
           clearInterval(relogioDasRaras);
           relogioDasRaras = filtroRaras ? setInterval(baterRaras, INTERVALO_ORDEM) : null;
           if (filtroRaras) baterRaras(); else if (!ordens.has('tela')) chamarMais(null);
+          refazerCatalogo(); // as que ninguém tem entram ou saem
           examinarRaras();
         });
         return b;
@@ -4375,19 +4481,22 @@
       const qual = carta[r.campo] ? 'tenho' : 'faltam';
       conta[qual]++;
       vaga.toggleAttribute('data-clk-fica', qual === filtroRaras);
+      vaga.toggleAttribute('data-clk-ninguem', filtroRaras === 'faltam' && !!comResto && comResto.ids.has(carta.characterId));
       const copia = vaga.querySelector('.clk-na-rara');
       if (qual !== filtroRaras) { naRara.unobserve(vaga); if (copia) copia.remove(); } else if (!copia || copia.dataset.rara !== r.nome) naRara.observe(vaga);
     }
     if (grade) grade.toggleAttribute('data-clk-so-raras', !!filtroRaras);
-    // O número só aparece com a obra inteira na tela: antes disso seria menor que o certo.
+    lerInteira(false);
+    // O número só aparece com a lista do jogo inteira na tela: antes disso seria menor que o certo.
     const total = totalDoCatalogo();
     const completa = total > 0 && conta.tenho + conta.faltam >= total;
+    if (totalDaInteira()) conta.faltam = totalDaInteira() - conta.tenho; // com as que ninguém tem, mesmo antes de elas entrarem
     botoes.forEach((b, i) => {
       const qual = i ? 'faltam' : 'tenho', texto = `${i ? 'Faltam' : 'Já tenho'} em ${r.nome}`, n = completa ? num(conta[qual]) : '';
       const [rotulo, numero] = b.children;
       if (rotulo.textContent !== texto) rotulo.textContent = texto;
       if (numero.textContent !== n) numero.textContent = n;
-      b.title = i ? `Só os personagens que você ainda não tem em ${r.nome}, mesmo que tenha em outra versão` : `Só os personagens que você já tem em ${r.nome}`;
+      b.title = i ? `Só os personagens que você ainda não tem em ${r.nome}, mesmo que tenha em outra versão. No fim, os que ninguém tem ainda` : `Só os personagens que você já tem em ${r.nome}`;
       b.setAttribute('aria-pressed', String(filtroRaras === qual));
     });
   };

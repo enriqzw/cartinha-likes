@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.32
-// @novidade     No Catálogo, "Já tenho" e "Faltam" mostram as cartas com a moldura da raridade escolhida.
+// @version      4.33
+// @novidade     No Catálogo, "Faltam" mostra também as cartas que ninguém tem ainda na raridade escolhida.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
