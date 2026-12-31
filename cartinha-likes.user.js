@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.30
-// @novidade     No menu do Tampermonkey, dá para desligar a extensão só na aba aberta.
+// @version      4.31
+// @novidade     No Catálogo, escolha uma obra e uma raridade (Natal, Holográfica...) para ver as que você já tem e as que faltam.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2615,6 +2615,12 @@
     .obra:has(.sentinela.clk-chamar){content-visibility:visible!important;contain:none!important}
     .catalogo-filtros>.clk-ordem{color:var(--marca)}
     .catalogo-filtros>.clk-ordem[hidden]{display:none}
+    /* Catálogo: "Já tenho" e "Faltam" na raridade escolhida */
+    .grade-cartas[data-clk-so-raras]>.vaga:not([data-clk-fica]){display:none}
+    /* com as cartas escondidas, o fim da lista ficaria sempre à vista e o jogo pediria uma página atrás da outra: fica longe até a vez dela (escondido não serve: mede 0, e o jogo acha que está na tela) */
+    .grade-cartas[data-clk-so-raras]~.sentinela:not(.clk-chamar){position:fixed;top:400vh;left:0;width:1px}
+    .clk-da-rara>b{font-weight:700;font-variant-numeric:tabular-nums}
+    .clk-da-rara>b:empty{display:none}
     /* ordem por mediana: "850 (12 vendas)" é a mediana e o número de vendas */
     /* embaixo da carta: as fileiras se afastam para caber, só enquanto a ordem está ligada */
     .grade-cartas[data-clk-mediana]{row-gap:80px;padding-bottom:68px}
@@ -4282,6 +4288,86 @@
       inverter.setAttribute('aria-pressed', String(!!o && o.inverso));
     }
   };
+  // ---------- Catálogo: quais eu já tenho e quais faltam numa raridade ----------
+  // Com uma obra e uma raridade especial escolhidas (Natal, Holográfica...), "Só os que me faltam" do jogo mostra apenas quem você não
+  // tem em versão nenhuma. Estes dois botões olham só a raridade: cada carta do Catálogo já vem dizendo se você tem o personagem
+  // nela (hasNat, hasHolo...), então nada é buscado para isso. Ligados, fazem o jogo carregar o resto da obra, como a ordem por corações.
+  let filtroRaras = ''; // '', 'tenho' ou 'faltam'
+  let relogioDasRaras = null;
+  const raraDoCatalogo = () => { // a ficha ligada, se há uma obra escolhida: { caixa, nome, campo }
+    const caixa = NO_CATALOGO.test(location.pathname) && document.querySelector('.tela > .filtros__fichas');
+    const obra = caixa && document.querySelector('.tela > .filtros .filtros__linha > .seletor.is-escolhida:nth-child(2)');
+    const ficha = obra && caixa.querySelector('.ficha[aria-pressed="true"]:not(.clk-da-rara)');
+    const nome = ficha ? ficha.textContent.replace(/[\d.]+\s*$/, '').trim() : '';
+    if (!RARAS[nome]) return null;
+    const chaveDela = RARAS[nome][1];
+    return { caixa: ficha.parentElement, nome, campo: 'has' + chaveDela[0].toUpperCase() + chaveDela.slice(1) };
+  };
+  const tirarRaras = () => {
+    filtroRaras = '';
+    if (relogioDasRaras) { clearInterval(relogioDasRaras); relogioDasRaras = null; if (!ordens.has('tela')) chamarMais(null); }
+    for (const b of document.querySelectorAll('.clk-da-rara')) b.remove();
+    for (const g of document.querySelectorAll('[data-clk-so-raras]')) g.removeAttribute('data-clk-so-raras');
+  };
+  const totalDoCatalogo = () => { // "Você tem 33 de 44 personagens" ou "Faltam 11 personagens"
+    const topo = (document.querySelector('.tela > .tela__topo') || {}).textContent || '';
+    const m = topo.match(/ de ([\d.]+) personage/) || topo.match(/Faltam? ([\d.]+) personage/);
+    return m ? Number(m[1].replace(/\D/g, '')) : 0;
+  };
+  // Traz o resto da obra, uma página a cada INTERVALO_ORDEM. Com a ordem por corações ligada, é ela que faz isso.
+  const baterRaras = () => {
+    if (desligadaAqui() || !raraDoCatalogo()) { tirarRaras(); return; }
+    if (document.hidden || ordens.has('tela')) return;
+    const { grade, fim } = partesDaLista('tela'), total = totalDoCatalogo();
+    const lendo = grade && fim && !(total && grade.querySelectorAll(':scope > .vaga').length >= total)
+      && pausaAte() <= Date.now() && vagasNoMinuto() > 0; // minuto cheio: tenta na batida seguinte
+    chamarMais(lendo ? fim : null, grade);
+  };
+  const examinarRaras = () => {
+    const r = raraDoCatalogo();
+    if (!r) { if (filtroRaras || document.querySelector('.clk-da-rara')) tirarRaras(); return; }
+    let botoes = [...r.caixa.querySelectorAll(':scope > .clk-da-rara')];
+    if (!botoes.length) {
+      botoes = ['tenho', 'faltam'].map((qual) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ficha clk-da-rara';
+        b.append(document.createElement('span'), document.createElement('b'));
+        b.addEventListener('click', () => {
+          filtroRaras = filtroRaras === qual ? '' : qual;
+          clearInterval(relogioDasRaras);
+          relogioDasRaras = filtroRaras ? setInterval(baterRaras, INTERVALO_ORDEM) : null;
+          if (filtroRaras) baterRaras(); else if (!ordens.has('tela')) chamarMais(null);
+          examinarRaras();
+        });
+        return b;
+      });
+    }
+    if (r.caixa.lastElementChild !== botoes[1]) r.caixa.append(...botoes); // as fichas do jogo mudam; as nossas ficam no fim
+    const { grade } = partesDaLista('tela'), vagas = grade ? [...grade.querySelectorAll(':scope > .vaga')] : [];
+    const conta = { tenho: 0, faltam: 0 };
+    for (const vaga of vagas) {
+      const carta = cartaDaVaga(vaga);
+      if (!carta) continue;
+      const qual = carta[r.campo] ? 'tenho' : 'faltam';
+      conta[qual]++;
+      vaga.toggleAttribute('data-clk-fica', qual === filtroRaras);
+    }
+    if (grade) grade.toggleAttribute('data-clk-so-raras', !!filtroRaras);
+    // O número só aparece com a obra inteira na tela: antes disso seria menor que o certo.
+    const total = totalDoCatalogo();
+    const completa = total > 0 && conta.tenho + conta.faltam >= total;
+    botoes.forEach((b, i) => {
+      const qual = i ? 'faltam' : 'tenho', texto = `${i ? 'Faltam' : 'Já tenho'} em ${r.nome}`, n = completa ? num(conta[qual]) : '';
+      const [rotulo, numero] = b.children;
+      if (rotulo.textContent !== texto) rotulo.textContent = texto;
+      if (numero.textContent !== n) numero.textContent = n;
+      b.title = i ? `Só os personagens que você ainda não tem em ${r.nome}, mesmo que tenha em outra versão` : `Só os personagens que você já tem em ${r.nome}`;
+      b.setAttribute('aria-pressed', String(filtroRaras === qual));
+    });
+  };
+  // Trocar de ficha pode não pôr carta nova na tela: confere depois do clique também.
+  document.addEventListener('click', (ev) => { if (ev.target.closest && ev.target.closest('.filtros__fichas')) agendar(); }, true);
   // Clicar no botão ligado desliga; clicar no outro troca de ordem.
   const alternarOrdem = (mediana) => {
     const o = ordens.get('tela');
@@ -5231,7 +5317,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarTipos(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarTipos(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -5261,6 +5347,7 @@
     examinarSalvos();
     examinarChat();
     examinarOrdem();
+    examinarRaras();
     for (const img of document.querySelectorAll(seletor)) {
       const k = chave(img.currentSrc || img.src);
       if (!k || vistos.get(img) === k) continue; // já tratada: a conferência mais barata vem primeiro

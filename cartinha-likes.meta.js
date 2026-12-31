@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.30
-// @novidade     No menu do Tampermonkey, dá para desligar a extensão só na aba aberta.
+// @version      4.31
+// @novidade     No Catálogo, escolha uma obra e uma raridade (Natal, Holográfica...) para ver as que você já tem e as que faltam.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
