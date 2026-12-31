@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.41
-// @novidade     Nova opção no menu: comparar os likes, a renda e as raridades de cada proposta nas Trocas.
+// @version      4.42
+// @novidade     Troca: mediana das cartas escolhidas à direita da janela (ligue no menu) e destaque nas propostas vantajosas.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -39,6 +39,7 @@
   // 13) (na aba Perfis salvos, não no menu) recados: guardar todos ou só os marcados
   // 12) a fita das Trocas abre a janela de nota ao salvar; desligada, o clique só salva (ou tira) a pessoa
   // 14) a animação de fundir cartas, uma ou por lote; desligada, vai direto para o resultado
+  // 17) a mediana das cartas escolhidas, à direita da janela de troca; começa desligada
   // 16) likes, renda e raridades de cada proposta em Trocas; começa desligada
   // 15) desligar o script só nesta aba, em qualquer tela; as outras abas continuam como estão
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
@@ -74,6 +75,8 @@
   const notaAoSalvar = () => gmLer('notaAoSalvar', true) !== false;
 
   const compararTrocas = () => gmLer('compararTrocas', false) === true;
+
+  const medianaNaTroca = () => gmLer('medianaNaTroca', false) === true;
 
   const propostasNaCarta = () => gmLer('propostasNaCarta', true) !== false;
 
@@ -195,6 +198,13 @@
       montarMenu();
       agendar();
     }));
+    menuIds.push(GM_registerMenuCommand(medianaNaTroca()
+      ? 'Mediana das cartas escolhidas, ao lado da troca ✓  (desligar)'
+      : 'Mediana das cartas escolhidas, ao lado da troca — desligado  (ligar)', () => {
+      gmGravar('medianaNaTroca', !medianaNaTroca());
+      montarMenu();
+      agendar();
+    }));
     menuIds.push(GM_registerMenuCommand(notaAoSalvar()
       ? 'Fita de salvar: abrir a janela de nota ✓  (só salvar direto)'
       : 'Fita de salvar: abrir a janela de nota — desligado  (ligar)', () => {
@@ -306,7 +316,7 @@
   // Telas (Catálogo, Coleção) onde a grade do jogo já mostra esses números; lá só as janelas (modais) ganham selo.
   const IGNORAR = [/^\/catalogo/, /^\/colecao/];
   // Partes de qualquer tela onde as cartas não ganham selo.
-  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-pilha, .clk-filtro, .clk-abertas, .clk-estilos, .clk-sugestoes, .busca-carta__item';
+  const SEM_SELO = '[class*="chaveiro"], .hall, .obras-novas, .clk-troca, .clk-pilha, .clk-filtro, .clk-abertas, .clk-medianas, .clk-estilos, .clk-sugestoes, .busca-carta__item';
   const TTL = 12 * 3600 * 1000;  // depois de 12 h, mostra o guardado e atualiza por trás
   const INTERVALO = 1500;        // no mínimo 1,5 s entre uma busca e outra do script
   const DEVAGAR = 5 * 60 * 1000;  // depois de uma pausa, fica este tempo com o dobro do intervalo
@@ -2551,6 +2561,8 @@
     .clk-diferencas b{font-size:15px;font-weight:800}
     .clk-diferencas b[data-tom=bom]{color:var(--ok)}
     .clk-diferencas b[data-tom=ruim]{color:var(--erro)}
+    /* mais likes e mais renda: contorno por sombra, que não muda o tamanho do cartão */
+    .proposta[data-clk-vantagem]{border-color:var(--ok);box-shadow:0 0 0 1px var(--ok),0 0 18px color-mix(in srgb,var(--ok) 45%,transparent)}
     .proposta__lado:has(>.clk-raridades){position:relative}
     .clk-raridades{position:absolute;right:5px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:5px;
       box-sizing:border-box;padding-left:4px;font-size:12.5px;font-weight:600;line-height:1.15;text-align:left}
@@ -2586,6 +2598,19 @@
     .clk-abertas{position:fixed;box-sizing:border-box;display:grid;gap:10px;align-content:start;overflow-y:auto;padding:16px;
       border:1px solid var(--linha-forte);border-radius:20px;background:var(--painel);color:var(--tinta);font-size:13px;cursor:default}
     .clk-abertas[hidden]{display:none}
+    /* Mediana das cartas escolhidas, ao lado da janela de troca */
+    .clk-medianas{position:fixed;box-sizing:border-box;display:grid;gap:14px;align-content:start;overflow-y:auto;padding:16px;
+      border:1px solid var(--linha-forte);border-radius:20px;background:var(--painel);color:var(--tinta);font-size:13px;cursor:default}
+    .clk-medianas[hidden]{display:none}
+    .clk-medianas h3{margin:0;font-size:15px;font-weight:700}
+    .clk-medianas section{display:grid;gap:5px;min-width:0}
+    .clk-medianas h4{display:flex;justify-content:space-between;gap:10px;margin:0;padding-bottom:6px;border-bottom:1px solid var(--linha);font-size:13px;font-weight:700}
+    .clk-medianas p{display:flex;align-items:center;gap:8px;margin:0}
+    .clk-medianas p>img{flex:none;box-sizing:border-box;width:21px;height:30px;border:1.5px solid var(--f2,var(--linha-forte));border-radius:4px;object-fit:cover}
+    .clk-medianas p>img+span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .clk-medianas .clk-raridade{flex:none;font-size:11.5px;font-weight:600}
+    .clk-medianas p>span:last-child{flex:none;display:flex;align-items:center;gap:6px;margin-left:auto}
+    .clk-medianas small{font-size:11.5px;color:var(--tinta-2)}
     /* outra janela aberta por cima da carta: o painel dela sairia por trás */
     .modal.detalhe:has(~.modal)>:is(.clk-abertas,.clk-lado){display:none}
     .clk-abertas h3{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0;font-size:15px;font-weight:700}
@@ -4819,6 +4844,7 @@
   // Painel à direita da janela de troca, da "Quem quer" e da carta aberta. As trocas rápidas (counter_only) ficam de fora: são só um
   // pedido, ninguém ofereceu carta. 1 busca por janela aberta, na primeira carta escolhida.
   const LARGURA_ABERTAS = 360, MINIMO_ABERTAS = 240, FOLGA_ABERTAS = 16;
+  const MINIMO_MEDIANAS = 200, TOPO_MEDIANAS = .41, ALTURA_MEDIANAS = .44; // da altura da janela
   const MINIMO_LADO = 110; // a carta de "Quem quer"
   const abertas = new WeakMap(); // .modal__caixa -> { trocas, buscando, falhouEm, el, desenho, caixas }
 
@@ -4838,7 +4864,7 @@
       for (const versao of [f, f.alternate]) { // o React guarda duas versões, e a do elemento pode ser a antiga
         for (let h = versao && versao.memoizedState, i = 0; h && typeof h === 'object' && 'next' in h && i < 80; h = h.next, i++) {
           const m = h.memoizedState;
-          if (Object.prototype.toString.call(m) === '[object Map]' && m.size === total && ids.every((id) => m.has(id))) return [...m.keys()];
+          if (Object.prototype.toString.call(m) === '[object Map]' && m.size === total && ids.every((id) => m.has(id))) return m;
         }
       }
     }
@@ -4853,8 +4879,85 @@
     const escondidas = mais ? Number((/^\s*\+\s*(\d+)/.exec(mais.textContent) || [])[1]) : 0;
     const ids = vistas.map((v) => v.id);
     const todas = escondidas && ids.every(Boolean) && ladoInteiro(lado, ids, ids.length + escondidas);
-    return todas ? todas.map((id) => ({ id, foto: null, minha: i === 0 })) : vistas;
+    return todas ? [...todas.keys()].map((id) => ({ id, foto: null, minha: i === 0 })) : vistas;
   });
+  // ---------- mediana das cartas escolhidas ----------
+  // Ao lado da janela de troca, na metade de baixo: a mediana do Leilão da versão de cada carta, e a soma de cada lado. Os números
+  // são os do arquivo do dia, sem busca. Vale qualquer número de vendas, que vai escrito ao lado.
+  // A foto: a que já está na tela, no resumo da troca; a das cartas escondidas no "+6" sai dos dados da carta.
+  const FOTO_DA_RARA = { christmas: ['fotoNatal'], holographic: ['fotoHoloThumb', 'fotoHolo'], inverted: ['fotoCorrompidaThumb', 'fotoCorrompida'], pixel: ['fotoPixeladaThumb', 'fotoPixelada'] };
+  const fotoDaCarta = (c) => (FOTO_DA_RARA[c.variant] || []).map((x) => c[x]).find(Boolean) || (c.thumbs || [])[0] || (c.images || [])[0] || '';
+  const cartasDoLado = (lado) => {
+    const botoes = [...lado.querySelectorAll('.resumo-troca__carta')], vistas = botoes.map(cartaDaOpcao).filter(Boolean);
+    const fotos = new Map(botoes.map((x) => [cartaDaOpcao(x), x.querySelector('img')]).filter(([c, img]) => c && img).map(([c, img]) => [c.characterId + '|' + versaoNaTela(c), img.src]));
+    const mais = lado.querySelector('.resumo-troca__mais');
+    const escondidas = mais ? Number((/^\s*\+\s*(\d+)/.exec(mais.textContent) || [])[1]) || 0 : 0;
+    if (!escondidas) return { cartas: vistas, fora: 0, fotos };
+    const ids = botoes.map(codigoDaCopia), todas = ids.every(Boolean) && ladoInteiro(lado, ids, ids.length + escondidas);
+    const cartas = todas ? [...todas.values()].filter((c) => c && c.characterId) : [];
+    return cartas.length === ids.length + escondidas ? { cartas, fora: 0, fotos } : { cartas: vistas, fora: escondidas, fotos };
+  };
+  const ladoDasMedianas = (rotulo, { cartas, fora, fotos }) => {
+    const el = document.createElement('section'), topo = document.createElement('h4');
+    const rs = cartas.map((c) => medianas.get(c.characterId + '|' + versaoNaTela(c)));
+    const semNumero = rs.filter((r) => !r).length + fora;
+    topo.append(...spans(rotulo, ''));
+    topo.lastChild.innerHTML = semNumero === cartas.length + fora ? '' : selinhos(rs.reduce((n, r) => n + (r ? r.mediana : 0), 0));
+    el.append(topo, ...cartas.map((c, i) => {
+      const linha = document.createElement('p'), r = rs[i];
+      const versao = versaoNaTela(c), nivel = Number(versao.split('|')[1]), tipo = tipoDaVersao(versao), deNivel = versao.startsWith('normal|'), classe = 'tcg-lvl-' + (deNivel ? nivel : tipo);
+      const foto = document.createElement('img'), raridade = document.createElement('span'), ponto = document.createElement('i');
+      foto.src = fotos.get(c.characterId + '|' + versao) || fotoDaCarta(c);
+      foto.alt = '';
+      foto.className = classe;
+      raridade.className = 'clk-raridade ' + classe;
+      ponto.className = 'ficha__ponto ' + classe;
+      raridade.append(ponto, ...spans(deNivel ? `Nível ${ROMANOS[nivel - 1] || nivel}${c.foil ? ' foil' : ''}` : nomeDaVersao(versao)));
+      linha.append(foto, ...spans(c.nome, ''));
+      linha.lastChild.before(raridade);
+      linha.title = c.nome + (c.serieNome ? ' · ' + c.serieNome : '');
+      linha.lastChild.innerHTML = r ? `${selinhos(r.mediana)}<small>${plural(r.n, 'venda', 'vendas')}</small>` : '<small>sem vendas</small>';
+      return linha;
+    }));
+    if (semNumero) {
+      const nota = document.createElement('small');
+      nota.textContent = fora ? `A soma não conta ${plural(semNumero, 'carta', 'cartas')}` : `Sem vendas, fora da soma: ${plural(semNumero, 'carta', 'cartas')}`;
+      el.append(nota);
+    }
+    return el;
+  };
+  const examinarMedianaNaTroca = () => {
+    const ligada = medianaNaTroca();
+    if (!ligada) { for (const el of document.querySelectorAll('.clk-medianas')) el.remove(); return; }
+    for (const caixa of document.querySelectorAll('.modal__caixa')) {
+      if (!caixa.querySelector('.resumo-troca')) continue;
+      if (Date.now() - medianasEm > RELER_MEDIANAS) lerMedianas().then(agendar, (e) => console.warn(e));
+      let el = caixa.parentElement.querySelector(':scope > .clk-medianas');
+      const lados = [...caixa.querySelectorAll('.resumo-troca__lado')].slice(0, 2)
+        .map((lado, i) => [i ? 'Você pede' : 'Você dá', cartasDoLado(lado)]).filter(([, l]) => l.cartas.length);
+      if (!lados.length || !medianas.size) { if (el) { el.remove(); posicionarAbertas(); } continue; }
+      const titulo = document.createElement('h3');
+      titulo.textContent = 'Mediana no Leilão';
+      titulo.title = `Últimos ${DIAS_VENDAS} dias, só leilões por selinhos`;
+      const novos = [titulo, ...lados.map(([rotulo, l]) => ladoDasMedianas(rotulo, l))];
+      const desenho = novos.map((x) => x.outerHTML).join('');
+      if (el && el.dataset.desenho === desenho) continue;
+      if (!el) {
+        el = document.createElement('aside');
+        el.className = 'clk-medianas';
+        el.setAttribute('aria-label', 'Mediana das cartas escolhidas');
+        // o fundo da janela fecha a troca ao ser clicado: o clique no painel não pode chegar nele
+        for (const tipo of ['pointerdown', 'mousedown', 'click']) el.addEventListener(tipo, (ev) => ev.stopPropagation());
+        caixa.parentElement.appendChild(el); // no fim, para não atrapalhar o React
+        tamanhoDaJanela.observe(caixa);
+      }
+      const rolagem = el.scrollTop;
+      el.dataset.desenho = desenho;
+      el.replaceChildren(...novos);
+      el.scrollTop = rolagem;
+      posicionarAbertas();
+    }
+  };
   // Carta que vai direto para trás do "+6" só muda o número do botão, e o observador da página não vê texto mudando.
   for (const tipo of ['click', 'keyup']) {
     document.addEventListener(tipo, (ev) => {
@@ -5019,13 +5122,21 @@
     return { left, top, right: left + caixa.offsetWidth, width: caixa.offsetWidth, height: caixa.offsetHeight };
   };
   const posicionarAbertas = () => {
+    for (const el of document.querySelectorAll('.clk-medianas')) {
+      const caixa = el.parentElement.querySelector(':scope > .modal__caixa');
+      if (!caixa) continue;
+      const r = lugarDaJanela(caixa), cabe = document.documentElement.clientWidth - r.right - FOLGA_ABERTAS * 2;
+      el.hidden = cabe < MINIMO_MEDIANAS;
+      el.style.cssText = `left:${r.right + FOLGA_ABERTAS}px;top:${r.top + r.height * TOPO_MEDIANAS}px;width:${Math.min(cabe, LARGURA_ABERTAS)}px;max-height:${r.height * ALTURA_MEDIANAS}px`;
+    }
     for (const el of document.querySelectorAll('.clk-abertas')) {
       const caixa = el.parentElement.querySelector(':scope > .modal__caixa');
       if (!caixa) continue;
       const r = lugarDaJanela(caixa);
       const cabe = document.documentElement.clientWidth - r.right - FOLGA_ABERTAS * 2;
       el.hidden = cabe < MINIMO_ABERTAS; // janela estreita: sem lugar ao lado
-      el.style.cssText = `left:${r.right + FOLGA_ABERTAS}px;top:${r.top}px;width:${Math.min(cabe, LARGURA_ABERTAS)}px;max-height:${r.height}px`;
+      const comMedianas = el.parentElement.querySelector(':scope > .clk-medianas:not([hidden])'); // as propostas ficam só em cima
+      el.style.cssText = `left:${r.right + FOLGA_ABERTAS}px;top:${r.top}px;width:${Math.min(cabe, LARGURA_ABERTAS)}px;max-height:${comMedianas ? r.height * TOPO_MEDIANAS - FOLGA_ABERTAS : r.height}px`;
     }
     for (const b of document.querySelectorAll('.clk-ver-previews')) { // sem lugar à esquerda, o botão não teria o que mostrar
       const caixa = b.closest('.modal__caixa');
@@ -5065,7 +5176,7 @@
   addEventListener('resize', posicionarAbertas);
   const tamanhoDaJanela = new ResizeObserver(posicionarAbertas);
 
-  const tirarAbertas = () => { for (const el of document.querySelectorAll('.clk-abertas, .clk-lado, .clk-ver-previews')) el.remove(); };
+  const tirarAbertas = () => { for (const el of document.querySelectorAll('.clk-abertas, .clk-medianas, .clk-lado, .clk-ver-previews')) el.remove(); };
   const trocasDaLista = (d) => [
     ...(d.sent || []).map((t) => ({ ...t, minha: true, dou: t.offered_cards || [], recebo: t.wanted_cards || [] })),
     ...(d.received || []).map((t) => ({ ...t, minha: false, dou: t.wanted_cards || [], recebo: t.offered_cards || [] })),
@@ -5724,6 +5835,7 @@
     examinarTipos();
     alargarQuemQuer();
     examinarAbertas();
+    examinarMedianaNaTroca();
     examinarLado();
     examinarEmTroca();
     examinarVsf();
@@ -6609,6 +6721,7 @@
   const tirarDiferencas = () => {
     for (const el of document.querySelectorAll('.clk-diferencas')) el.remove();
     for (const el of document.querySelectorAll('.clk-raridades')) tirarRaridades(el);
+    for (const el of document.querySelectorAll('[data-clk-vantagem]')) el.removeAttribute('data-clk-vantagem');
   };
   const examinarDiferencas = () => {
     if (!compararTrocas()) { tirarDiferencas(); return; }
@@ -6620,6 +6733,7 @@
       let el = cartao.querySelector(':scope > .clk-diferencas');
       if (!da.length || !recebe.length || lados.length !== 2) { // Troca rápida só tem um lado: não há o que comparar
         if (el) el.remove();
+        cartao.removeAttribute('data-clk-vantagem');
         for (const x of cartao.querySelectorAll('.clk-raridades')) tirarRaridades(x);
         continue;
       }
@@ -6627,6 +6741,7 @@
       const por = (nome, antes, depois) => { if (Number.isFinite(antes) && Number.isFinite(depois)) pilulas.push({ nome, antes, depois, dif: depois - antes }); };
       por('Likes', likesDoLado(da), likesDoLado(recebe));
       por('Renda', t.valorDa, t.valorRecebe);
+      cartao.toggleAttribute('data-clk-vantagem', pilulas.length === 2 && pilulas.every((x) => x.dif > 0)); // ganha nos dois: destaque em volta
       if (!el) { el = document.createElement('div'); el.className = 'clk-diferencas'; }
       if (mesa.nextElementSibling !== el) mesa.after(el);
       const html = pilulas.map(({ nome, antes, depois, dif }) => `<span class="pilula" title="${nome}: você dá ${num(antes)} e recebe ${num(depois)}">`
