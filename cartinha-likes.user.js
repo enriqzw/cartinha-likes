@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.29
-// @novidade     Menos recusas do site: a extensão respeita o limite novo de buscas.
+// @version      4.30
+// @novidade     No menu do Tampermonkey, dá para desligar a extensão só na aba aberta.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -37,6 +37,7 @@
   // 13) (na aba Perfis salvos, não no menu) recados: guardar todos ou só os marcados
   // 12) a fita das Trocas abre a janela de nota ao salvar; desligada, o clique só salva (ou tira) a pessoa
   // 14) a animação de fundir cartas, uma ou por lote; desligada, vai direto para o resultado
+  // 15) desligar o script só nesta aba, em qualquer tela; as outras abas continuam como estão
   // Além delas, "Procurar atualização" consulta o GitHub na hora.
   const temMenu = typeof GM_registerMenuCommand === 'function';
   const gmLer = (nome, padrao) => {
@@ -48,7 +49,11 @@
   const desligadas = new Set(gmLer('telasDesligadas', []));
   // A "tela" é o primeiro pedaço do endereço: /trocas, /desejos, /jogadores...
   const telaAtual = () => '/' + (location.pathname.split('/')[1] || '');
-  const desligadaAqui = () => desligadas.has(telaAtual());
+  // Só esta aba: fica no sessionStorage, que é de cada aba. Continua desligada ao recarregar e volta a ligar quando a aba fecha.
+  const ABA_DESLIGADA = 'clk-aba-desligada';
+  let abaDesligada = false;
+  try { abaDesligada = sessionStorage.getItem(ABA_DESLIGADA) === '1'; } catch {}
+  const desligadaAqui = () => abaDesligada || desligadas.has(telaAtual());
 
   // Lê sempre do Tampermonkey: desligar numa aba vale na hora para as outras.
   const seloNaTroca = () => gmLer('seloNaTroca', true) !== false;
@@ -126,6 +131,7 @@
   ], novidade);
   // Primeira vez que esta versão roda: conta o que ela trouxe. Quem vem da 3.49 ou de antes só vê a frase aqui.
   const contarNovidade = () => {
+    if (abaDesligada) return;
     const novidade = typeof GM_info !== 'undefined' && novidadeDe(GM_info.scriptMetaStr);
     if (!VERSAO || gmLer('versaoVista', '') === VERSAO) return;
     gmGravar('versaoVista', VERSAO);
@@ -149,13 +155,24 @@
     }
   };
   // Aba escondida não consulta; ao voltar para ela, consulta se já passou 1 h.
-  const checarVersao = () => { if (!document.hidden && Date.now() - checouEm >= CHECAGEM) procurarVersao(false); };
+  const checarVersao = () => { if (!abaDesligada && !document.hidden && Date.now() - checouEm >= CHECAGEM) procurarVersao(false); };
 
   let menuIds = [];
   const montarMenu = () => {
     if (!temMenu) return;
     if (typeof GM_unregisterMenuCommand === 'function') for (const id of menuIds) GM_unregisterMenuCommand(id);
     menuIds = [];
+    if (abaDesligada) { // as outras opções não fazem nada aqui
+      menuIds.push(GM_registerMenuCommand('Ligar nesta aba  — está desligada', () => {
+        try { sessionStorage.removeItem(ABA_DESLIGADA); } catch {}
+        abaDesligada = false;
+        ultimaTela = ''; // refaz o menu e o que depende da tela
+        aplicarLigaDesliga();
+        examinar();
+        contarNovidade();
+      }));
+      return;
+    }
     // O menu do Tampermonkey não tem grupos: o título é um item que não faz nada e nem fecha o menu.
     const grupo = (nome) => menuIds.push(GM_registerMenuCommand(`━━  ${nome}  ━━`, () => {}, { autoClose: false }));
     // Em cada grupo, da mais nova para a mais antiga: opção nova entra sempre no topo do grupo dela.
@@ -242,6 +259,10 @@
       aplicarSeloNaTroca();
     }));
     grupo('GERAL');
+    menuIds.push(GM_registerMenuCommand('Desligar só nesta aba  (recarrega a página)', () => {
+      try { sessionStorage.setItem(ABA_DESLIGADA, '1'); } catch { return; }
+      location.reload(); // recarregada, a aba não fica com nada do script na tela
+    }));
     menuIds.push(GM_registerMenuCommand(animacaoDeFundir()
       ? 'Animação de fundir cartas ✓  (desligar)'
       : 'Animação de fundir cartas — desligada  (ligar)', () => {
@@ -3875,7 +3896,7 @@
   // Procura o arquivo do dia ao abrir o site e avisa uma vez quando chega um novo. Aba escondida não procura.
   let procurandoMedianas = false;
   const procurarMedianas = async () => {
-    if (document.hidden || procurandoMedianas) return;
+    if (abaDesligada || document.hidden || procurandoMedianas) return;
     procurandoMedianas = true;
     try {
       const antes = await doBanco('#medianas');
@@ -5288,7 +5309,7 @@
       if (!desligadaAqui() && document.querySelector('.busca-carta__item')) { porCss(); examinarBusca(); }
       // idem: a "Quem quer" já abre larga, em vez de crescer depois
       if (ms.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && (n.matches('.modal') || n.querySelector('.modal'))))) {
-        porCss();
+        if (!desligadaAqui()) porCss();
         if (!desligadaAqui()) try { examinarTipos(); } catch (e) { console.warn(e); }
         alargarQuemQuer();
         // os painéis dos lados entram junto com a janela, na mesma imagem da tela
