@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.51
-// @novidade     Passe o mouse no ✓ de uma carta para ver em que nível e raridades você a tem. O saldo de likes foi corrigido no Propor novamente.
+// @version      4.52
+// @novidade     O aviso de proposta recusada ficou vermelho, com um X.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -33,8 +33,6 @@
   // 6) avisos enxutos: a pilha com cada aviso em duas linhas, que abre no completo com o mouse em cima; começa desligada
   // 7) propostas em aberto ao lado da janela da carta aberta
   // 8) "Quem quer" larga, com 2 pessoas por linha; começa desligada
-  // 9) os estilos da carta à esquerda da carta aberta e da "Quem tem"; desligada, a "Quem tem" mostra só o do filtro ligado
-  // 10) os previews: tudo o que aparece à esquerda da carta aberta, da "Quem tem" e da "Quem quer"; desligada, a 9 nem aparece
   // 11) aviso de Troca rápida recusada; começa desligada (o aviso não aparece)
   // 13) (na aba Perfis salvos, não no menu) recados: guardar todos ou só os marcados
   // 12) a fita das Trocas abre a janela de nota ao salvar; desligada, o clique só salva (ou tira) a pessoa
@@ -63,10 +61,6 @@
   const seloNaTroca = () => gmLer('seloNaTroca', true) !== false;
 
   const atalhoTroca = () => gmLer('atalhoTroca', true) !== false;
-
-  const previews = () => gmLer('previews', true) !== false;
-
-  const todosOsEstilos = () => gmLer('todosOsEstilos', true) !== false;
 
   const quemQuerLarga = () => gmLer('quemQuerLarga', false) === true;
 
@@ -212,20 +206,6 @@
       montarMenu();
       agendar();
     }));
-    menuIds.push(GM_registerMenuCommand(previews()
-      ? 'Previews das cartas do lado esquerdo ✓  (desligar)'
-      : 'Previews das cartas do lado esquerdo — desligado  (ligar)', () => {
-      gmGravar('previews', !previews());
-      montarMenu();
-      agendar();
-    }));
-    if (previews()) menuIds.push(GM_registerMenuCommand(todosOsEstilos()
-      ? 'Estilos da carta à esquerda (carta aberta e Quem tem) ✓  (desligar)'
-      : 'Estilos da carta à esquerda (carta aberta e Quem tem) — desligado  (ligar)', () => {
-      gmGravar('todosOsEstilos', !todosOsEstilos());
-      montarMenu();
-      agendar();
-    }));
     menuIds.push(GM_registerMenuCommand(quemQuerLarga()
       ? 'Quem quer: 2 perfis por linha ✓  (desligar)'
       : 'Quem quer: 2 perfis por linha — desligado  (ligar)', () => {
@@ -306,7 +286,8 @@
       montarMenu();
       aplicarLigaDesliga();
     }));
-    menuIds.push(GM_registerMenuCommand('Ver recusas do site', () => mostrarRecusas()));
+    // só quando há o que ver: serve para entender números que sumiram, e quase nunca é preciso
+    if (recusasDoDia().length) menuIds.push(GM_registerMenuCommand('Ver recusas do site', () => mostrarRecusas()));
     if (VERSAO) menuIds.push(GM_registerMenuCommand(`Procurar atualização  (instalada: ${VERSAO})`, () => procurarVersao(true)));
   };
 
@@ -696,19 +677,22 @@
     // troca o valor do nó de texto, sem criar nós: assim não dispara o examinar
     for (const m of marcas) if (m.firstChild && m.firstChild.data !== texto) m.firstChild.data = texto;
   }, 1000);
-  // Diário das recusas: as últimas 50, só neste navegador. Aparece em "Ver recusas do site", no menu.
+  // Diário das recusas: as últimas 50, só neste navegador. Aparece em "Ver recusas do site", no menu, se houve alguma nas últimas 24 h.
   const RECUSAS = 'clk-recusas';
   const lerRecusas = () => {
     try { const l = JSON.parse(localStorage.getItem(RECUSAS) || '[]'); return Array.isArray(l) ? l : []; } catch { return []; }
   };
+  const recusasDoDia = () => lerRecusas().filter((x) => Date.now() - x.em < 24 * 3600 * 1000);
   const anotarRecusa = (quem, busca, pediu) => {
+    const primeira = !recusasDoDia().length;
     const nova = { em: Date.now(), quem, tela: location.pathname, busca: String(busca).replace(DA_API, ''), pediu, versao: VERSAO };
     try { localStorage.setItem(RECUSAS, JSON.stringify([...lerRecusas(), nova].slice(-50))); } catch {}
+    if (primeira) montarMenu(); // a opção entra no menu na hora
   };
   function mostrarRecusas() {
     const l = lerRecusas();
     if (!l.length) { mostrarAviso('Nenhuma recusa do site registrada até agora.'); return; }
-    const hoje = l.filter((x) => Date.now() - x.em < 24 * 3600 * 1000).length;
+    const hoje = recusasDoDia().length;
     alert(`Recusas do site: ${hoje} nas últimas 24 h, ${l.length} guardadas. As 10 mais recentes:\n\n`
       + l.slice(-10).reverse().map((x) => `${new Date(x.em).toLocaleString('pt-BR')} · ${x.quem} · na tela ${x.tela}\n${x.busca}\n`
         + (x.pediu ? `o site pediu ${x.pediu} s` : 'o site não disse quanto esperar')).join('\n\n'));
@@ -1794,6 +1778,15 @@
   };
   // O jogo apaga o aviso dele no tempo dele, com o mouse em cima ou não. Por isso o original fica invisível no lugar
   // (os números continuam sendo postos nele) e a pilha mostra uma cópia, refeita a cada mudança.
+  // Você recusou ("Proposta recusada.", "3 Trocas rápidas recusadas."): o jogo mostra com o "i" verde; na cópia, X e texto vermelhos.
+  const RECUSEI = /^(?:Proposta recusada|\d[\d.]* Trocas? rápidas? recusadas?)\.$/;
+  const pintarRecusa = (aviso) => {
+    const icone = aviso.querySelector(':scope > .icone'), frase = aviso.querySelector(':scope > span');
+    if (!icone || !frase || !RECUSEI.test(frase.textContent.trim())) return aviso;
+    aviso.setAttribute('data-clk-recusa', '');
+    icone.innerHTML = '<circle cx="12" cy="12" r="9"></circle><path d="M9 9l6 6M15 9l-6 6"></path>';
+    return aviso;
+  };
   const espelhados = new WeakSet();
   const espelharAvisos = () => {
     for (const el of document.querySelectorAll('.avisos > .aviso')) {
@@ -1810,12 +1803,12 @@
       let t = null, copia = null;
       const atualizar = () => {
         if (el.hasAttribute('data-clk-espera')) return; // segurado até ter os números
-        const nova = el.cloneNode(true);
+        const nova = pintarRecusa(el.cloneNode(true));
         if (copia && nova.isEqualNode(copia)) return;
         const nome = ler('.clk-aviso-dados>strong');
         const naTira = titulo ? titulo + (nome ? ' · ' + nome : '') : el.textContent.trim();
         if (!t) {
-          t = pilha.mostrar(nova, { mini: enxugar(el), titulo: naTira, tempo: botaoIr ? 9000 : 5000, peso: erro || /^Cobriram/.test(titulo) ? 1 : 0 });
+          t = pilha.mostrar(nova, { mini: enxugar(nova), titulo: naTira, tempo: botaoIr ? 9000 : 5000, peso: erro || /^Cobriram/.test(titulo) ? 1 : 0 });
           t.origem = el;
           t.erro = erro;
           t.aoDispensar = fecharOriginal;
@@ -1829,7 +1822,7 @@
           });
         } else {
           copia.replaceWith(nova);
-          t.mini.replaceChildren(enxugar(el));
+          t.mini.replaceChildren(enxugar(nova));
           t.tira.textContent = naTira;
         }
         copia = nova;
@@ -2563,6 +2556,7 @@
     .clk-pilha__item[data-estado="atras"] .clk-pilha__tira{opacity:1}
     .clk-pilha .aviso{background:none;border-color:transparent;box-shadow:none;animation:none}
     @media (prefers-reduced-motion:reduce){html .clk-pilha.clk-pilha{transition:none}.clk-pilha__item,.clk-pilha__item[data-saindo]{transition:opacity 200ms ease}}
+    .clk-pilha .aviso[data-clk-recusa]>:is(.icone,span){color:var(--erro)}
     /* Avisos enxutos (opção do menu) */
     .clk-pilha__mini{display:none}
     html[data-clk-enxuta] .clk-pilha{--clk-cheia:min(440px,calc(100vw - 32px));--clk-mini:min(360px,calc(100vw - 32px));transition:width 420ms var(--clk-mola),margin-left 420ms var(--clk-mola)}
@@ -2791,16 +2785,17 @@
       border:1px solid var(--linha-forte);border-radius:20px;background:var(--painel);color:var(--tinta);font-size:13px;cursor:default}
     .clk-abertas[hidden]{display:none}
     /* Mediana das cartas escolhidas, ao lado da janela de troca */
-    .clk-medianas{position:fixed;box-sizing:border-box;display:grid;gap:14px;align-content:start;overflow-y:auto;padding:16px;
+    .clk-medianas{position:fixed;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-content:start;overflow:hidden auto;padding:16px;
       border:1px solid var(--linha-forte);border-radius:20px;background:var(--painel);color:var(--tinta);font-size:13px;cursor:default}
     .clk-medianas[hidden]{display:none}
     .clk-medianas h3{margin:0;font-size:15px;font-weight:700}
-    .clk-medianas section{display:grid;gap:5px;min-width:0}
+    .clk-medianas section{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;min-width:0} /* a linha nunca passa da largura: o nome encolhe */
     .clk-medianas h4{display:flex;justify-content:space-between;gap:10px;margin:0;padding-bottom:6px;border-bottom:1px solid var(--linha);font-size:13px;font-weight:700}
     .clk-medianas p{display:flex;align-items:center;gap:8px;margin:0}
     .clk-medianas p>img{flex:none;box-sizing:border-box;width:21px;height:30px;border:1.5px solid var(--f2,var(--linha-forte));border-radius:4px;object-fit:cover}
-    .clk-medianas p>img+span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .clk-medianas .clk-raridade{flex:none;font-size:11.5px;font-weight:600}
+    .clk-medianas p>img+span{flex:0 1000 auto;min-width:56px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .clk-medianas .clk-raridade{flex:0 1 auto;min-width:0;font-size:11.5px;font-weight:600}
+    .clk-medianas .clk-raridade>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .clk-medianas p>span:last-child{flex:none;display:flex;align-items:center;gap:6px;margin-left:auto}
     .clk-medianas small{font-size:11.5px;color:var(--tinta-2)}
     /* outra janela aberta por cima da carta: o painel dela sairia por trás */
@@ -5761,7 +5756,7 @@
   };
   // Ao apertar o botão do mouse numa carta, as fotos já guardadas vêm do banco: quando a janela abre, estão na mão. Sem busca.
   document.addEventListener('pointerdown', (ev) => {
-    const vaga = !desligadaAqui() && previews() && ev.target.closest && ev.target.closest('.vaga');
+    const vaga = !desligadaAqui() && ev.target.closest && ev.target.closest('.vaga');
     const cid = vaga && (cartaDaVaga(vaga) || {}).characterId;
     if (!cid || fotosEmDia(fotosPorPersonagem.get(cid)) || fotosSemBanco.has(cid)) return;
     doBanco('#fotos:' + cid).then((p) => { if (fotosEmDia(p) && !fotosEmDia(fotosPorPersonagem.get(cid))) fotosPorPersonagem.set(cid, p); });
@@ -5934,7 +5929,7 @@
   };
   const examinarEstilos = (caixa) => {
     let lado = caixa.parentElement.querySelector(':scope > .clk-lado');
-    const carta = todosOsEstilos() && cartaNoReact(caixa);
+    const carta = cartaNoReact(caixa);
     const grande = carta && caixa.querySelector('.carta--destaque');
     const foto = grande && grande.querySelector('.tcg-card__img--a');
     const id = foto && String(carta.id || carta.characterId) + '|' + chave(foto.src);
@@ -5969,7 +5964,6 @@
   };
   function examinarLado() {
     if (desligadaAqui()) return;
-    if (!previews()) { for (const el of document.querySelectorAll('.clk-lado, .clk-ver-previews')) el.remove(); return; }
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
       if (caixa.parentElement.matches('.detalhe')) { examinarEstilos(caixa); continue; }
       let lado = caixa.parentElement.querySelector(':scope > .clk-lado');
@@ -5985,28 +5979,27 @@
         seguirMouse(grande);
       }
       // Todos os estilos, pequenos, embaixo; o do filtro ligado toma o lugar da carta escolhida, no espaço maior.
-      // Com a opção desligada, só o do filtro, grande, embaixo da carta escolhida.
-      const fichas = fichasDeEstilo(caixa), todos = todosOsEstilos(), escolhida = lado.firstElementChild;
+      const fichas = fichasDeEstilo(caixa), escolhida = lado.firstElementChild;
       const doFiltro = fichas.find(ligada);
       const personagem = fichas.length ? fotosDoPersonagem(carta.characterId || carta.id, () => caixa.isConnected) : null;
       const comFotos = personagem && typeof personagem === 'object' ? personagem : null;
-      const lista = todos ? fichas.map((x) => x.nome).join('|') + (comFotos ? '|fotos' : '') : '';
+      const lista = fichas.map((x) => x.nome).join('|') + (comFotos ? '|fotos' : '');
       if ((lado.dataset.estilos || '') !== lista) {
         lado.dataset.estilos = lista;
         lado.querySelector(':scope > .clk-paleta')?.remove();
-        const minis = todos && miniaturas(fichas.map((x) => x.nome), escolhida, (nome) => {
+        const minis = miniaturas(fichas.map((x) => x.nome), escolhida, (nome) => {
           const x = fichasDeEstilo(caixa).find((y) => y.nome === nome); // clicar aqui é clicar no botão do filtro do jogo
           if (x) x.b.click();
         }, comFotos);
         if (minis) lado.append(minis);
       }
-      const destaque = doFiltro ? (todos ? 'no lugar|' : 'embaixo|') + doFiltro.nome + (comFotos ? '|fotos' : '') : '';
+      const destaque = doFiltro ? doFiltro.nome + (comFotos ? '|fotos' : '') : '';
       if (lado.dataset.destaque !== destaque) {
         lado.dataset.destaque = destaque;
         lado.querySelector(':scope > .clk-destaque')?.remove();
-        const outra = doFiltro && noEstilo(escolhida, doFiltro.nome, todos, true, comFotos);
+        const outra = doFiltro && noEstilo(escolhida, doFiltro.nome, true, true, comFotos);
         if (outra) { outra.classList.add('clk-destaque'); outra.hidden = false; escolhida.after(outra); }
-        escolhida.hidden = todos && !!outra;
+        escolhida.hidden = !!outra;
       }
       marcarEstilo(lado, doFiltro ? doFiltro.nome : '', personagem);
     }
