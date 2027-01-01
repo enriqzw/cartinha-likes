@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.54
-// @novidade     No Catálogo, com uma obra escolhida, cada carta mostra quantas você tem de cada nível e raridade.
+// @version      4.55
+// @novidade     Em "Quem tem", escolha um nível ou raridade e veja quantas pessoas estão abertas e fechadas para troca.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2519,6 +2519,11 @@
     /* "Quem tem": aviso enquanto a lista de quem quer a carta não chega inteira. Espera um pouco, para não piscar com a lista guardada */
     .modal__caixa[data-clk-lendo-desejos] .modal__sub::after{content:" · carregando desejos…";color:#ffb44d;animation:clk-surgir .2s .4s both}
     @keyframes clk-surgir{from{opacity:0}}
+    /* "Quem tem", com um tipo escolhido: quantas pessoas trocam a carta e quantas não */
+    .clk-trocam{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;font-size:14px;line-height:1.3;color:var(--tinta-2)}
+    .clk-trocam>span{display:inline-flex;align-items:center;gap:6px}
+    .clk-trocam>span::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--cor)}
+    .clk-trocam b{color:var(--tinta)}
     .donos__sinal--proposta.is-com-a-carta[data-clk-vazado]{background:var(--painel-2);color:var(--marca)} /* o contorno verde do jogo fica */
     /* Carta escolhida para a troca: no lugar do contorno e da marca do jogo, uma camada verde leve por cima da carta */
     /* Ao escolher cartas para a troca: o nome sobe, para não ficar atrás dos selinhos. A faixa de likes, medida pelo nome, sobe junto */
@@ -6133,7 +6138,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarMinhas(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarTrocam(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarMinhas(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -6153,6 +6158,7 @@
     examinarDesejos();
     examinarBusca();
     examinarQuemTemEQuer();
+    examinarTrocam();
     examinarSinais();
     examinarTipos();
     alargarQuemQuer();
@@ -6562,6 +6568,70 @@
         selo.setAttribute('aria-label', selo.title);
         direita.prepend(selo);
       }
+    }
+  };
+  // "Quem tem", com um tipo escolhido: quantas pessoas com ele estão abertas para troca. Vale a regra do "Só quem aceita trocar" do
+  // jogo: a pessoa troca com você e não travou a carta. O jogo só tem as pessoas já mostradas; a conta lê a lista toda, 1 busca a
+  // cada 100 pessoas, só depois que um tipo é escolhido. Os outros tipos da mesma carta saem da mesma lista.
+  const leiturasDeDonos = new Map(); // personagem -> { lendo, falhou }
+  const lerDonosParaContar = async (cid, precisa) => {
+    const antes = leiturasDeDonos.get(cid);
+    if (antes && (antes.lendo || Date.now() - antes.falhou < ESPERA_FALHA)) return;
+    const l = { lendo: true, falhou: 0 }, d = { em: Date.now(), total: 0, pronto: true, erro: '', mapa: new Map() };
+    leiturasDeDonos.set(cid, l);
+    try {
+      const guardada = await pegarCurto('donos', cid);
+      if (guardada) { donosDaCarta.set(cid, Object.assign(d, { em: guardada.em, total: guardada.total, mapa: guardada.mapa })); return; }
+      for (let pag = 0, paginas = 1; pag < paginas;) {
+        const res = await naFila([], async () => {
+          await esperarVez();
+          const n = !pag || siteReclamou() ? 1 : Math.max(1, Math.min(5, vagasNoMinuto(), paginas - pag));
+          return Promise.all(Array.from({ length: n }, (_, i) => api(`/catalog/${encodeURIComponent(cid)}/owners?offset=${(pag + i) * DONOS_POR_PAGINA}`, true)));
+        }, { precisa, nota: () => 10 }); // a pessoa acabou de pedir: passa na frente dos corações
+        if (res === 'pulado') return;
+        for (const r of res) for (const o of r.owners || []) d.mapa.set(o.user_id, o);
+        d.total = res[0].total || 0;
+        paginas = Math.min(Math.ceil(d.total / DONOS_POR_PAGINA), MAX_PAGINAS_DA_BUSCA);
+        pag += res.length;
+      }
+      donosDaCarta.set(cid, d);
+      guardarCurto('donos', cid, { em: d.em, total: d.total, mapa: d.mapa });
+    } catch (e) {
+      console.warn(e);
+      l.falhou = Date.now();
+      setTimeout(agendar, ESPERA_FALHA + 500);
+    } finally { l.lendo = false; agendar(); }
+  };
+  const contarTrocas = (donos, nome) => {
+    const rara = RARAS[nome], nivel = ROMANOS.indexOf(nome.slice(6)) + 1;
+    let abertas = 0, fechadas = 0;
+    for (const o of donos) {
+      if (!(o.versions || []).some((v) => { const [acabamento, n] = versaoSolta(v.finish, v.level).split('|'); return rara ? acabamento === rara[0] : acabamento === 'normal' && +n === nivel; })) continue;
+      if (o.locked || o.trades_with_viewer === false) fechadas++; else abertas++;
+    }
+    return { abertas, fechadas };
+  };
+  const tirarTrocam = () => { for (const x of document.querySelectorAll('.clk-trocam')) x.remove(); };
+  const examinarTrocam = () => {
+    for (const caixa of document.querySelectorAll('.modal__caixa')) {
+      const filtros = caixa.querySelector('.donos__filtros');
+      if (!filtros) continue;
+      const escolhido = () => (/^\s*Quem tem/.test(caixa.textContent) && fichasDeEstilo(caixa).find(ligada)) || null;
+      const tipo = escolhido(), carta = tipo && cartaNoReact(caixa), cid = carta && (carta.characterId || carta.id);
+      let linha = filtros.querySelector(':scope > .clk-trocam');
+      if (!cid) { if (linha) linha.remove(); continue; }
+      const d = donosDe({ cid }), pronto = d && d.pronto;
+      if (!pronto) lerDonosParaContar(cid, () => caixa.isConnected && !!escolhido());
+      const l = leiturasDeDonos.get(cid), t = pronto && contarTrocas(d.mapa.values(), tipo.nome);
+      const html = t ? `<span style="--cor:var(--marca)"><b>${t.abertas}</b>${t.abertas === 1 ? 'aberta' : 'abertas'} para troca</span>`
+        + `<span style="--cor:var(--erro)"><b>${t.fechadas}</b>${t.fechadas === 1 ? 'fechada' : 'fechadas'} para troca</span>`
+        : l && l.falhou ? 'Não deu para contar agora. Tentando de novo…' : 'Contando quem troca…';
+      if (!linha) { linha = document.createElement('p'); linha.className = 'clk-trocam'; filtros.append(linha); }
+      if (linha.dataset.html === tipo.nome + html) continue;
+      linha.dataset.html = tipo.nome + html;
+      linha.innerHTML = html;
+      linha.title = t ? `Pessoas que têm a carta em ${tipo.nome}. Fechada: travou a carta ou não aceita trocar com você.`
+        + (d.total > MAX_PAGINAS_DA_BUSCA * DONOS_POR_PAGINA ? ` Conta só os primeiros ${MAX_PAGINAS_DA_BUSCA * DONOS_POR_PAGINA} donos.` : '') : '';
     }
   };
   // O jogo enche de verde o sinal de troca de quem tem qualquer proposta em aberto com esta carta. Aqui ele só fica cheio se você
