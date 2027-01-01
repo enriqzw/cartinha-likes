@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.59
-// @novidade     Na Lista de desejos, o filtro "Só os que me faltam" deixa só os personagens que você ainda não tem.
+// @version      4.60
+// @novidade     Em "Quem tem", a nota que você escreveu sobre a pessoa aparece ao lado do nome dela.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -3064,6 +3064,11 @@
     .pessoa__texto:has(>.clk-salvar-troca){display:grid;grid-template-columns:minmax(0,max-content) minmax(28px,1fr);column-gap:4px}
     /* o que vem depois da fita. Não usar ":has(…)>:not(…)" aqui: vale para qualquer elemento, e o navegador reconferia a página toda a cada rolagem */
     .pessoa__texto>.clk-salvar-troca~*{grid-column:1/-1}
+    /* "Quem tem": a nota da pessoa ocupa só a sobra da linha, depois da fita. Não conta na largura, para não encurtar o nome */
+    .clk-nota-dono{flex:1 1 0;min-width:0;contain:inline-size;margin-left:-6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px;font-weight:500;line-height:20px;color:var(--tinta)}
+    .pessoa__texto:has(>.clk-nota-dono)>.pessoa__nome{grid-area:1/1}
+    .pessoa__texto:has(>.clk-nota-dono)>.clk-salvar-troca{grid-area:1/2}
+    .pessoa__texto>.clk-nota-dono.clk-nota-dono{grid-area:1/2;align-self:center;margin-left:28px}
     /* no Histórico não sobra largura: fica solta no vão do meio, encostada na pessoa, sem encurtar o nome */
     .troca-feita-item a.pessoa:has(>.clk-salvar-troca){position:relative}
     .troca-feita-item a.pessoa>.clk-salvar-troca{position:absolute;top:50%;left:calc(100% + 2px);margin:-14px 0 0}
@@ -7577,6 +7582,7 @@
       }
       el.remove();
       examinarNotas();
+      examinarSalvarNaQuemTem(); // a fita de lá também abre esta janela
     });
     topo.append(titulo, fechar);
     rodape.append(apagar, cancelar, salvarNota);
@@ -8032,21 +8038,32 @@
     if (b.getAttribute('aria-pressed') !== salvo) { b.setAttribute('aria-pressed', salvo); b.innerHTML = salvo === 'true' ? FITA_CHEIA : FITA; }
     if (b.title !== nome) { b.title = nome; b.setAttribute('aria-label', nome); }
   };
+  // Na "Quem tem", a nota da pessoa (a mesma dos Amigos e dos Perfis salvos) do lado da fita, numa linha só; inteira ao parar o mouse.
+  const pintarNotaDoDono = (item, fita, nota) => {
+    let el = item.querySelector('.clk-nota-dono');
+    if (!nota) { if (el) el.remove(); return; }
+    if (!el) el = criarEl('span', 'clk-nota-dono');
+    if (fita.nextSibling !== el) fita.after(el);
+    const texto = nota.replace(/\s+/g, ' ');
+    if (el.textContent !== texto) el.textContent = texto;
+    if (el.title !== nota) el.title = nota;
+  };
   const examinarSalvarNaQuemTem = () => {
-    let salvos = null;
+    let salvos = null, notas = null;
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
       if (!/^\s*Quem tem/.test(caixa.textContent)) continue;
       const eu = document.querySelector('.casca__eu .pessoa__apelido');
       for (const item of caixa.querySelectorAll('.donos > .donos__item')) {
         const p = donoDaLinha(item), nomeDela = item.querySelector('.donos__linha .pessoa__nome');
         let b = item.querySelector('.clk-salvar-troca');
-        if (!p || !p.apelido || !nomeDela || (eu && eu.textContent.trim() === '@' + p.apelido)) { if (b) b.remove(); continue; }
+        if (!p || !p.apelido || !nomeDela || (eu && eu.textContent.trim() === '@' + p.apelido)) { if (b) b.remove(); pintarNotaDoDono(item); continue; }
         if (!b) {
           b = criarFita(() => donoDaLinha(item));
           const linha = nomeDela.closest('.pessoa__linha');
           if (linha) linha.append(b); else nomeDela.after(b); // sem etiquetas, o nome fica solto
         }
         pintarFita(b, p, salvos || (salvos = lerSalvos()));
+        pintarNotaDoDono(item, b, (notas || (notas = lerNotas()))[p.id]);
       }
     }
   };
@@ -8124,7 +8141,7 @@
   };
   const tirarSalvos = () => {
     fecharSalvos();
-    for (const e of document.querySelectorAll('.clk-nav-salvos, .clk-salvar, .clk-nota-linha, .clk-salvar-troca, .clk-balao')) e.remove();
+    for (const e of document.querySelectorAll('.clk-nav-salvos, .clk-salvar, .clk-nota-linha, .clk-salvar-troca, .clk-nota-dono, .clk-balao')) e.remove();
   };
   // A nota embaixo do "Salvar perfil" (a mesma da aba): o botão guarda as duas coisas. Com o perfil já salvo, o que muda aqui se guarda sozinho.
   // Dentro da caixa, ✓ salva o perfil e a nota, e ✕ volta a nota ao que era antes de a pessoa mexer (mesmo que já tenha se guardado sozinha).
