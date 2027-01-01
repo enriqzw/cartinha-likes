@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.56
-// @novidade     Em "Quem tem", o botão "Sem foil" esconde quem só tem a carta em foil.
+// @version      4.57
+// @novidade     Figurinhas do recado: arraste os cantos de cima da caixa para aumentar e fixe quantas quiser.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2519,6 +2519,18 @@
     /* "Quem tem": aviso enquanto a lista de quem quer a carta não chega inteira. Espera um pouco, para não piscar com a lista guardada */
     .modal__caixa[data-clk-lendo-desejos] .modal__sub::after{content:" · carregando desejos…";color:#ffb44d;animation:clk-surgir .2s .4s both}
     @keyframes clk-surgir{from{opacity:0}}
+    /* Caixa das figurinhas do recado: a altura escolhida ao puxar os cantos, e as figurinhas na mesma proporção (56px em 128px, como no
+       jogo). O pé da janela não sai do lugar, então ela cresce para cima. Até 45% da tela, para a lista de cartas não sumir */
+    .recado__figurinha>.recado__grade{--clk-alto:min(var(--clk-figuras,128px),max(128px,45vh));max-height:var(--clk-alto);
+      grid-template-columns:repeat(auto-fill,minmax(min(100%,calc(var(--clk-alto) * .4375)),1fr))}
+    .clk-puxar{position:relative;z-index:1;order:3;flex:0 0 100%;height:12px;margin:-6px 0;cursor:ns-resize;touch-action:none;user-select:none}
+    .clk-puxar+.recado__grade{margin-top:-6px}
+    .clk-puxar:not(:has(+.recado__grade)){display:none}
+    .clk-puxar::before,.clk-puxar::after{content:"";position:absolute;top:3px;width:16px;height:16px;border:solid var(--marca);border-width:3px 0 0 3px;
+      border-radius:13px 0 0;pointer-events:none;opacity:.75;transition:opacity .12s}
+    .clk-puxar::before{left:-3px}
+    .clk-puxar::after{right:-3px;transform:scaleX(-1)}
+    .clk-puxar:is(:hover,[data-clk-puxando])::before,.clk-puxar:is(:hover,[data-clk-puxando])::after{opacity:1}
     /* "Quem tem", com um tipo escolhido: quantas pessoas trocam a carta e quantas não */
     .clk-trocam{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;font-size:14px;line-height:1.3;color:var(--tinta-2)}
     .clk-trocam>span{display:inline-flex;align-items:center;gap:6px}
@@ -6139,7 +6151,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarTrocam(); tirarSemFoil(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarMinhas(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarTrocam(); tirarSemFoil(); tirarPuxadores(); tirarFixadas(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarMinhas(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -6159,6 +6171,8 @@
     examinarDesejos();
     examinarBusca();
     examinarQuemTemEQuer();
+    examinarFiguras();
+    arrumarFixadas();
     examinarSemFoil();
     examinarTrocam();
     examinarSinais();
@@ -6572,6 +6586,85 @@
       }
     }
   };
+  // A caixa das figurinhas do recado aumenta ao puxar os cantos de cima, e as figurinhas crescem junto. O tamanho fica guardado;
+  // dois cliques voltam ao do jogo.
+  const ALTURA_DAS_FIGURAS = 128;
+  const porAlturaDasFiguras = (px) => {
+    const raiz = document.documentElement, valor = px > ALTURA_DAS_FIGURAS ? px + 'px' : '';
+    if (raiz.style.getPropertyValue('--clk-figuras') === valor) return;
+    if (valor) raiz.style.setProperty('--clk-figuras', valor); else raiz.style.removeProperty('--clk-figuras');
+  };
+  const puxadorDasFiguras = () => {
+    const el = document.createElement('div');
+    let de = null; // { y, alto }: onde o arrasto começou
+    const grade = () => el.nextElementSibling;
+    const mudar = (px) => { // a figurinha que estava no alto da caixa continua lá
+      const g = grade(), parte = g.scrollTop / g.scrollHeight;
+      porAlturaDasFiguras(Math.round(Math.max(ALTURA_DAS_FIGURAS, Math.min(px, innerHeight * .45))));
+      g.scrollTop = parte * g.scrollHeight;
+    };
+    const guardar = () => gmGravar('alturaDasFiguras', parseInt(document.documentElement.style.getPropertyValue('--clk-figuras'), 10) || 0);
+    el.className = 'clk-puxar';
+    el.title = 'Arraste para cima para aumentar as figurinhas. Dois cliques voltam ao tamanho normal';
+    el.addEventListener('pointerdown', (ev) => {
+      if (ev.button || !grade()) return;
+      ev.preventDefault();
+      el.setPointerCapture(ev.pointerId);
+      el.setAttribute('data-clk-puxando', '');
+      de = { y: ev.clientY, alto: parseFloat(getComputedStyle(grade()).maxHeight) || ALTURA_DAS_FIGURAS };
+    });
+    el.addEventListener('pointermove', (ev) => { if (de && grade()) mudar(de.alto + de.y - ev.clientY); });
+    el.addEventListener('lostpointercapture', () => { if (!de) return; de = null; el.removeAttribute('data-clk-puxando'); guardar(); });
+    el.addEventListener('dblclick', () => { if (grade()) { mudar(0); guardar(); } });
+    return el;
+  };
+  const tirarPuxadores = () => { for (const x of document.querySelectorAll('.clk-puxar')) x.remove(); porAlturaDasFiguras(0); };
+  const examinarFiguras = () => {
+    for (const x of document.querySelectorAll('.clk-puxar')) if (!x.nextElementSibling || !x.nextElementSibling.matches('.recado__grade')) x.remove();
+    const grades = document.querySelectorAll('.recado__figurinha > .recado__grade');
+    if (!grades.length || document.querySelector('[data-clk-puxando]')) return;
+    porAlturaDasFiguras(Number(gmLer('alturaDasFiguras', 0)) || 0);
+    for (const g of grades) if (!g.previousElementSibling || !g.previousElementSibling.matches('.clk-puxar')) g.before(puxadorDasFiguras());
+  };
+  // Figurinhas fixadas sem limite. O jogo guarda só 8, no próprio navegador (nada vai para o site). A lista inteira fica com o script,
+  // que atende o clique no alfinete e põe as fixadas no topo; as 8 primeiras vão para a lista do jogo, e valem com o script desligado.
+  const FIXADAS_DO_JOGO = 'cartinha:figurinhas-fixadas', MAX_DO_JOGO = 8;
+  const fixadasDoJogo = () => { try { const l = JSON.parse(localStorage.getItem(FIXADAS_DO_JOGO) || '[]'); return Array.isArray(l) ? l.map(String) : []; } catch { return []; } };
+  const figurasFixadas = () => { // a mais nova primeiro, como no jogo; as fixadas com o script desligado entram na frente
+    const l = gmLer('figurinhasFixadas', []), minhas = Array.isArray(l) ? l : [];
+    return [...fixadasDoJogo().filter((id) => !minhas.includes(id)), ...minhas];
+  };
+  const codigoDaFigura = (li) => { const n = Object.keys(li).find((k) => k.startsWith('__reactFiber$')); return n && li[n].key != null ? String(li[n].key) : ''; };
+  const marcarFigura = (li, fixa, ordem) => {
+    if (li.style.order !== ordem) li.style.order = ordem;
+    if (li.classList.contains('is-fixada') !== fixa) li.classList.toggle('is-fixada', fixa);
+    const b = li.querySelector('.recado__fixar');
+    if (!b || b.getAttribute('aria-pressed') === String(fixa)) return;
+    b.setAttribute('aria-pressed', String(fixa));
+    b.title = fixa ? 'Desafixar do topo' : 'Fixar no topo';
+    const nome = ((li.querySelector('button:not(.recado__fixar)') || {}).title || '').trim();
+    b.setAttribute('aria-label', fixa ? `Desafixar ${nome}` : `Fixar ${nome} no topo`);
+  };
+  const arrumarFixadas = () => {
+    const grades = document.querySelectorAll('.recado__grade');
+    if (!grades.length) return;
+    const lugar = new Map(figurasFixadas().map((id, i, todas) => [id, String(i - todas.length)])); // ordem negativa: antes das outras
+    for (const g of grades) for (const li of g.children) { const id = codigoDaFigura(li); if (id) marcarFigura(li, lugar.has(id), lugar.get(id) || ''); }
+  };
+  const tirarFixadas = () => {
+    const doJogo = new Set(fixadasDoJogo());
+    for (const li of document.querySelectorAll('.recado__grade > li')) marcarFigura(li, doJogo.has(codigoDaFigura(li)), '');
+  };
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest && ev.target.closest('.recado__grade .recado__fixar'), id = b && codigoDaFigura(b.closest('li'));
+    if (!id || desligadaAqui()) return;
+    ev.preventDefault();
+    ev.stopPropagation(); // o jogo cortaria a lista em 8
+    const antes = figurasFixadas(), lista = antes.includes(id) ? antes.filter((x) => x !== id) : [id, ...antes];
+    gmGravar('figurinhasFixadas', lista);
+    try { localStorage.setItem(FIXADAS_DO_JOGO, JSON.stringify(lista.slice(0, MAX_DO_JOGO))); } catch (e) { console.warn(e); }
+    arrumarFixadas();
+  }, true);
   // "Quem tem", com um tipo escolhido: quantas pessoas com ele estão abertas para troca. Vale a regra do "Só quem aceita trocar" do
   // jogo: a pessoa troca com você e não travou a carta. O jogo só tem as pessoas já mostradas; a conta lê a lista toda, 1 busca a
   // cada 100 pessoas, só depois que um tipo é escolhido. Os outros tipos da mesma carta saem da mesma lista.
