@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.58
-// @novidade     No Catálogo, o botão "Sem apagar" mostra com cor também as cartas que você não tem.
+// @version      4.59
+// @novidade     Na Lista de desejos, o filtro "Só os que me faltam" deixa só os personagens que você ainda não tem.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2901,7 +2901,9 @@
     .catalogo-filtros>.clk-ordem[hidden]{display:none}
     /* Lista de desejos com o olho ligado: os que você já tem */
     .vaga[data-clk-tenho]>:not(.clk-meus-tipos){opacity:.3!important}
-    .clk-olho{margin-right:8px}
+    :is(.clk-olho,.clk-so-faltam){margin-right:8px}
+    /* ... e com "Só os que me faltam" ligado eles saem da lista */
+    .grade-cartas[data-clk-so-faltam]>.vaga[data-clk-e-minha]{display:none}
     /* saldo na linha das setas: o traço de cada lado encolhe para dar lugar, e a altura da linha não muda */
     .resumo-troca__divisoria:has(>.clk-saldo)::before{order:-2}
     .clk-saldo,.clk-likes-do-lado{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;line-height:1}
@@ -5047,7 +5049,7 @@
     for (const b of caixa.children) {
       const ligada = !!o && b.dataset.nome === o.nome;
       b.setAttribute('aria-pressed', String(ligada));
-      const conta = !ligada ? '' : o.paginas && o.lidas >= o.paginas ? num([...document.querySelectorAll('.tela .grade-cartas > .vaga[data-clk-fica]')].length) : '…';
+      const conta = !ligada ? '' : o.paginas && o.lidas >= o.paginas ? num([...document.querySelectorAll('.tela .grade-cartas > .vaga[data-clk-fica]:not([data-clk-e-minha])')].length) : '…';
       if (b.lastElementChild.textContent !== conta) b.lastElementChild.textContent = conta;
     }
   };
@@ -5065,9 +5067,13 @@
     const { classe } = raraEscolhida;
     return typeof classe === 'number' ? meuNivel(carta) === classe : !!carta[CAMPOS_RARAS[classe]];
   };
+  let soOsQueFaltam = false; // como as fichas de raridade: vale enquanto a Lista de desejos está aberta
+  const ICONE_FALTAM = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" stroke-dasharray="3.200 3.200"></circle></svg>';
   const apagarOsQueTenho = () => gmLer('apagarOsQueTenho', false) === true;
   const tirarOlho = () => {
-    for (const e of document.querySelectorAll('.clk-olho, .clk-meus-tipos, .clk-raras-desejos')) e.remove();
+    for (const e of document.querySelectorAll('.clk-olho, .clk-so-faltam, .clk-meus-tipos, .clk-raras-desejos')) e.remove();
+    soOsQueFaltam = false;
+    for (const nome of ['data-clk-so-faltam', 'data-clk-e-minha']) for (const e of document.querySelectorAll(`[${nome}]`)) e.removeAttribute(nome);
     if (raraEscolhida) {
       raraEscolhida = null;
       for (const e of document.querySelectorAll('.clk-na-rara')) e.remove();
@@ -5078,7 +5084,7 @@
   };
   const examinarOlho = () => {
     const lugar = telaAtual() === '/desejos' && document.querySelector('.tela .lista-acoes .lista-acoes__meio');
-    if (!lugar) { if (raraEscolhida || document.querySelector('.clk-olho, .clk-meus-tipos, [data-clk-tenho]')) tirarOlho(); return; }
+    if (!lugar) { if (raraEscolhida || soOsQueFaltam || document.querySelector('.clk-olho, .clk-meus-tipos, [data-clk-tenho]')) tirarOlho(); return; }
     let b = lugar.querySelector(':scope > .clk-olho');
     if (!b) {
       b = document.createElement('button');
@@ -5088,6 +5094,17 @@
       b.addEventListener('click', () => { gmGravar('apagarOsQueTenho', !apagarOsQueTenho()); examinarOlho(); });
       lugar.prepend(b);
     }
+    let f = lugar.querySelector(':scope > .clk-so-faltam');
+    if (!f) {
+      f = document.createElement('button');
+      f.type = 'button';
+      f.className = 'ficha clk-so-faltam';
+      f.innerHTML = ICONE_FALTAM + '<span class="so-largo">Só os que me faltam</span><span class="so-estreito">Me faltam</span>';
+      f.addEventListener('click', () => { soOsQueFaltam = !soOsQueFaltam; examinarOlho(); });
+      b.after(f);
+    }
+    f.setAttribute('aria-pressed', String(soOsQueFaltam));
+    f.title = raraEscolhida ? `Só os que você ainda não tem em ${raraEscolhida.nome}, mesmo que tenha em outra versão` : 'Só os personagens que você ainda não tem';
     const ligado = apagarOsQueTenho();
     b.setAttribute('aria-pressed', String(ligado));
     b.title = ligado ? 'Mostrar normalmente os que você já tem' : 'Apagar um pouco os que você já tem';
@@ -5097,7 +5114,9 @@
       porMeusTipos(vaga, carta);
       porNaRara(vaga, carta);
       vaga.toggleAttribute('data-clk-tenho', ligado && jaTenho(carta));
+      vaga.toggleAttribute('data-clk-e-minha', soOsQueFaltam && jaTenho(carta));
     }
+    for (const g of document.querySelectorAll('.tela .grade-cartas')) g.toggleAttribute('data-clk-so-faltam', soOsQueFaltam);
     for (const g of document.querySelectorAll('.tela .grade-cartas')) g.toggleAttribute('data-clk-so-raras', !!raraEscolhida && raraEscolhida.lidas > 0);
     porFichasDeRara(lugar);
   };
