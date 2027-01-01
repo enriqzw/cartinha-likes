@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.46
-// @novidade     Obras novas: os números ficam ao lado dos botões, sem cobrir o texto.
+// @version      4.47
+// @novidade     Quem quer: dá para escolher mais de uma raridade ao mesmo tempo.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2353,23 +2353,24 @@
     .donos__linha[data-clk-tem]::after{content:attr(data-clk-tem);display:block;padding-left:52px;font-size:12px;color:var(--tinta)}
     .clk-raras__texto{margin:0;font-size:13px;color:var(--tinta-2)}
     .clk-raras__texto[hidden],.donos>.donos__item[data-clk-fora]{display:none!important}
-    .donos[data-clk-tipo="holo"] .donos__cartas>:has(.tcg-lvl-holo){order:-1}
-    .donos[data-clk-tipo="shard"] .donos__cartas>:has(.tcg-lvl-shard){order:-1}
-    .donos[data-clk-tipo="lent"] .donos__cartas>:has(.tcg-lvl-lent){order:-1}
-    .donos[data-clk-tipo="pix"] .donos__cartas>:has(.tcg-lvl-pix){order:-1}
-    .donos[data-clk-tipo="inv"] .donos__cartas>:has(.tcg-lvl-inv){order:-1}
-    .donos[data-clk-tipo="prism"] .donos__cartas>:has(.tcg-lvl-prism){order:-1}
-    .donos[data-clk-tipo="hal"] .donos__cartas>:has(.tcg-lvl-hal){order:-1}
-    .donos[data-clk-tipo="nat"] .donos__cartas>:has(.tcg-lvl-nat){order:-1}
+    .donos[data-clk-tipo~="holo"] .donos__cartas>:has(.tcg-lvl-holo){order:-1}
+    .donos[data-clk-tipo~="shard"] .donos__cartas>:has(.tcg-lvl-shard){order:-1}
+    .donos[data-clk-tipo~="lent"] .donos__cartas>:has(.tcg-lvl-lent){order:-1}
+    .donos[data-clk-tipo~="pix"] .donos__cartas>:has(.tcg-lvl-pix){order:-1}
+    .donos[data-clk-tipo~="inv"] .donos__cartas>:has(.tcg-lvl-inv){order:-1}
+    .donos[data-clk-tipo~="prism"] .donos__cartas>:has(.tcg-lvl-prism){order:-1}
+    .donos[data-clk-tipo~="hal"] .donos__cartas>:has(.tcg-lvl-hal){order:-1}
+    .donos[data-clk-tipo~="nat"] .donos__cartas>:has(.tcg-lvl-nat){order:-1}
     /* a linha aberta mostra só 12 cartas: a do tipo escolhido pode ter ficado de fora */
-    .donos[data-clk-tipo="holo"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-holo))::before,
-    .donos[data-clk-tipo="shard"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-shard))::before,
-    .donos[data-clk-tipo="lent"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-lent))::before,
-    .donos[data-clk-tipo="pix"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-pix))::before,
-    .donos[data-clk-tipo="inv"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-inv))::before,
-    .donos[data-clk-tipo="prism"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-prism))::before,
-    .donos[data-clk-tipo="hal"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-hal))::before,
-    .donos[data-clk-tipo="nat"] .donos__cartas:has(.mini):not(:has(.tcg-lvl-nat))::before{content:"A carta deste tipo não coube aqui: está no perfil";grid-column:1/-1;order:-2;font-size:12px;color:var(--tinta-2)}
+    .donos[data-clk-tipo] .donos__cartas:has(.mini)::before{content:"A carta da raridade escolhida não coube aqui: está no perfil";grid-column:1/-1;order:-2;font-size:12px;color:var(--tinta-2)}
+    .donos[data-clk-tipo~="holo"] .donos__cartas:has(.tcg-lvl-holo)::before,
+    .donos[data-clk-tipo~="shard"] .donos__cartas:has(.tcg-lvl-shard)::before,
+    .donos[data-clk-tipo~="lent"] .donos__cartas:has(.tcg-lvl-lent)::before,
+    .donos[data-clk-tipo~="pix"] .donos__cartas:has(.tcg-lvl-pix)::before,
+    .donos[data-clk-tipo~="inv"] .donos__cartas:has(.tcg-lvl-inv)::before,
+    .donos[data-clk-tipo~="prism"] .donos__cartas:has(.tcg-lvl-prism)::before,
+    .donos[data-clk-tipo~="hal"] .donos__cartas:has(.tcg-lvl-hal)::before,
+    .donos[data-clk-tipo~="nat"] .donos__cartas:has(.tcg-lvl-nat)::before{content:none}
     /* Selos do jogo no canto da carta, com fundo colorido: ✓ de "Você tem este personagem" e coração da lista de desejos */
     :is(.mini-selos__tenho,.vaga__voce-tem){background:#1b8f5a;border-color:#ffffff59;color:#fff}
     .mini-selos__desejo{background:#ff5c8a;border-color:#ffffff59;color:#a3123f}
@@ -5980,7 +5981,7 @@
   const PESSOAS_POR_VEZ = 10;
   const BUSCA_DAS_RARAS = { group_by: 'character', include_summary: 'true', page: '1', wanted_parts: 'both', wanted_only: 'true', unlocked_only: 'true', untradeable_last: 'true', free_only: 'true' };
   const rarasDaPessoa = new Map(); // id da pessoa -> { em, n: contagem por tipo, ou null se o site não deixou ver }
-  const filtrosDeTipo = new Map(); // .modal__caixa -> { el, texto, tipo, rodando }
+  const filtrosDeTipo = new Map(); // .modal__caixa -> { el, texto, tipos, rodando }
   let meuId = null;
   const guardarRaras = (id, d) => {
     rarasDaPessoa.set(id, { em: Date.now(), n: (d && d.summary && d.summary.by_rarity) || null });
@@ -6045,8 +6046,8 @@
     const i = ORDEM_DAS_RARAS.indexOf(tipoDaCarta(c));
     return (i >= 0 ? 100 - i : c.level || 1) * 2 + (c.foil ? 1 : 0);
   };
-  const porRaridade = (cartas, tipo, min = null) => [...cartas].sort((a, b) => (min !== null ? ((b.wanters_character || 0) >= min) - ((a.wanters_character || 0) >= min) : 0)
-    || (tipo ? (tipoDaCarta(b) === tipo) - (tipoDaCarta(a) === tipo) : 0)
+  const porRaridade = (cartas, tipos, min = null) => [...cartas].sort((a, b) => (min !== null ? ((b.wanters_character || 0) >= min) - ((a.wanters_character || 0) >= min) : 0)
+    || tipos.includes(tipoDaCarta(b)) - tipos.includes(tipoDaCarta(a))
     || pesoDaCarta(b) - pesoDaCarta(a) || (b.wanters_character || 0) - (a.wanters_character || 0));
   // O jogo mostra só as 12 que recebe. Quando a pessoa tem mais, o script vê as outras (1 busca; 2 com mais de 48 cartas) e
   // entrega ao jogo as 12 primeiras da ordem acima. Se algo falhar ou demorar, vão as 12 dele, também em ordem.
@@ -6070,7 +6071,7 @@
       } catch (e) { console.warn(e); }
     }
     const f = [...filtrosDeTipo].filter(([caixa]) => caixa.isConnected).map(([, x]) => x).find((x) => filtrando(x) || x.carta);
-    const slots = porRaridade(cartas, f && !f.carta && f.tipo, f && !f.carta ? f.min : null).slice(0, j.slots.length);
+    const slots = porRaridade(cartas, f && !f.carta ? f.tipos : [], f && !f.carta ? f.min : null).slice(0, j.slots.length);
     const donos = f && donosDe(f.carta);
     if (!donos || !donos.mapa.has(b.id)) return { ...j, slots };
     // Com uma carta procurada, ela vem na frente, esteja ou não na lista de desejos (1 busca).
@@ -6080,7 +6081,7 @@
       const busca = new URLSearchParams({ group_by: 'character', page: '1', per_page: '48', character_id: cid, wanted_user_id: b.eu, unlocked_only: 'true', free_only: 'true' });
       dela = ((await comPrazo(api(`/users/${encodeURIComponent(b.id)}/cards?${busca}`, true), 5000, 'carta procurada')).slots || []).filter((c) => c.character_id === cid);
     } catch (e) { console.warn(e); }
-    const juntas = [...porRaridade(dela, f.tipo), ...slots.filter((c) => !dela.length || c.character_id !== cid)].slice(0, Math.max(12, j.slots.length));
+    const juntas = [...porRaridade(dela, f.tipos), ...slots.filter((c) => !dela.length || c.character_id !== cid)].slice(0, Math.max(12, j.slots.length));
     return { ...j, slots: juntas, total: Math.max(j.total || 0, juntas.length) };
   };
   // A própria "Quem quer" diz quantas cartas da sua lista cada pessoa tem: quem não tem nenhuma não gasta busca.
@@ -6108,15 +6109,21 @@
     });
     guardarCurto('queridas', id, queridasDaPessoa.get(id));
   };
-  // true: tem carta com esse mínimo de corações (e do tipo ligado); false: não tem; null: falta ver
+  // Com mais de um tipo ligado, basta a pessoa ter um deles.
+  const temTipo = (f, r) => !!(r && r.n) && f.tipos.some((t) => r.n[TIPOS_DA_LISTA[t]] > 0);
+  const nomeDosTipos = (f) => {
+    const nomes = f.tipos.map((t) => Object.keys(RARAS).find((n) => RARAS[n][1] === t));
+    return nomes.length > 1 ? nomes.slice(0, -1).join(', ') + ' ou ' + nomes[nomes.length - 1] : nomes[0] || '';
+  };
+  // true: tem carta com esse mínimo de corações (e de um dos tipos ligados); false: não tem; null: falta ver
   const temQuerida = (f, id) => {
     const r = rarasDe(id), q = queridasDe(id);
-    if (r && (!r.n || (f.tipo && !(r.n[TIPOS_DA_LISTA[f.tipo]] > 0)))) return false;
+    if (r && (!r.n || (f.tipos.length && !temTipo(f, r)))) return false;
     if (!q) return null;
-    if (q.cartas.some((c) => c.quer >= f.min && (!f.tipo || c.tipo === f.tipo))) return true;
+    if (q.cartas.some((c) => c.quer >= f.min && (!f.tipos.length || f.tipos.includes(c.tipo)))) return true;
     return q.piso < f.min || q.paginas >= MAX_PAGINAS_POR_PESSOA ? false : null;
   };
-  const filtrando = (f) => !!f.tipo || f.min !== null;
+  const filtrando = (f) => f.tipos.length > 0 || f.min !== null;
   const rarasDe = (id) => { const r = rarasDaPessoa.get(id); return r && Date.now() - r.em < TTL_RARAS ? r : null; };
   const donoDaLinha = (item) => {
     const nome = Object.keys(item).find((n) => n.startsWith('__reactFiber$'));
@@ -6302,7 +6309,7 @@
     let achadas = 0, travadas = 0;
     for (const { el, id } of linhas) {
       const dono = d && d.mapa.get(id), versoes = dono ? versoesDe(dono) : [];
-      const serve = !!dono && (!f.tipo || versoes.some((v) => tipoDaVersao(v) === f.tipo));
+      const serve = !!dono && (!f.tipos.length || versoes.some((v) => f.tipos.includes(tipoDaVersao(v))));
       if (serve && dono.locked) travadas++;
       const tem = serve && !dono.locked;
       if (tem) achadas++;
@@ -6311,7 +6318,7 @@
       if (linha && linha.getAttribute('data-clk-tem') !== rotulo) { if (rotulo) linha.setAttribute('data-clk-tem', rotulo); else linha.removeAttribute('data-clk-tem'); }
     }
     if (f.erro) return f.erro;
-    const tipo = f.tipo ? ' ' + Object.keys(RARAS).find((n) => RARAS[n][1] === f.tipo) : '';
+    const tipo = f.tipos.length ? ' ' + nomeDosTipos(f) : '';
     return `Quem tem ${f.carta.nome}${tipo}: ${achadas === 1 ? '1 pessoa' : achadas + ' pessoas'} entre ${linhas.length}`
       + (travadas ? ` · ${travadas === 1 ? '1 com a carta travada ficou' : travadas + ' com a carta travada ficaram'} de fora` : '')
       + (!d || !d.pronto ? ' · procurando…' : '')
@@ -6411,9 +6418,9 @@
   const aplicarTipo = (caixa) => {
     const f = filtrosDeTipo.get(caixa);
     if (!f) return;
-    for (const b of f.el.children) { const v = String(b.dataset.tipo === f.tipo); if (b.getAttribute('aria-pressed') !== v) b.setAttribute('aria-pressed', v); }
+    for (const b of f.el.children) { const v = String(f.tipos.includes(b.dataset.tipo)); if (b.getAttribute('aria-pressed') !== v) b.setAttribute('aria-pressed', v); }
     const lista = caixa.querySelector('.donos');
-    const tipoDaLista = f.carta ? '' : f.tipo;
+    const tipoDaLista = f.carta ? '' : f.tipos.join(' ');
     if (lista && (lista.dataset.clkTipo || '') !== tipoDaLista) { if (tipoDaLista) lista.dataset.clkTipo = tipoDaLista; else delete lista.dataset.clkTipo; }
     const linhas = linhasDaJanela(caixa);
     f.texto.hidden = !filtrando(f) && !f.carta;
@@ -6438,7 +6445,7 @@
         if (tem) achadas++;
         if (el.hasAttribute('data-clk-fora') === !!tem) el.toggleAttribute('data-clk-fora', !tem);
       });
-      const nome = f.tipo ? Object.keys(RARAS).find((n) => RARAS[n][1] === f.tipo) + ' ' : '', ate = Math.min(f.limite, linhas.length);
+      const nome = f.tipos.length ? nomeDosTipos(f) + ' ' : '', ate = Math.min(f.limite, linhas.length);
       const texto = `${nome}da sua lista com ${num(f.min)} corações ou mais: ${achadas === 1 ? '1 pessoa' : achadas + ' pessoas'}`
         + (vistas < ate ? ` · ${f.parado ? 'parei, vi' : (pausaAte() > Date.now() ? 'o site pediu uma pausa, ' : '') + 'vendo'} ${vistas} de ${ate}${f.parado ? '' : '…'}` : ` entre ${ate}`)
         + (caixa.querySelector('.donos__mais-gente') && vistas === linhas.length ? ' · "Mostrar mais" traz as próximas' : '');
@@ -6447,16 +6454,15 @@
       return;
     }
     for (const { el, id } of linhas) {
-      const r = f.tipo && id && rarasDe(id), tem = !!(r && r.n && r.n[TIPOS_DA_LISTA[f.tipo]] > 0);
+      const r = f.tipos.length && id && rarasDe(id), tem = temTipo(f, r);
       if (r) vistas++;
       if (tem) achadas++;
-      const fora = !!f.tipo && !tem;
+      const fora = f.tipos.length > 0 && !tem;
       if (el.hasAttribute('data-clk-fora') !== fora) el.toggleAttribute('data-clk-fora', fora);
     }
-    if (!f.tipo) return;
-    const nome = Object.keys(RARAS).find((n) => RARAS[n][1] === f.tipo);
+    if (!f.tipos.length) return;
     const mais = caixa.querySelector('.donos__mais-gente');
-    const texto = `${nome} da sua lista de desejos: ${achadas === 1 ? '1 pessoa' : achadas + ' pessoas'}`
+    const texto = `${nomeDosTipos(f)} da sua lista de desejos: ${achadas === 1 ? '1 pessoa' : achadas + ' pessoas'}`
       + (vistas < linhas.length ? ` · ${pausaAte() > Date.now() ? 'o site pediu uma pausa, ' : ''}vendo ${vistas} de ${linhas.length}…` : ` entre ${linhas.length}`)
       + (mais && vistas === linhas.length ? ' · "Mostrar mais" procura nas próximas' : '');
     if (f.texto.textContent !== texto) f.texto.textContent = texto;
@@ -6465,7 +6471,7 @@
     const f = filtrosDeTipo.get(caixa);
     if (!f || f.rodando) return;
     f.rodando = true;
-    const precisa = () => caixa.isConnected && (f.min !== null ? !f.parado : !!f.tipo) && !f.carta && filtrosDeTipo.get(caixa) === f;
+    const precisa = () => caixa.isConnected && (f.min !== null ? !f.parado : f.tipos.length > 0) && !f.carta && filtrosDeTipo.get(caixa) === f;
     const faltam = () => {
       const linhas = linhasDaJanela(caixa).filter(({ id }) => id);
       return f.min === null ? linhas.filter(({ id }) => !rarasDe(id)) : linhasDaJanela(caixa).slice(0, f.limite).filter(({ id }) => id && temQuerida(f, id) === null);
@@ -6518,7 +6524,7 @@
       }
     } finally { f.rodando = false; }
     if (f.min !== null) aplicarTipo(caixa); // o botão volta a "Buscar"
-    if (erros >= 5 && filtrando(f) && !f.carta) { f.tipo = ''; f.min = null; aplicarTipo(caixa); mostrarAviso('Não deu para ver as cartas das pessoas agora. Tente de novo daqui a pouco.'); }
+    if (erros >= 5 && filtrando(f) && !f.carta) { f.tipos = []; f.min = null; aplicarTipo(caixa); mostrarAviso('Não deu para ver as cartas das pessoas agora. Tente de novo daqui a pouco.'); }
   };
   // "a partir de X corações": o mesmo filtro da janela de troca, aqui para achar pessoas. Só busca quando se clica em Buscar.
   const porFiltroDeCoracoes = (caixa, f) => {
@@ -6553,11 +6559,11 @@
       if (coracoes.value.trim() || f.min === null) return;
       f.min = null;
       aplicarTipo(caixa);
-      if (f.tipo) procurarTipo(caixa);
+      if (f.tipos.length) procurarTipo(caixa);
     });
   };
   const tirarTipos = () => {
-    for (const [caixa, f] of filtrosDeTipo) { f.tipo = ''; f.min = null; f.carta = null; f.el.remove(); f.cor.remove(); f.texto.remove(); caixa.style.removeProperty('min-height'); }
+    for (const [caixa, f] of filtrosDeTipo) { f.tipos = []; f.min = null; f.carta = null; f.el.remove(); f.cor.remove(); f.texto.remove(); caixa.style.removeProperty('min-height'); }
     filtrosDeTipo.clear();
     for (const el of document.querySelectorAll('.clk-modos, .clk-busca-carta, .clk-sugestoes')) el.remove();
     for (const nome of ['data-clk-fora', 'data-clk-tem', 'data-clk-carta']) for (const el of document.querySelectorAll(`[${nome}]`)) el.removeAttribute(nome);
@@ -6585,14 +6591,14 @@
         texto.className = 'clk-raras__texto';
         texto.setAttribute('role', 'status');
         texto.hidden = true;
-        f = { el, texto, tipo: '', min: null, limite: 0, parado: false, carta: null, erro: '', rodando: false };
+        f = { el, texto, tipos: [], min: null, limite: 0, parado: false, carta: null, erro: '', rodando: false };
         porFiltroDeCoracoes(caixa, f);
         filtrosDeTipo.set(caixa, f);
         el.addEventListener('click', (ev) => {
           const b = ev.target.closest('button');
           if (!b) return;
           segurarAltura(f, caixa);
-          f.tipo = f.tipo === b.dataset.tipo ? '' : b.dataset.tipo;
+          f.tipos = Object.keys(TIPOS_DA_LISTA).filter((t) => f.tipos.includes(t) !== (t === b.dataset.tipo)); // liga ou desliga só o clicado
           aplicarTipo(caixa);
           if (!f.carta) procurarTipo(caixa);
         });
