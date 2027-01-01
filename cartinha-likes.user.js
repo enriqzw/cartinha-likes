@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.52
-// @novidade     O aviso de proposta recusada ficou vermelho, com um X.
+// @version      4.53
+// @novidade     O nome da obra, aberto no canto da carta, ficou maior.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2557,6 +2557,10 @@
     .clk-pilha .aviso{background:none;border-color:transparent;box-shadow:none;animation:none}
     @media (prefers-reduced-motion:reduce){html .clk-pilha.clk-pilha{transition:none}.clk-pilha__item,.clk-pilha__item[data-saindo]{transition:opacity 200ms ease}}
     .clk-pilha .aviso[data-clk-recusa]>:is(.icone,span){color:var(--erro)}
+    /* O nome da obra, que o jogo abre na marca do canto da carta. A carta é desenhada com 250px e encolhida (--e): a letra cresce
+       na medida contrária, para ficar com uns 12px na tela em qualquer tamanho de carta. A marca fechada não muda. */
+    .tcg-badge--logo.is-open{max-width:216px;max-height:140px}
+    .tcg-badge--logo.is-open .tcg-logo__nome{max-width:212px;font-size:clamp(10.5px,calc(12.5px / var(--e,1)),24px);line-height:1.15}
     /* Avisos enxutos (opção do menu) */
     .clk-pilha__mini{display:none}
     html[data-clk-enxuta] .clk-pilha{--clk-cheia:min(440px,calc(100vw - 32px));--clk-mini:min(360px,calc(100vw - 32px));transition:width 420ms var(--clk-mola),margin-left 420ms var(--clk-mola)}
