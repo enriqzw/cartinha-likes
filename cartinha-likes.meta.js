@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.44
-// @novidade     Comparação das Trocas: destaque também quando você ganha likes e a renda empata.
+// @version      4.45
+// @novidade     Lista de desejos: corrigida a carta normal que aparecia embaixo da carta da raridade escolhida.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js

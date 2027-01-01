@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.44
-// @novidade     Comparação das Trocas: destaque também quando você ganha likes e a renda empata.
+// @version      4.45
+// @novidade     Lista de desejos: corrigida a carta normal que aparecia embaixo da carta da raridade escolhida.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2738,7 +2738,8 @@
     .grade-cartas[data-clk-so-raras]~.sentinela:not(.clk-chamar){position:fixed;top:400vh;left:0;width:1px}
     .ficha.clk-da-rara{border-color:var(--marca-forte);color:var(--marca-forte)}
     .ficha.clk-da-rara[aria-pressed="true"]{border-color:transparent;background:var(--gema,var(--marca)) border-box;color:var(--sobre-marca,#111)}
-    .vaga__abrir>.carta:has(~.clk-na-rara){display:none}
+    /* o jogo esvazia e repõe a carta dele conforme a rolagem, e ela pode voltar depois da cópia: some dos dois lados */
+    .vaga__abrir:has(>.clk-na-rara)>.carta:not(.clk-na-rara){display:none}
     .vaga[data-clk-ninguem]::after{content:"ninguém tem";position:absolute;z-index:3;right:-4px;bottom:26px;padding:3px 8px;border:1px solid var(--linha-forte);border-radius:99px;background:rgba(0,0,0,.85);color:#fff;font-size:11px;font-weight:700;line-height:1.3;pointer-events:none}
     .clk-da-rara>b{font-weight:700;font-variant-numeric:tabular-nums}
     .clk-da-rara>b:empty{display:none}
