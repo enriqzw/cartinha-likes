@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.45
-// @novidade     Lista de desejos: corrigida a carta normal que aparecia embaixo da carta da raridade escolhida.
+// @version      4.46
+// @novidade     Obras novas: os números ficam ao lado dos botões, sem cobrir o texto.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2460,6 +2460,12 @@
     .aviso__icone:has(>.clk-carta-aviso){width:auto;height:auto;border-radius:6px;background:none}
     .aviso__icone:has(>.clk-carta-aviso)>.icone{display:none}
     /* faixa de curtidas embaixo da carta, e não por cima, porque a miniatura é pequena */
+    /* Obras novas: a linha é baixa e larga, então os números ficam ao lado dos botões, em colunas, e não em faixa por cima do texto */
+    .obra-nova>.clk-selo.clk-selo.clk-selo{position:relative;inset:auto!important;order:1;flex:none;flex-wrap:nowrap;justify-content:flex-start;gap:0;
+      height:34px;padding:0 4px;border-radius:8px;box-sizing:border-box;align-items:center}
+    .obra-nova>.clk-selo.clk-selo>span{display:inline-flex;align-items:center;justify-content:center;min-width:50px}
+    .obra-nova:has(>.clk-selo)>.botao{order:2}
+    @media (max-width:640px){.obra-nova>.clk-selo.clk-selo.clk-selo{gap:7px;padding:0 6px}.obra-nova>.clk-selo.clk-selo>span{min-width:0}}
     .aviso__icone>.clk-selo.clk-selo.clk-selo{position:static;width:64px;box-sizing:border-box;margin-top:3px;justify-content:space-evenly}
     .clk-carta-aviso{display:block;width:64px;height:90px;object-fit:cover;border-radius:6px;box-shadow:0 0 0 1px var(--linha-forte)}
     .aviso__corpo:has(>.clk-aviso-dados)>.aviso__titulo{font-size:16px;font-weight:800;line-height:1.25;margin-bottom:3px;color:var(--alerta)}
