@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.47
-// @novidade     Quem quer: dá para escolher mais de uma raridade ao mesmo tempo.
+// @version      4.48
+// @novidade     Quem quer: opção para incluir as cartas fora da sua lista de desejos.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2622,8 +2622,9 @@
     .clk-filtro label{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
     .clk-filtro svg{flex:none;width:1.1em;height:1.1em;fill:#ff6b9a}
     .clk-filtro input.entrada{width:46px;min-width:0;height:26px;min-height:0;padding:0 4px;font-size:13px;border-radius:8px;box-sizing:border-box;text-align:center}
-    .clk-filtro__linha>button{margin-left:auto}
-    .clk-filtro__linha>button:not([hidden])~button{margin-left:0}
+    .clk-filtro__linha>button:not(.clk-fora-da-lista){margin-left:auto}
+    .clk-filtro__linha>button:not([hidden],.clk-fora-da-lista)~button{margin-left:0}
+    .clk-filtro__linha>.clk-fora-da-lista{min-height:0;height:26px;padding:0 10px;font-size:12px;white-space:nowrap}
     .clk-filtro[data-clk-recolhido]{display:none} /* filtros recolhidos, no celular */
     .clk-filtro__rodape>span:empty{display:none}
     .clk-filtro__rodape>button{margin-left:auto}
@@ -5989,9 +5990,15 @@
   };
   // A busca do script traz 48 cartas, as mais raras primeiro. A do jogo traz 12 e deixa algumas para o fim (untradeable_last),
   // mesmo raras: por isso a carta do tipo escolhido podia não aparecer.
-  const buscaDasCartas = (id, eu, mais = {}) => {
-    const { untradeable_last: _, ...busca } = BUSCA_DAS_RARAS;
-    return `/users/${encodeURIComponent(id)}/cards?${new URLSearchParams({ ...busca, wanted_user_id: eu, per_page: '48', ...mais })}`;
+  // "Incluir fora da lista": as contas são outras, guardadas à parte. A chave deixa de ser só o id da pessoa: "<id>:todas" é a coleção
+  // inteira (a contagem por tipo) e "<id>:todas:<tipo>" as mais queridas de um tipo, ou de todos se ele for vazio. O site filtra o
+  // tipo: numa coleção de milhares de cartas, as raras não estariam entre as 48 mais queridas.
+  const chaveDaPessoa = (f, id) => (f.fora ? id + ':todas' : id);
+  const chavesQueridas = (f, id) => (f.fora ? (f.tipos.length ? f.tipos : ['']).map((t) => `${id}:todas:${t}`) : [id]);
+  const buscaDasCartas = (chave, eu, mais = {}) => {
+    const { untradeable_last: _, wanted_parts, wanted_only, ...busca } = BUSCA_DAS_RARAS, [id, todas, tipo] = chave.split(':');
+    const recorte = todas ? (tipo ? { rarity: tipo } : {}) : { wanted_parts, wanted_only, wanted_user_id: eu };
+    return `/users/${encodeURIComponent(id)}/cards?${new URLSearchParams({ ...busca, ...recorte, per_page: '48', ...mais })}`;
   };
   const cartasDaPessoa = new Map(); // id da pessoa -> { em, total, slots }
   const guardarCartas = (id, d) => {
@@ -6049,13 +6056,34 @@
   const porRaridade = (cartas, tipos, min = null) => [...cartas].sort((a, b) => (min !== null ? ((b.wanters_character || 0) >= min) - ((a.wanters_character || 0) >= min) : 0)
     || tipos.includes(tipoDaCarta(b)) - tipos.includes(tipoDaCarta(a))
     || pesoDaCarta(b) - pesoDaCarta(a) || (b.wanters_character || 0) - (a.wanters_character || 0));
+  // Linha aberta com "Incluir fora da lista": as cartas de cada tipo ligado que a pessoa tem (1 busca por tipo, ou nenhuma se o filtro de
+  // corações já as leu); sem tipo, as mais raras dela, ou as mais queridas com o filtro de corações.
+  const cartasDeFora = async (f, b) => {
+    const r = rarasDe(chaveDaPessoa(f, b.id)), porCoracoes = f.min !== null || f.tipos.length > 0;
+    const chaves = porCoracoes ? chavesQueridas(f, b.id).filter((k) => { const t = k.split(':')[2]; return !t || !r || (r.n && r.n[TIPOS_DA_LISTA[t]] > 0); }) : [chaveDaPessoa(f, b.id)];
+    await comPrazo(trazerPessoas(chaves), 2000, 'cartas guardadas').catch(() => {});
+    const partes = await Promise.all(chaves.map(async (k) => {
+      const g = cartasDaPessoa.get(k);
+      if (!g || Date.now() - g.em > PRAZOS.cartas) guardarCartas(k, await api(buscaDasCartas(k, b.eu, porCoracoes ? { sort: 'wanted' } : {}), true));
+      return cartasDaPessoa.get(k);
+    }));
+    return { slots: partes.flatMap((x) => x.slots), total: partes.reduce((t, x) => t + x.total, 0) };
+  };
   // O jogo mostra só as 12 que recebe. Quando a pessoa tem mais, o script vê as outras (1 busca; 2 com mais de 48 cartas) e
   // entrega ao jogo as 12 primeiras da ordem acima. Se algo falhar ou demorar, vão as 12 dele, também em ordem.
   const cartasEmOrdem = async (url, j) => {
     const b = buscaDaLinha(url);
     if (!b || !j || !Array.isArray(j.slots) || desligadaAqui()) return j;
-    let cartas = j.slots;
-    if (j.total > cartas.length) {
+    const f = [...filtrosDeTipo].filter(([caixa]) => caixa.isConnected).map(([, x]) => x).find((x) => filtrando(x) || x.carta || x.fora);
+    let cartas = j.slots, total = j.total, cabem = j.slots.length;
+    if (f && f.fora && !f.carta) {
+      try {
+        const todas = await comPrazo(cartasDeFora(f, b), 8000, 'cartas fora da lista');
+        cartas = todas.slots;
+        total = todas.total;
+        cabem = 12;
+      } catch (e) { console.warn(e); }
+    } else if (j.total > cartas.length) {
       try {
         await comPrazo(trazerPessoas([b.id]), 2000, 'cartas guardadas').catch(() => {});
         const g = cartasDaPessoa.get(b.id);
@@ -6070,10 +6098,9 @@
         if (vistas.size >= cartas.length) cartas = [...vistas.values()];
       } catch (e) { console.warn(e); }
     }
-    const f = [...filtrosDeTipo].filter(([caixa]) => caixa.isConnected).map(([, x]) => x).find((x) => filtrando(x) || x.carta);
-    const slots = porRaridade(cartas, f && !f.carta ? f.tipos : [], f && !f.carta ? f.min : null).slice(0, j.slots.length);
+    const slots = porRaridade(cartas, f && !f.carta ? f.tipos : [], f && !f.carta ? f.min : null).slice(0, cabem);
     const donos = f && donosDe(f.carta);
-    if (!donos || !donos.mapa.has(b.id)) return { ...j, slots };
+    if (!donos || !donos.mapa.has(b.id)) return { ...j, slots, total };
     // Com uma carta procurada, ela vem na frente, esteja ou não na lista de desejos (1 busca).
     let dela = [];
     const { cid } = f.carta;
@@ -6097,10 +6124,11 @@
   const PESSOAS_POR_PAGINA = 12, MAX_PAGINAS_POR_PESSOA = 4;
   const queridasDaPessoa = new Map(); // id da pessoa -> { em, paginas, piso, cartas: [{ quer, tipo }] }
   const queridasDe = (id) => { const q = queridasDaPessoa.get(id); return q && Date.now() - q.em < TTL_RARAS ? q : null; };
-  const lerQueridas = async (id) => {
+  const lerQueridas = async (id) => { // id: uma das chavesQueridas
     const antes = queridasDe(id), pagina = (antes ? antes.paginas : 0) + 1;
     const d = await api(buscaDasCartas(id, meuId, { sort: 'wanted', page: String(pagina) }), true), slots = d.slots || [];
-    guardarRaras(id, d);
+    guardarRaras(id.split(':').slice(0, 2).join(':'), d); // a contagem vem inteira, mesmo com um tipo só na busca
+    if (pagina === 1 && id.includes(':')) guardarCartas(id, d);
     const ultima = slots[slots.length - 1], acabou = !ultima || pagina * 48 >= (d.total || 0);
     queridasDaPessoa.set(id, {
       em: antes ? antes.em : Date.now(), paginas: pagina,
@@ -6111,18 +6139,25 @@
   };
   // Com mais de um tipo ligado, basta a pessoa ter um deles.
   const temTipo = (f, r) => !!(r && r.n) && f.tipos.some((t) => r.n[TIPOS_DA_LISTA[t]] > 0);
+  const deOnde = (f, resto) => (f.fora ? 'na lista de desejos ou fora dela' : resto);
   const nomeDosTipos = (f) => {
     const nomes = f.tipos.map((t) => Object.keys(RARAS).find((n) => RARAS[n][1] === t));
     return nomes.length > 1 ? nomes.slice(0, -1).join(', ') + ' ou ' + nomes[nomes.length - 1] : nomes[0] || '';
   };
   // true: tem carta com esse mínimo de corações (e de um dos tipos ligados); false: não tem; null: falta ver
-  const temQuerida = (f, id) => {
-    const r = rarasDe(id), q = queridasDe(id);
-    if (r && (!r.n || (f.tipos.length && !temTipo(f, r)))) return false;
-    if (!q) return null;
-    if (q.cartas.some((c) => c.quer >= f.min && (!f.tipos.length || f.tipos.includes(c.tipo)))) return true;
-    return q.piso < f.min || q.paginas >= MAX_PAGINAS_POR_PESSOA ? false : null;
+  const olharQueridas = (f, id) => { // -> { tem, falta: a chave a ler agora }
+    const r = rarasDe(chaveDaPessoa(f, id));
+    if (r && (!r.n || (f.tipos.length && !temTipo(f, r)))) return { tem: false };
+    let falta = null;
+    for (const k of chavesQueridas(f, id)) {
+      const tipo = k.split(':')[2], q = queridasDe(k);
+      if (tipo && r && !(r.n[TIPOS_DA_LISTA[tipo]] > 0)) continue;
+      if (q && q.cartas.some((c) => c.quer >= f.min && (!f.tipos.length || f.tipos.includes(c.tipo)))) return { tem: true };
+      if (!q || (q.piso >= f.min && q.paginas < MAX_PAGINAS_POR_PESSOA)) falta = falta || k;
+    }
+    return falta ? { tem: null, falta } : { tem: false };
   };
+  const temQuerida = (f, id) => olharQueridas(f, id).tem;
   const filtrando = (f) => f.tipos.length > 0 || f.min !== null;
   const rarasDe = (id) => { const r = rarasDaPessoa.get(id); return r && Date.now() - r.em < TTL_RARAS ? r : null; };
   const donoDaLinha = (item) => {
@@ -6425,6 +6460,7 @@
     const linhas = linhasDaJanela(caixa);
     f.texto.hidden = !filtrando(f) && !f.carta;
     if (f.cor.hidden !== !!f.carta) f.cor.hidden = !!f.carta; // carta procurada pelo nome: os corações já são os dela
+    if (f.botaoFora.getAttribute('aria-pressed') !== String(f.fora)) f.botaoFora.setAttribute('aria-pressed', String(f.fora));
     const rotulo = f.min !== null && f.rodando && !f.parado ? 'Parar' : 'Buscar';
     if (f.buscar.textContent !== rotulo) f.buscar.textContent = rotulo;
     const restam = f.min !== null && !f.carta && rotulo === 'Buscar' && f.limite < linhas.length;
@@ -6446,7 +6482,7 @@
         if (el.hasAttribute('data-clk-fora') === !!tem) el.toggleAttribute('data-clk-fora', !tem);
       });
       const nome = f.tipos.length ? nomeDosTipos(f) + ' ' : '', ate = Math.min(f.limite, linhas.length);
-      const texto = `${nome}da sua lista com ${num(f.min)} corações ou mais: ${achadas === 1 ? '1 pessoa' : achadas + ' pessoas'}`
+      const texto = `${nome}${deOnde(f, 'da sua lista')} com ${num(f.min)} corações ou mais: ${achadas === 1 ? '1 pessoa' : achadas + ' pessoas'}`
         + (vistas < ate ? ` · ${f.parado ? 'parei, vi' : (pausaAte() > Date.now() ? 'o site pediu uma pausa, ' : '') + 'vendo'} ${vistas} de ${ate}${f.parado ? '' : '…'}` : ` entre ${ate}`)
         + (caixa.querySelector('.donos__mais-gente') && vistas === linhas.length ? ' · "Mostrar mais" traz as próximas' : '');
       const inicial = texto[0].toUpperCase() + texto.slice(1);
@@ -6454,7 +6490,7 @@
       return;
     }
     for (const { el, id } of linhas) {
-      const r = f.tipos.length && id && rarasDe(id), tem = temTipo(f, r);
+      const r = f.tipos.length && id && rarasDe(chaveDaPessoa(f, id)), tem = temTipo(f, r);
       if (r) vistas++;
       if (tem) achadas++;
       const fora = f.tipos.length > 0 && !tem;
@@ -6462,7 +6498,7 @@
     }
     if (!f.tipos.length) return;
     const mais = caixa.querySelector('.donos__mais-gente');
-    const texto = `${nomeDosTipos(f)} da sua lista de desejos: ${achadas === 1 ? '1 pessoa' : achadas + ' pessoas'}`
+    const texto = `${nomeDosTipos(f)} ${deOnde(f, 'da sua lista de desejos')}: ${achadas === 1 ? '1 pessoa' : achadas + ' pessoas'}`
       + (vistas < linhas.length ? ` · ${pausaAte() > Date.now() ? 'o site pediu uma pausa, ' : ''}vendo ${vistas} de ${linhas.length}…` : ` entre ${linhas.length}`)
       + (mais && vistas === linhas.length ? ' · "Mostrar mais" procura nas próximas' : '');
     if (f.texto.textContent !== texto) f.texto.textContent = texto;
@@ -6474,12 +6510,12 @@
     const precisa = () => caixa.isConnected && (f.min !== null ? !f.parado : f.tipos.length > 0) && !f.carta && filtrosDeTipo.get(caixa) === f;
     const faltam = () => {
       const linhas = linhasDaJanela(caixa).filter(({ id }) => id);
-      return f.min === null ? linhas.filter(({ id }) => !rarasDe(id)) : linhasDaJanela(caixa).slice(0, f.limite).filter(({ id }) => id && temQuerida(f, id) === null);
+      return f.min === null ? linhas.filter(({ id }) => !rarasDe(chaveDaPessoa(f, id))) : linhasDaJanela(caixa).slice(0, f.limite).filter(({ id }) => id && temQuerida(f, id) === null);
     };
     let erros = 0;
     try {
       while (precisa() && erros < 5) {
-        await trazerPessoas(linhasDaJanela(caixa).map(({ id }) => id).filter(Boolean));
+        await trazerPessoas(linhasDaJanela(caixa).filter(({ id }) => id).flatMap(({ id }) => [...new Set([chaveDaPessoa(f, id), ...(f.min !== null ? chavesQueridas(f, id) : [])])]));
         // Em grupos, no intervalo de sempre; antes, quem tem mais cartas da sua lista. Se o site andou reclamando, grupos menores.
         const quantas = Math.min(siteReclamou() ? 3 : PESSOAS_POR_VEZ, vagasNoMinuto());
         const grupo = faltam()
@@ -6498,14 +6534,15 @@
             if (!meuId) throw new Error('cartinha-likes: sem o código do jogador');
           }
           const ver = async ({ id }) => {
+            const chave = chaveDaPessoa(f, id);
             try {
-              if (f.min !== null) { await lerQueridas(id); return; }
-              const d = await api(buscaDasCartas(id, meuId), true);
-              guardarRaras(id, d);
-              guardarCartas(id, d);
+              if (f.min !== null) { const { falta } = olharQueridas(f, id); if (falta) await lerQueridas(falta); return; }
+              const d = await api(buscaDasCartas(chave, meuId), true);
+              guardarRaras(chave, d);
+              guardarCartas(chave, d);
             } catch (e) {
               if (!/: (403|404) em /.test(e.message)) throw e;
-              guardarRaras(id, null); // coleção fechada: conta como quem não tem
+              guardarRaras(chave, null); // coleção fechada: conta como quem não tem
             }
           };
           const res = await naFila([], async () => {
@@ -6533,10 +6570,17 @@
     el.innerHTML = `<div class="clk-filtro__linha">
         <label title="Só quem tem, da sua lista de desejos, um personagem com pelo menos esse número de corações">${ICONE_QUER}<span>a partir de</span><input class="entrada" inputmode="numeric" maxlength="5" aria-label="Mínimo de corações"></label>
         <label title="Quantas pessoas ver: cada página são ${PESSOAS_POR_PAGINA} pessoas desta lista, 1 busca por pessoa"><span>Páginas</span><input class="entrada" inputmode="numeric" maxlength="3" value="${PAGINAS_FILTRO}" aria-label="Quantas páginas de pessoas ver"></label>
+        <button type="button" class="ficha clk-fora-da-lista" aria-pressed="false" title="Contar também as cartas que não estão na sua lista de desejos">Incluir fora da lista</button>
         <button type="button" class="ficha" hidden>Buscar mais</button><button type="button" class="ficha">Buscar</button>
       </div>`;
     const [coracoes, paginas] = el.querySelectorAll('input');
-    [f.mais, f.buscar] = el.querySelectorAll('button');
+    [f.botaoFora, f.mais, f.buscar] = el.querySelectorAll('button');
+    f.botaoFora.addEventListener('click', () => {
+      segurarAltura(f, caixa);
+      f.fora = !f.fora;
+      aplicarTipo(caixa);
+      if (filtrando(f)) procurarTipo(caixa);
+    });
     const comecar = (somar) => {
       const min = inteiro(coracoes), n = inteiro(paginas);
       if (min === null) { coracoes.focus(); return; }
@@ -6563,7 +6607,7 @@
     });
   };
   const tirarTipos = () => {
-    for (const [caixa, f] of filtrosDeTipo) { f.tipos = []; f.min = null; f.carta = null; f.el.remove(); f.cor.remove(); f.texto.remove(); caixa.style.removeProperty('min-height'); }
+    for (const [caixa, f] of filtrosDeTipo) { f.tipos = []; f.fora = false; f.min = null; f.carta = null; f.el.remove(); f.cor.remove(); f.texto.remove(); caixa.style.removeProperty('min-height'); }
     filtrosDeTipo.clear();
     for (const el of document.querySelectorAll('.clk-modos, .clk-busca-carta, .clk-sugestoes')) el.remove();
     for (const nome of ['data-clk-fora', 'data-clk-tem', 'data-clk-carta']) for (const el of document.querySelectorAll(`[${nome}]`)) el.removeAttribute(nome);
@@ -6591,7 +6635,7 @@
         texto.className = 'clk-raras__texto';
         texto.setAttribute('role', 'status');
         texto.hidden = true;
-        f = { el, texto, tipos: [], min: null, limite: 0, parado: false, carta: null, erro: '', rodando: false };
+        f = { el, texto, tipos: [], fora: false, min: null, limite: 0, parado: false, carta: null, erro: '', rodando: false };
         porFiltroDeCoracoes(caixa, f);
         filtrosDeTipo.set(caixa, f);
         el.addEventListener('click', (ev) => {
