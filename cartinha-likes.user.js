@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.55
-// @novidade     Em "Quem tem", escolha um nível ou raridade e veja quantas pessoas estão abertas e fechadas para troca.
+// @version      4.56
+// @novidade     Em "Quem tem", o botão "Sem foil" esconde quem só tem a carta em foil.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2485,7 +2485,7 @@
     .clk-sugestoes small{display:block;font-size:12px;color:var(--tinta-2)}
     .donos__linha[data-clk-tem]::after{content:attr(data-clk-tem);display:block;padding-left:52px;font-size:12px;color:var(--tinta)}
     .clk-raras__texto{margin:0;font-size:13px;color:var(--tinta-2)}
-    .clk-raras__texto[hidden],.donos>.donos__item[data-clk-fora]{display:none!important}
+    .clk-raras__texto[hidden],.donos>.donos__item:is([data-clk-fora],[data-clk-so-foil]){display:none!important}
     .donos[data-clk-tipo~="holo"] .donos__cartas>:has(.tcg-lvl-holo){order:-1}
     .donos[data-clk-tipo~="shard"] .donos__cartas>:has(.tcg-lvl-shard){order:-1}
     .donos[data-clk-tipo~="lent"] .donos__cartas>:has(.tcg-lvl-lent){order:-1}
@@ -2524,6 +2524,7 @@
     .clk-trocam>span{display:inline-flex;align-items:center;gap:6px}
     .clk-trocam>span::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--cor)}
     .clk-trocam b{color:var(--tinta)}
+    .clk-so-foil{margin:0;font-size:14px;line-height:1.3;color:var(--tinta-2)}
     .donos__sinal--proposta.is-com-a-carta[data-clk-vazado]{background:var(--painel-2);color:var(--marca)} /* o contorno verde do jogo fica */
     /* Carta escolhida para a troca: no lugar do contorno e da marca do jogo, uma camada verde leve por cima da carta */
     /* Ao escolher cartas para a troca: o nome sobe, para não ficar atrás dos selinhos. A faixa de likes, medida pelo nome, sobe junto */
@@ -6138,7 +6139,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarTrocam(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarMinhas(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarTrocam(); tirarSemFoil(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarMinhas(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -6158,6 +6159,7 @@
     examinarDesejos();
     examinarBusca();
     examinarQuemTemEQuer();
+    examinarSemFoil();
     examinarTrocam();
     examinarSinais();
     examinarTipos();
@@ -6602,11 +6604,53 @@
       setTimeout(agendar, ESPERA_FALHA + 500);
     } finally { l.lendo = false; agendar(); }
   };
-  const contarTrocas = (donos, nome) => {
-    const rara = RARAS[nome], nivel = ROMANOS.indexOf(nome.slice(6)) + 1;
+  // "Sem foil": esconde quem só tem a carta em foil; com um tipo escolhido, quem só tem aquele tipo em foil. Fica guardado.
+  const semFoil = () => gmLer('semFoil', false) === true;
+  const doTipo = (v, nome) => {
+    const [acabamento, nivel] = versaoSolta(v.finish, v.level).split('|');
+    return RARAS[nome] ? acabamento === RARAS[nome][0] : acabamento === 'normal' && +nivel === ROMANOS.indexOf(nome.slice(6)) + 1;
+  };
+  const tirarSemFoil = () => {
+    for (const x of document.querySelectorAll('.clk-sem-foil, .clk-so-foil')) x.remove();
+    for (const x of document.querySelectorAll('[data-clk-so-foil]')) x.removeAttribute('data-clk-so-foil');
+  };
+  const examinarSemFoil = () => {
+    for (const caixa of document.querySelectorAll('.modal__caixa')) {
+      const fichas = caixa.querySelector('.donos__filtros .filtros__fichas');
+      if (!/^\s*Quem tem/.test(caixa.textContent)) continue;
+      const tipo = fichasDeEstilo(caixa).find(ligada), ligado = semFoil();
+      let temFoil = false, fora = 0;
+      for (const el of caixa.querySelectorAll('.donos > .donos__item')) {
+        const versoes = (donoDaLinha(el) || {}).versoes || [], contam = tipo ? versoes.filter((v) => doTipo(v, tipo.nome)) : versoes;
+        if (versoes.some((v) => v.foil)) temFoil = true;
+        const some = ligado && !!fichas && contam.length > 0 && contam.every((v) => v.foil);
+        if (some) fora++;
+        if (el.hasAttribute('data-clk-so-foil') !== some) el.toggleAttribute('data-clk-so-foil', some);
+      }
+      if (!fichas) continue;
+      let b = fichas.querySelector(':scope > .clk-sem-foil'), aviso = caixa.querySelector('.clk-so-foil');
+      if (!temFoil && !ligado) { if (b) b.remove(); } else {
+        if (!b) {
+          b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'ficha clk-sem-foil';
+          b.textContent = 'Sem foil';
+          b.title = 'Esconder quem só tem a carta em foil';
+          b.addEventListener('click', () => { gmGravar('semFoil', !semFoil()); examinarSemFoil(); examinarTrocam(); });
+        }
+        if (fichas.lastElementChild !== b) fichas.append(b); // os tipos que chegam com "Mostrar mais" entram antes dele
+        if (b.getAttribute('aria-pressed') !== String(ligado)) b.setAttribute('aria-pressed', String(ligado));
+      }
+      if (!fora) { if (aviso) aviso.remove(); continue; }
+      const texto = fora === 1 ? '1 pessoa só com foil escondida' : `${fora} pessoas só com foil escondidas`;
+      if (!aviso) { aviso = document.createElement('p'); aviso.className = 'clk-so-foil'; fichas.parentElement.append(aviso); }
+      if (aviso.textContent !== texto) aviso.textContent = texto;
+    }
+  };
+  const contarTrocas = (donos, nome, soSemFoil) => {
     let abertas = 0, fechadas = 0;
     for (const o of donos) {
-      if (!(o.versions || []).some((v) => { const [acabamento, n] = versaoSolta(v.finish, v.level).split('|'); return rara ? acabamento === rara[0] : acabamento === 'normal' && +n === nivel; })) continue;
+      if (!(o.versions || []).some((v) => doTipo(v, nome) && !(soSemFoil && v.foil))) continue;
       if (o.locked || o.trades_with_viewer === false) fechadas++; else abertas++;
     }
     return { abertas, fechadas };
@@ -6622,15 +6666,15 @@
       if (!cid) { if (linha) linha.remove(); continue; }
       const d = donosDe({ cid }), pronto = d && d.pronto;
       if (!pronto) lerDonosParaContar(cid, () => caixa.isConnected && !!escolhido());
-      const l = leiturasDeDonos.get(cid), t = pronto && contarTrocas(d.mapa.values(), tipo.nome);
+      const l = leiturasDeDonos.get(cid), t = pronto && contarTrocas(d.mapa.values(), tipo.nome, semFoil());
       const html = t ? `<span style="--cor:var(--marca)"><b>${t.abertas}</b>${t.abertas === 1 ? 'aberta' : 'abertas'} para troca</span>`
         + `<span style="--cor:var(--erro)"><b>${t.fechadas}</b>${t.fechadas === 1 ? 'fechada' : 'fechadas'} para troca</span>`
         : l && l.falhou ? 'Não deu para contar agora. Tentando de novo…' : 'Contando quem troca…';
       if (!linha) { linha = document.createElement('p'); linha.className = 'clk-trocam'; filtros.append(linha); }
-      if (linha.dataset.html === tipo.nome + html) continue;
-      linha.dataset.html = tipo.nome + html;
+      if (linha.dataset.html === tipo.nome + semFoil() + html) continue;
+      linha.dataset.html = tipo.nome + semFoil() + html;
       linha.innerHTML = html;
-      linha.title = t ? `Pessoas que têm a carta em ${tipo.nome}. Fechada: travou a carta ou não aceita trocar com você.`
+      linha.title = t ? `Pessoas que têm a carta em ${tipo.nome}${semFoil() ? ', sem contar as foil' : ''}. Fechada: travou a carta ou não aceita trocar com você.`
         + (d.total > MAX_PAGINAS_DA_BUSCA * DONOS_POR_PAGINA ? ` Conta só os primeiros ${MAX_PAGINAS_DA_BUSCA * DONOS_POR_PAGINA} donos.` : '') : '';
     }
   };
