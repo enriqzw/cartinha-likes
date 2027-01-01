@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.57
-// @novidade     Figurinhas do recado: arraste os cantos de cima da caixa para aumentar e fixe quantas quiser.
+// @version      4.58
+// @novidade     No Catálogo, o botão "Sem apagar" mostra com cor também as cartas que você não tem.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js

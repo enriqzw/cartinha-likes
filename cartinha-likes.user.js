@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.57
-// @novidade     Figurinhas do recado: arraste os cantos de cima da caixa para aumentar e fixe quantas quiser.
+// @version      4.58
+// @novidade     No Catálogo, o botão "Sem apagar" mostra com cor também as cartas que você não tem.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2927,6 +2927,9 @@
     .clk-minhas b{padding:0 3px 0 7px;font-weight:800}
     .clk-minhas .ficha__ponto{flex:none;display:grid;place-items:center;width:22px;height:22px;margin:0;border:2px solid #111;box-sizing:border-box;
       color:#fff;font-size:9px;font-style:normal;font-weight:900;line-height:1;text-shadow:0 1px 2px #000,0 0 2px #000}
+    /* Catálogo: o botão no canto direito das fichas que tira o cinza das cartas que você não tem */
+    .clk-acesas{order:99;margin-left:auto}
+    .grade-cartas[data-clk-acesas]>.vaga.is-faltando :is(.tcg-card,.mini){filter:none;opacity:1}
     /* Catálogo: "Já tenho" e "Faltam" na raridade escolhida */
     .grade-cartas[data-clk-so-raras]>.vaga:not([data-clk-fica]){display:none}
     /* com as cartas escondidas, o fim da lista ficaria sempre à vista e o jogo pediria uma página atrás da outra: fica longe até a vez dela (escondido não serve: mede 0, e o jogo acha que está na tela) */
@@ -4716,14 +4719,14 @@
   const raraDoCatalogo = () => { // a ficha ligada, se há uma obra escolhida: { caixa, nome, campo }
     const caixa = NO_CATALOGO.test(location.pathname) && document.querySelector('.tela > .filtros__fichas');
     const obra = caixa && document.querySelector('.tela > .filtros .filtros__linha > .seletor.is-escolhida:nth-child(2)');
-    const ficha = obra && caixa.querySelector('.ficha[aria-pressed="true"]:not(.clk-da-rara)');
+    const ficha = obra && caixa.querySelector('.ficha[aria-pressed="true"]:not(.clk-da-rara, .clk-acesas)');
     const nome = ficha ? ficha.textContent.replace(/[\d.]+\s*$/, '').trim() : '';
     if (!RARAS[nome]) return null;
     const chaveDela = RARAS[nome][1];
     return { caixa: ficha.parentElement, nome, campo: 'has' + chaveDela[0].toUpperCase() + chaveDela.slice(1) };
   };
   const tipoDoCatalogo = () => { // o tipo escolhido (nível ou raridade; Foil não tem moldura própria), com ou sem obra: { nome }
-    const ficha = NO_CATALOGO.test(location.pathname) && document.querySelector('.tela > .filtros__fichas .ficha[aria-pressed="true"]:not(.clk-da-rara)');
+    const ficha = NO_CATALOGO.test(location.pathname) && document.querySelector('.tela > .filtros__fichas .ficha[aria-pressed="true"]:not(.clk-da-rara, .clk-acesas)');
     const nome = ficha ? ficha.textContent.replace(/[\d.]+\s*$/, '').trim() : '';
     return RARAS[nome] || ROMANOS.some((x) => nome === 'Nível ' + x) ? { nome } : null;
   };
@@ -4930,6 +4933,30 @@
       if (!tipo || (filtroRaras && !vaga.hasAttribute('data-clk-fica'))) { naRara.unobserve(vaga); if (copia) copia.remove(); }
       else if (!copia || copia.dataset.rara !== tipo.nome) naRara.observe(vaga);
     }
+  };
+  // O jogo deixa cinza as cartas que você não tem. O botão no canto das fichas mostra todas com cor; a escolha fica guardada.
+  const cartasAcesas = () => gmLer('cartasAcesas', false) === true;
+  const tirarAcesas = () => {
+    for (const x of document.querySelectorAll('.clk-acesas')) x.remove();
+    for (const x of document.querySelectorAll('[data-clk-acesas]')) x.removeAttribute('data-clk-acesas');
+  };
+  const examinarAcesas = () => {
+    const caixa = NO_CATALOGO.test(location.pathname) && document.querySelector('.tela > .filtros__fichas');
+    const grades = caixa ? document.querySelectorAll('.tela > .grade-cartas') : [];
+    if (!grades.length) { tirarAcesas(); return; }
+    let b = caixa.querySelector(':scope > .clk-acesas');
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ficha clk-acesas';
+      b.innerHTML = ICONE_OLHO + 'Sem apagar';
+      b.title = 'Mostrar com cor também as cartas que você não tem';
+      b.addEventListener('click', () => { gmGravar('cartasAcesas', !cartasAcesas()); examinarAcesas(); });
+      caixa.prepend(b); // vai para o canto pelo CSS: no fim da fila, disputaria o lugar com "Já tenho" e "Faltam"
+    }
+    const ligado = cartasAcesas();
+    if (b.getAttribute('aria-pressed') !== String(ligado)) b.setAttribute('aria-pressed', String(ligado));
+    for (const g of grades) if (g.hasAttribute('data-clk-acesas') !== ligado) g.toggleAttribute('data-clk-acesas', ligado);
   };
   // Trocar de ficha pode não pôr carta nova na tela: confere depois do clique também.
   document.addEventListener('click', (ev) => { if (ev.target.closest && ev.target.closest('.filtros__fichas')) agendar(); }, true);
@@ -6151,7 +6178,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarTrocam(); tirarSemFoil(); tirarPuxadores(); tirarFixadas(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarMinhas(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarTrocam(); tirarSemFoil(); tirarPuxadores(); tirarFixadas(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarAcesas(); tirarMinhas(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -6190,6 +6217,7 @@
     examinarChat();
     examinarOrdem();
     examinarRaras();
+    examinarAcesas();
     examinarMinhasDaObra();
     examinarMolduras();
     examinarOlho();
