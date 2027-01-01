@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.49
-// @novidade     Ao montar uma troca, o saldo de likes e selinhos aparece na hora; no Quem é?, o nome sai depois do 1º erro.
+// @version      4.50
+// @novidade     Nas propostas, a carta que você já tem mostra em que nível e raridades você a tem. As cartas voltaram ao aviso de troca aceita.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -383,6 +383,7 @@
     queridas: 30 * 60 * 1000,  // ...as mais desejadas...
     cartas: 5 * 60 * 1000,     // ...e as cartas dela
     jatem: 10 * 60 * 1000,     // na troca: o que a outra pessoa já tem
+    meustipos: 10 * 60 * 1000, // nas propostas: em que nível e raridades você tem um personagem fora da sua lista
     eu: Infinity,              // o código de quem está jogando
   };
   const contaNaTela = () => { const el = document.querySelector('.casca__eu .pessoa__apelido'); return el ? el.textContent.trim() : ''; };
@@ -430,6 +431,15 @@
   const meusNiveis = new Map();
   const guardarMeusNiveis = (j) => {
     for (const c of (j && Array.isArray(j.characters) && j.characters) || []) if ('highest_level_owned' in c) meusNiveis.set(c.character_id || c.id, c.highest_level_owned);
+  };
+  // Em que tipos você tem cada personagem: { em, nivel (o maior, ou 0), raras }. Vem na lista de desejos e no Catálogo.
+  const meusTipos = new Map();
+  const guardarMeusTipos = (lista) => {
+    for (const c of Array.isArray(lista) ? lista : []) {
+      if (!c || !('owned' in c) || !('highest_level_owned' in c)) continue;
+      const raras = Object.values(RARAS).filter((x) => c[x[0] === 'holographic' ? 'has_holo' : 'has_' + x[0]]).map((x) => x[1]);
+      meusTipos.set(c.character_id || c.id, { em: Date.now(), nivel: (c.owned && c.highest_level_owned) || 0, raras });
+    }
   };
   // A sua lista de desejos: o jogo a baixa ao abrir e a recebe inteira de novo a cada coração posto ou tirado. Nenhuma busca a mais.
   let meusDesejos = null;
@@ -599,14 +609,14 @@
       while (historicoVisto.size > 1000) historicoVisto.delete(historicoVisto.keys().next().value);
     }
     if (caminho === '/works') { guardarNomesDasObras(j); obrasP = Promise.resolve(mapaDasObras(j)); obrasEm = Date.now(); return; }
-    if (caminho.startsWith('/me/wishlist')) { conferirDesejos(caminho, j); guardarMeusNiveis(j); guardarMeusDesejos(j); }
+    if (caminho.startsWith('/me/wishlist')) { conferirDesejos(caminho, j); guardarMeusNiveis(j); guardarMeusTipos(j.characters); guardarMeusDesejos(j); }
     if (caminho === '/me/trades/pending') guardarPendentes(j);
     if (/^\/me\/trades\/(pending|history|[0-9a-f-]{36}\/previous)$/i.test(caminho)) ocioso(() => { try { guardarRecados([...(j.sent || []), ...(j.received || []), ...(j.items || [])]); } catch (e) { console.warn(e); } });
     if (/^\/me\/minigames\/mais-ou-menos(\/|$)/.test(caminho)) lerMaisOuMenos(j);
     // Os leilões entram na hora, antes de a tela ser examinada: assim a lista não é pedida de novo.
     if (caminho === '/auctions') (j.items || []).forEach((a) => { if (a && a.status === 'open') anotarLeilao(a); });
     else if (/^\/auctions\/[0-9a-f-]{36}$/i.test(caminho)) anotarLeilao(j);
-    if (caminho === '/catalog') guardarFotos(j);
+    if (caminho === '/catalog') { guardarFotos(j); guardarMeusTipos(j.entries); }
     // Com uma raridade ou o foil ligados no Catálogo, "owners" é só quem tem naquela raridade: não vale como o total do personagem.
     const parcial = caminho === '/catalog' && /[?&](owned_as|foil)=/.test(url);
     if (caminho === '/me/cards') { // "Só os que <pessoa> tem" ligado na troca
@@ -1887,23 +1897,28 @@
   let escondeuEm = document.hidden ? Date.now() : 0, voltouEm = 0;
   document.addEventListener('visibilitychange', () => { if (document.hidden) escondeuEm = Date.now(); else voltouEm = Date.now(); });
   const avisoDesde = () => (escondeuEm && (document.hidden || Date.now() - voltouEm < 60000) ? escondeuEm : Date.now()) - RECENTE;
-  // Avisos que chegam juntos dividem a mesma busca.
+  // Avisos que chegam juntos dividem a mesma busca. Ela não entra na fila: com a janela da troca carregando cartas, a vez demorava
+  // mais que o aviso. É 1 só, e cabe na folga entre o teto do script e o limite do site; sem essa folga, espera a vez como as outras.
+  const FOLGA_DO_AVISO = 20;
   const buscaDividida = (caminho) => {
     let p = null, esperando = [];
     return (el) => {
       esperando.push(el);
-      // Só entra na fila depois de p estar guardado: com a fila vazia a busca começa na hora, o "p = null" vinha
-      // antes da atribuição, e a primeira resposta valia para sempre.
-      p = p || Promise.resolve().then(() => naFila([], () => {
+      // Só começa depois de p estar guardado: senão o "p = null" viria antes da atribuição, e a primeira resposta valeria para sempre.
+      p = p || (async () => {
+        await null;
+        while (document.hidden) await new Promise((ok) => document.addEventListener('visibilitychange', ok, { once: true }));
+        const alguem = esperando.some(avisoVale);
         p = null; // quem chegar daqui em diante precisa de uma busca nova
         esperando = [];
-        return api(caminho);
-      }, { precisa: () => esperando.some(avisoVale), nota: () => 10 }))
-        .then((d) => { if (d === 'pulado') { p = null; esperando = []; } return d; });
+        return alguem ? api(caminho, vagasNoMinuto() > -FOLGA_DO_AVISO && pausaAte() <= Date.now()) : 'pulado';
+      })();
       return p;
     };
   };
-  const pedirHistorico = buscaDividida('/me/trades/history');
+  // Separado por fim: cada página tem só 10 trocas, e uma aceita derruba na hora as outras propostas com as mesmas cartas. Com as vencidas
+  // junto, a que interessa podia nem vir.
+  const pedirHistorico = { completed: buscaDividida('/me/trades/history?status=completed'), rejected: buscaDividida('/me/trades/history?status=rejected') };
   const pedirPendentes = buscaDividida('/me/trades/pending');
   const semEspacos = (t) => String(t || '').replace(/\s+/g, ' ').trim();
   const acharTroca = (d, eu, nome, status, desde) => (d && d.items || []).filter((t) => t.status === status && !trocasUsadas.has(t.id)
@@ -1955,10 +1970,11 @@
     if (qual === 'rapida') { el.setAttribute('data-clk-espera', ''); return; }
     const soltar = () => { if (!('clkRapida' in el.dataset)) el.removeAttribute('data-clk-espera'); };
     if (qual === 'duvida') { el.setAttribute('data-clk-espera', ''); setTimeout(soltar, ESPERA_RECUSA); }
-    // o histórico pode atrasar um instante, ou a busca falhar: tenta mais uma vez
-    for (let vez = 0; vez < 2 && precisa(); vez++) {
+    // o histórico pode atrasar um instante, ou a busca falhar: tenta mais duas vezes, com um respiro antes
+    for (let vez = 0; vez < 3 && precisa(); vez++) {
       try {
-        const d = await pedirHistorico(el);
+        if (vez) await sono(vez * 1500);
+        const d = await pedirHistorico[tipo.status](el);
         const eu = await meuApelido(precisa);
         const t = acharTroca(d, eu, nome, tipo.status, desde);
         if (!t) continue;
@@ -2512,6 +2528,10 @@
     @keyframes clk-surgir{from{opacity:0}}
     .donos__sinal--proposta.is-com-a-carta[data-clk-vazado]{background:var(--painel-2);color:var(--marca)} /* o contorno verde do jogo fica */
     /* Carta escolhida para a troca: no lugar do contorno e da marca do jogo, uma camada verde leve por cima da carta */
+    /* Ao escolher cartas para a troca: o nome sobe, para não ficar atrás dos selinhos. A faixa de likes, medida pelo nome, sobe junto */
+    .opcao:has(>.opcao__renda) .mini__nome{padding-bottom:13px}
+    .opcao .mini-selos__fila>*{width:19px;height:19px} /* ✓ e coração, um pouco menores ali; os do script têm a mesma medida */
+    .opcao .mini-selos__fila>* svg{width:10px;height:10px}
     .opcao.is-ligada{box-shadow:none}
     .opcao.is-ligada>.opcao__marca{display:none}
     .opcao.is-ligada::after{content:"";position:absolute;inset:0;z-index:2;border-radius:inherit;background:#2fd07a3d;pointer-events:none}
@@ -2722,7 +2742,14 @@
     .clk-desejadas .clk-raridade{gap:3px}
     .clk-desejadas .clk-raridade>i{width:8px;height:8px}
     .clk-desejadas .clk-raridade>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+    /* À direita, no mesmo quadrinho, os tipos em que você já tem o personagem. O nome continua com o espaço que tinha */
+    .clk-desejadas>span[data-tipos]{max-width:100%}
+    .clk-desejadas>span[data-tipos]>span:not(.clk-desejadas__likes,.clk-desejadas__tenho){max-width:118px}
+    .clk-desejadas>span>.clk-desejadas__tenho{flex:none;align-self:stretch;display:grid;grid-template-rows:repeat(2,auto);grid-auto-flow:column;align-content:center;gap:2px 6px;margin-left:3px;padding:0 3px 0 8px;border-left:1px solid var(--linha-forte);font-size:10px;font-weight:700;line-height:1.2}
+    .clk-desejadas>span>.clk-desejadas__tenho[data-extenso]{flex:0 1 auto;box-sizing:border-box;min-width:84px;display:flex;flex-wrap:wrap;gap:1px 12px;padding:0 6px 0 10px;font-size:12px;font-weight:600}
+    .clk-desejadas__tenho>small{flex:none;width:0;min-width:100%}
     .clk-desejadas small{display:block;font-size:10px;font-weight:400;color:var(--tinta-2);overflow:hidden;text-overflow:ellipsis}
+    .clk-desejadas .clk-raridade:has(>i)+small{padding-left:11px} /* a obra começa embaixo do nome, não da bolinha */
     .clk-diferencas b[data-tom=bom]{color:var(--ok)}
     .clk-diferencas b[data-tom=ruim]{color:var(--erro)}
     /* mais likes, sem perder renda: contorno por sombra, que não muda o tamanho do cartão */
@@ -3187,7 +3214,7 @@
     }
     // Selos de lista de desejos do script: entram na mesma fila, depois dos selos do jogo e do tamanho deles
     const desejos = [...pai.querySelectorAll(':scope > .clk-desejo')];
-    const lado = desejos.length && (fila && fila.lastElementChild ? fila.lastElementChild.getBoundingClientRect().width : Math.min(24, Math.max(16, largura / 3))) / escala;
+    const lado = desejos.length && (fila && fila.lastElementChild ? fila.lastElementChild.getBoundingClientRect().width : Math.min(pai.closest('.opcao') ? 19 : 24, Math.max(16, largura / 3))) / escala;
     return { largura, base: img.offsetWidth, escala, bottom, foilEmbaixo, selos, desejos, lado, src: img.src };
   };
 
@@ -7016,6 +7043,41 @@
     gmGravar('ordemDesejadas', o);
     examinarDiferencas();
   };
+  // Em que nível e raridades você já tem o personagem. Os da sua lista vêm com ela; os que entram só pela obra, 1 busca cada, quando
+  // aparecem na tela, guardada por PRAZOS.meustipos.
+  const pedidosDeTipos = new Map(); // character_id -> 'buscando' ou quando pode pedir de novo
+  const pedirMeusTipos = async (cid) => {
+    const p = pedidosDeTipos.get(cid);
+    if (p === 'buscando' || Date.now() < p) return;
+    pedidosDeTipos.set(cid, 'buscando');
+    let espera = 0;
+    try {
+      const g = await pegarCurto('meustipos', cid);
+      if (g) meusTipos.set(cid, { em: g.em, nivel: g.nivel, raras: g.raras });
+      else {
+        const precisa = () => compararTrocas() && [...document.querySelectorAll(`.clk-desejadas>[data-sem-tipo="${CSS.escape(cid)}"]`)].some((x) => x.offsetParent && perto(x));
+        const d = await naFila([], () => api(`/catalog?character_id=${encodeURIComponent(cid)}&page=1&per_page=60`), { precisa, nota: () => 3 });
+        if (d === 'pulado') return;
+        guardarMeusTipos(d.entries);
+        if (meusTipos.has(cid)) guardarCurto('meustipos', cid, meusTipos.get(cid));
+      }
+      espera = PRAZOS.meustipos; // se nem assim há tipo (ex. só Prêmio), não insiste
+    } catch (e) {
+      console.warn(e);
+      espera = ESPERA_FALHA;
+      setTimeout(() => { for (const x of document.querySelectorAll(`.clk-desejadas>[data-sem-tipo="${CSS.escape(cid)}"]`)) { olheiroDosTipos.unobserve(x); olheiroDosTipos.observe(x); } }, ESPERA_FALHA + 500);
+    } finally { pedidosDeTipos.set(cid, Date.now() + espera); }
+    agendar();
+  };
+  const olheiroDosTipos = new IntersectionObserver((itens) => {
+    for (const x of itens) if (x.isIntersecting && x.target.dataset.semTipo) pedirMeusTipos(x.target.dataset.semTipo);
+  });
+  const tiposQueTenho = (cid) => { // do mais raro para o mais comum: [classe, nome, sigla]
+    const t = meusTipos.get(cid);
+    if (!t) return [];
+    const raras = Object.entries(RARAS).filter(([, x]) => t.raras.includes(x[1])).sort(([, x], [, y]) => PESO_DA_RARA[y[1]] - PESO_DA_RARA[x[1]]);
+    return [...raras.map(([nome, x]) => [x[1], nome, x[2]]), ...(t.nivel ? [[t.nivel, 'Nível ' + (ROMANOS[t.nivel - 1] || t.nivel), ROMANOS[t.nivel - 1] || t.nivel]] : [])];
+  };
   const MAX_DESEJADAS = 8; // as outras ficam escondidas, e o botão "+3" as mostra
   const desejadasDoLado = (cartas) => {
     if (!meusDesejos) return '';
@@ -7024,16 +7086,17 @@
     for (const c of cartas) {
       const soObra = !meusDesejos.personagens.has(c.characterId);
       if (soObra && !meusDesejos.obras.has(c.obraId)) continue;
-      const k = c.characterId + '|' + versaoNaTela(c), g = vistas.get(k) || { nome: seguro(c.nome), obra: seguro(c.serieNome || ''), foto: seguro(fotoDaCarta(c)), soObra, falta: c.euTenho === false, cor: corDaRaridade(c), likes: c.queremPersonagem, peso: pesoDaRaridade({ ...c, foil: false }), n: 0 };
+      const k = c.characterId + '|' + versaoNaTela(c), g = vistas.get(k) || { nome: seguro(c.nome), obra: seguro(c.serieNome || ''), foto: seguro(fotoDaCarta(c)), soObra, cid: c.characterId, falta: c.euTenho === false, tipos: c.euTenho ? tiposQueTenho(c.characterId) : [], cor: corDaRaridade(c), likes: c.queremPersonagem, peso: pesoDaRaridade({ ...c, foil: false }), n: 0 };
       g.n += Math.max(1, (c.cardIds || []).length);
       vistas.set(k, g);
     }
     if (!vistas.size) return '';
-    const todas = [...vistas.values()].sort(compararDesejadas());
+    const todas = [...vistas.values()].sort(compararDesejadas()), porExtenso = todas.length <= 2; // com mais cartas, só as siglas
     const nome = (g) => g.nome + (g.n > 1 ? ' ×' + g.n : ''), resto = todas.slice(MAX_DESEJADAS);
     return `${todas.length > 1 ? botoesDaOrdem() : ''}<div class="clk-desejadas">`
-      + todas.map((g, i) => `<span${i < MAX_DESEJADAS ? '' : ' data-resto'}${g.falta ? ' data-falta' : ''}${g.soObra ? ' data-obra' : ''} title="${nome(g)}${g.obra ? ` (${g.obra})` : ''}: ${g.soObra ? 'a obra está' : 'está'} na sua lista de desejos, e você ${g.falta ? 'não tem' : 'já tem'} este personagem${Number.isFinite(g.likes) ? `. ${num(g.likes)} ${g.likes === 1 ? 'quer' : 'querem'} este personagem` : ''}">`
-        + `<img src="${g.foto}" alt=""${i < MAX_DESEJADAS ? '' : ' loading="lazy"'}><span class="clk-desejadas__likes">${g.soObra ? ICONE_OBRA : ICONE_QUER}${Number.isFinite(g.likes) ? `<b>${g.soObra ? ICONE_QUER : ''}${num(g.likes)}</b>` : ''}</span><span><span class="clk-raridade ${g.cor}">${g.cor ? `<i class="ficha__ponto ${g.cor}"></i>` : ''}<span>${nome(g)}</span></span>${g.obra ? `<small>${g.obra}</small>` : ''}</span></span>`).join('')
+      + todas.map((g, i) => `<span${i < MAX_DESEJADAS ? '' : ' data-resto'}${g.falta ? ' data-falta' : ''}${g.soObra ? ' data-obra' : ''}${g.tipos.length ? ' data-tipos' : g.falta ? '' : ` data-sem-tipo="${seguro(g.cid)}"`} title="${nome(g)}${g.obra ? ` (${g.obra})` : ''}: ${g.soObra ? 'a obra está' : 'está'} na sua lista de desejos, e você ${g.falta ? 'não tem' : 'já tem'} este personagem${g.tipos.length ? ' em ' + g.tipos.map((x) => x[1]).join(', ') : ''}${Number.isFinite(g.likes) ? `. ${num(g.likes)} ${g.likes === 1 ? 'quer' : 'querem'} este personagem` : ''}">`
+        + `<img src="${g.foto}" alt=""${i < MAX_DESEJADAS ? '' : ' loading="lazy"'}><span class="clk-desejadas__likes">${g.soObra ? ICONE_OBRA : ICONE_QUER}${Number.isFinite(g.likes) ? `<b>${g.soObra ? ICONE_QUER : ''}${num(g.likes)}</b>` : ''}</span><span><span class="clk-raridade ${g.cor}">${g.cor ? `<i class="ficha__ponto ${g.cor}"></i>` : ''}<span>${nome(g)}</span></span>${g.obra ? `<small>${g.obra}</small>` : ''}</span>`
+        + `${g.tipos.length ? `<span class="clk-desejadas__tenho"${porExtenso ? ' data-extenso' : ''}>${porExtenso ? '<small>Você já tem</small>' : ''}${g.tipos.map(([classe, tipo, sigla]) => `<span class="clk-raridade tcg-lvl-${classe}"><i class="ficha__ponto tcg-lvl-${classe}"></i><span>${porExtenso ? tipo : sigla}</span></span>`).join('')}</span>` : ''}</span>`).join('')
       + (resto.length ? `<button type="button" class="clk-desejadas__mais" title="${resto.map(nome).join(', ')}"><span>+${num(resto.length)}</span><span>Ver menos</span></button>` : '') + '</div>';
   };
   const tirarDiferencas = () => {
@@ -7074,7 +7137,12 @@
       if (mesa.nextElementSibling !== el) mesa.after(el);
       const html = pilulas.map(({ nome, antes, depois, dif }) => `<span class="pilula" title="${nome}: você dá ${num(antes)} e recebe ${num(depois)}">`
         + `${nome === 'Likes' ? ICONE_QUER : '<i class="moeda" aria-hidden="true"></i>'}<b${dif ? ` data-tom="${dif > 0 ? 'bom' : 'ruim'}"` : ''}>${dif > 0 ? '+' : ''}${num(dif)}</b></span>`).join('') + desejadasDoLado(recebe);
-      if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+      if (el.dataset.html !== html) {
+        for (const x of el.querySelectorAll('[data-sem-tipo]')) olheiroDosTipos.unobserve(x);
+        el.dataset.html = html;
+        el.innerHTML = html;
+        for (const x of el.querySelectorAll('[data-sem-tipo]')) olheiroDosTipos.observe(x);
+      }
       lados.forEach((lado, i) => {
         const raridades = raridadesDoLado(i ? recebe : da);
         let r = lado.querySelector(':scope > .clk-raridades');
