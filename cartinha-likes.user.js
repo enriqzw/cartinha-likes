@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.48
-// @novidade     Quem quer: opção para incluir as cartas fora da sua lista de desejos.
+// @version      4.49
+// @novidade     Ao montar uma troca, o saldo de likes e selinhos aparece na hora; no Quem é?, o nome sai depois do 1º erro.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -598,7 +598,7 @@
       for (const t of j.items || []) { historicoVisto.delete(t.id); historicoVisto.set(t.id, t); }
       while (historicoVisto.size > 1000) historicoVisto.delete(historicoVisto.keys().next().value);
     }
-    if (caminho === '/works') { obrasP = Promise.resolve(mapaDasObras(j)); obrasEm = Date.now(); return; }
+    if (caminho === '/works') { guardarNomesDasObras(j); obrasP = Promise.resolve(mapaDasObras(j)); obrasEm = Date.now(); return; }
     if (caminho.startsWith('/me/wishlist')) { conferirDesejos(caminho, j); guardarMeusNiveis(j); guardarMeusDesejos(j); }
     if (caminho === '/me/trades/pending') guardarPendentes(j);
     if (/^\/me\/trades\/(pending|history|[0-9a-f-]{36}\/previous)$/i.test(caminho)) ocioso(() => { try { guardarRecados([...(j.sent || []), ...(j.received || []), ...(j.items || [])]); } catch (e) { console.warn(e); } });
@@ -2255,6 +2255,130 @@
     });
   };
 
+  // ---------- minijogo "Quem é?": a foto pixelada contra as fotos das obras ----------
+  // Depois do 1º erro o jogo mostra 3 obras, e uma é a do personagem. O script reduz cada foto delas ao tamanho da pixelada e
+  // compara as cores. A certa fica muito mais perto que as outras: num caso real, 8,7 contra 44 da segunda (de 0 a 255, na média).
+  // Gasta uma busca por 60 personagens das 3 obras; as fotos vêm do servidor de imagens, que não entra no limite de buscas.
+  // Não responde pela pessoa. Na 1ª chance não há obra para procurar: fica escrito o que fazer.
+  const QUEM_E_CERTEZA = 16;   // mais perto que isso é ele: para de procurar
+  const QUEM_E_FOLGA = 1.5;    // sem certeza, vale se a segunda estiver pelo menos tantas vezes mais longe
+  const QUEM_E_JUNTAS = 24;    // fotos baixadas ao mesmo tempo
+  const QUEM_E_COMO = 'Segure “Não sei” por 2 segundos para errar de propósito. Com as 3 obras na tela, a extensão diz quem é.';
+  let obrasPeloNome = null;    // nome -> [ids]: há obras diferentes com o mesmo nome
+  function guardarNomesDasObras(j) {
+    obrasPeloNome = new Map();
+    for (const o of Array.isArray(j) ? j : j.works || j.items || []) {
+      const nome = String(o.name || '').trim();
+      obrasPeloNome.set(nome, [...(obrasPeloNome.get(nome) || []), o.id]);
+    }
+  }
+  const coresDe = (imagem, w, h) => {
+    const tela = document.createElement('canvas');
+    tela.width = w; tela.height = h;
+    const c = tela.getContext('2d', { willReadFrequently: true });
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(imagem, 0, 0, w, h);
+    return c.getImageData(0, 0, w, h).data;
+  };
+  const distanciaDasCores = (a, b) => {
+    let t = 0;
+    for (let i = 0; i < a.length; i += 4) t += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+    return t / (a.length / 4 * 3);
+  };
+  const personagensDaObra = async (wid, vale) => {
+    const ler = async (pag) => {
+      while (vale() && vagasNoMinuto() <= 0) await sono(1000);
+      if (!vale()) return { entries: [] };
+      return api(`/catalog?work_id=${encodeURIComponent(wid)}&page=${pag}&per_page=60`, true);
+    };
+    const d = await ler(1), lista = [...(d.entries || [])];
+    for (let pag = 2; pag <= (d.total_pages || 1); pag += 3) { // de 3 em 3, para não despejar tudo de uma vez no site
+      const juntas = [pag, pag + 1, pag + 2].filter((p) => p <= d.total_pages).map(ler);
+      for (const x of await Promise.all(juntas)) lista.push(...(x.entries || []));
+    }
+    return lista;
+  };
+  let quemE = null; // a procura do personagem da vez: {indice, obras, chances, formato, texto, certo}
+  const procurarQuemE = async (q, foto) => {
+    const vale = () => quemE === q && !desligadaAqui();
+    const dizer = (texto) => { q.texto = texto; if (quemE === q) escreverQuemE(texto, q.certo); };
+    try {
+      const w = Math.min(foto.naturalWidth, 32), h = Math.max(1, Math.round(w * foto.naturalHeight / foto.naturalWidth));
+      const alvo = coresDe(foto, w, h);
+      if (!obrasPeloNome) guardarNomesDasObras(await api('/works', true));
+      const ids = q.obras.flatMap((nome) => obrasPeloNome.get(nome) || []);
+      const cartas = (await Promise.all(ids.map((id) => personagensDaObra(id, vale)))).flat()
+        .filter((e) => !q.formato || !e.format || e.format.name === q.formato);
+      const fotos = cartas.flatMap((e) => (e.photos_thumb && e.photos_thumb.length ? e.photos_thumb : [e.image_thumb]).filter(Boolean).map((url, n) => ({ e, url, n })))
+        .sort((a, b) => a.n - b.n); // primeiro a foto principal de cada um
+      const perto = new Map(); // character_id -> {e, d}
+      let i = 0, lidas = 0;
+      const baixar = async () => {
+        while (i < fotos.length && !q.certo && vale()) {
+          const { e, url } = fotos[i++];
+          try {
+            const r = await comPrazo(fetchOriginal(url), 15000, 'foto');
+            if (!r.ok) throw new Error(String(r.status));
+            const imagem = await createImageBitmap(await r.blob());
+            const d = distanciaDasCores(alvo, coresDe(imagem, w, h));
+            imagem.close();
+            if (!(perto.get(e.character_id)?.d <= d)) perto.set(e.character_id, { e, d });
+            if (d <= QUEM_E_CERTEZA) q.certo = true;
+          } catch { /* uma foto que não abre não atrapalha as outras */ }
+          lidas++;
+          if (!q.certo && lidas % 20 === 0) dizer(`Procurando quem é… ${lidas} de ${fotos.length} fotos`);
+        }
+      };
+      await Promise.all(Array.from({ length: QUEM_E_JUNTAS }, baixar));
+      if (!vale()) return;
+      const [a, b] = [...perto.values()].sort((x, y) => x.d - y.d);
+      const nome = (x) => `${x.e.character_name} (${x.e.work ? x.e.work.name : ''})`;
+      if (!a) throw new Error('cartinha-likes: nenhuma foto para comparar');
+      if (!b || b.d >= a.d * QUEM_E_FOLGA) q.certo = true;
+      dizer(q.certo ? `É ${nome(a)}` : `Sem certeza. Os mais parecidos: ${nome(a)} e ${nome(b)}`);
+    } catch (e) {
+      console.warn(e);
+      dizer('Não consegui procurar agora. Se errar de novo, a extensão tenta outra vez.');
+    }
+  };
+  function escreverQuemE(texto, certo) {
+    const pistas = document.querySelector('.mj--quem_e .mj-quem__jogo > .mj-pistas');
+    if (!pistas) return;
+    let el = pistas.parentElement.querySelector(':scope > .clk-quem-e');
+    if (!el) {
+      el = document.createElement('p');
+      el.className = 'clk-quem-e';
+      el.setAttribute('role', 'status');
+      el.append('');
+      pistas.after(el);
+    }
+    if (el.firstChild.data !== texto) el.firstChild.data = texto; // só o texto muda: não dispara o examinar
+    el.classList.toggle('clk-certo', !!certo);
+  }
+  const examinarQuemE = () => {
+    const jogo = document.querySelector('.mj--quem_e .mj-quem__jogo');
+    if (!jogo) { quemE = null; return; }
+    const [formato, obra] = jogo.querySelectorAll('.mj-pista');
+    const escrito = (pista) => pista ? [...pista.querySelectorAll('.mj-pista__texto')].flatMap((t) => [...t.childNodes]).filter((n) => n.nodeType === 3).map((n) => n.data).join('').trim() : '';
+    const varias = [...jogo.querySelectorAll('.mj-pista__obras i')].map((x) => x.textContent.trim());
+    const obras = !obra || obra.matches('.is-fechada') ? [] : varias.length ? varias : [escrito(obra)].filter(Boolean);
+    if (!obras.length) { quemE = null; escreverQuemE(QUEM_E_COMO); return; }
+    const indice = [...document.querySelectorAll('.mj--quem_e .mj-ponto')].findIndex((x) => x.matches('.is-atual'));
+    const mesma = quemE && quemE.indice === indice && obras.every((o) => quemE.obras.includes(o));
+    // já sabe, ou ainda procura com as mesmas obras; sem certeza, cada erro novo (menos obras, foto mais nítida) procura outra vez
+    const chances = jogo.querySelectorAll('.mj-obra__palpites > li').length;
+    if (mesma && (quemE.certo || quemE.chances === chances)) { escreverQuemE(quemE.texto, quemE.certo); return; }
+    const foto = document.querySelector('.mj--quem_e .mj-foto--pixel img');
+    if (!foto || !foto.naturalWidth) {
+      escreverQuemE('Procurando quem é…');
+      if (foto) foto.addEventListener('load', agendar, { once: true });
+      return;
+    }
+    quemE = { indice, obras, chances, formato: escrito(formato), texto: 'Procurando quem é…', certo: false };
+    escreverQuemE(quemE.texto);
+    procurarQuemE(quemE, foto);
+  };
+
   // ---------- tela ----------
   // --clk-z desfaz a escala da carta (algumas telas desenham a carta grande e reduzem com transform),
   // para o selo ter sempre o mesmo tamanho na tela.
@@ -2734,6 +2858,19 @@
     /* Lista de desejos com o olho ligado: os que você já tem */
     .vaga[data-clk-tenho]>:not(.clk-meus-tipos){opacity:.3!important}
     .clk-olho{margin-right:8px}
+    /* saldo na linha das setas: o traço de cada lado encolhe para dar lugar, e a altura da linha não muda */
+    .resumo-troca__divisoria:has(>.clk-saldo)::before{order:-2}
+    .clk-saldo,.clk-likes-do-lado{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;line-height:1}
+    .clk-saldo{height:0;color:var(--tinta);font-size:15px}
+    .clk-saldo--likes{order:-1}
+    .clk-saldo b{font-weight:800}
+    .clk-saldo b[data-tom=bom]{color:var(--ok)}
+    .clk-saldo b[data-tom=ruim]{color:var(--erro)}
+    .clk-likes-do-lado b{color:var(--tinta);font-weight:700}
+    :is(.clk-saldo,.clk-likes-do-lado) svg{flex:none;width:15px;height:15px;fill:#ff6b9a;stroke:none;transform:none}
+    .clk-saldo .moeda{flex:none;width:15px;height:15px;margin:0}
+    .clk-quem-e{margin:0;padding:8px 12px;border-radius:var(--raio-p,10px);background:var(--cor-fraca,#2a2340);color:var(--tinta,#fff);font-size:14px;font-weight:600;line-height:1.35}
+    .clk-quem-e.clk-certo{font-size:17px;font-weight:800;color:var(--ok,#4cd295)}
     .clk-raras-desejos{margin:0 0 14px}
     .vaga__canto--donos[data-clk-donos]{font-size:0}
     .vaga__canto--donos[data-clk-donos]::after{content:attr(data-clk-donos);font-size:12px}
@@ -5000,6 +5137,37 @@
       posicionarAbertas();
     }
   };
+  // ---------- saldo de likes e de selinhos ao montar a troca ----------
+  // Nas linhas que o jogo já tem, sem mover nada: os likes de cada lado junto do "por janela", e o saldo (o que você pede menos o
+  // que você dá) em volta das setas entre os dois lados. Tudo vem das cartas escolhidas, sem busca. Aqui cada carta é uma cópia: o
+  // cardIds dela diz quantas a pessoa tem, não quantas entraram na troca.
+  const tirarSaldo = () => { for (const el of document.querySelectorAll('.clk-saldo, .clk-likes-do-lado')) el.remove(); };
+  const examinarSaldo = () => {
+    for (const resumo of document.querySelectorAll('.modal__caixa .resumo-troca')) {
+      const meio = resumo.querySelector('.resumo-troca__divisoria'), lados = [...resumo.querySelectorAll('.resumo-troca__lado')].slice(0, 2);
+      if (!meio || lados.length !== 2) continue;
+      const por = (pai, classe, html, title) => {
+        let el = pai.querySelector(`:scope > .${classe.replace(/ /g, '.')}`);
+        if (!html) { if (el) el.remove(); return; }
+        if (!el) { el = document.createElement('span'); el.className = classe; pai.append(el); } // no fim, para não atrapalhar o React
+        if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+        if (el.title !== title) el.title = title;
+      };
+      const [da, pede] = lados.map((lado) => {
+        const { cartas, fora } = cartasDoLado(lado), renda = lado.querySelector('.resumo-troca__renda');
+        const likes = fora ? NaN : cartas.reduce((t, c) => t + (c.queremPersonagem || 0), 0); // falta carta: melhor nenhum número que um errado
+        if (renda) por(renda, 'clk-likes-do-lado', Number.isFinite(likes) ? `${ICONE_QUER}<b>${num(likes)}</b>` : '', 'Likes dessas cartas, somados');
+        return { n: cartas.length, likes, renda: renda ? numeroDe(renda.querySelector('.moedas')) : 0 };
+      });
+      const saldo = (classe, icone, nome, antes, depois) => {
+        const dif = depois - antes, vale = (da.n || pede.n) && Number.isFinite(dif);
+        por(meio, 'clk-saldo ' + classe, vale ? `${icone}<b${dif ? ` data-tom="${dif > 0 ? 'bom' : 'ruim'}"` : ''}>${dif > 0 ? '+' : ''}${num(dif)}</b>` : '',
+          vale ? `${nome}: você dá ${num(antes)} e recebe ${num(depois)}` : '');
+      };
+      saldo('clk-saldo--likes', ICONE_QUER, 'Likes', da.likes, pede.likes);
+      saldo('clk-saldo--renda', '<i class="moeda" aria-hidden="true"></i>', 'Selinhos por janela', da.renda, pede.renda);
+    }
+  };
   // Carta que vai direto para trás do "+6" só muda o número do botão, e o observador da página não vê texto mudando.
   for (const tipo of ['click', 'keyup']) {
     document.addEventListener(tipo, (ev) => {
@@ -5854,7 +6022,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -5869,6 +6037,7 @@
     examinarHistorico();
     examinarLeilaoDaCarta();
     examinarMemoria();
+    examinarQuemE();
     examinarFiltro();
     examinarDesejos();
     examinarBusca();
@@ -5878,6 +6047,7 @@
     alargarQuemQuer();
     examinarAbertas();
     examinarMedianaNaTroca();
+    examinarSaldo();
     examinarLado();
     examinarEmTroca();
     examinarVsf();
