@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.53
-// @novidade     O nome da obra, aberto no canto da carta, ficou maior.
+// @version      4.54
+// @novidade     No Catálogo, com uma obra escolhida, cada carta mostra quantas você tem de cada nível e raridade.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2903,6 +2903,12 @@
     .clk-meus-tipos{position:absolute;z-index:4;cursor:pointer;top:32px;right:-6px;display:grid;gap:4px}
     .clk-meus-tipos>.ficha__ponto{display:grid;place-items:center;width:22px;height:22px;margin:0;border:2px solid #111;box-sizing:border-box;
       color:#fff;font-size:9px;font-style:normal;font-weight:900;line-height:1;text-shadow:0 1px 2px #000,0 0 2px #000}
+    /* Catálogo: uma bolinha por tipo que você tem da carta; a partir da 6ª, outra coluna à esquerda */
+    .clk-minhas{position:absolute;z-index:4;cursor:pointer;top:32px;right:-6px;display:grid;grid-template-rows:repeat(5,auto);grid-auto-flow:column;direction:rtl;gap:4px}
+    .clk-minhas>span{direction:ltr;justify-self:start;display:flex;align-items:center;height:22px;border-radius:11px;background:#111;color:#fff;font-size:12px;line-height:1}
+    .clk-minhas b{padding:0 3px 0 7px;font-weight:800}
+    .clk-minhas .ficha__ponto{flex:none;display:grid;place-items:center;width:22px;height:22px;margin:0;border:2px solid #111;box-sizing:border-box;
+      color:#fff;font-size:9px;font-style:normal;font-weight:900;line-height:1;text-shadow:0 1px 2px #000,0 0 2px #000}
     /* Catálogo: "Já tenho" e "Faltam" na raridade escolhida */
     .grade-cartas[data-clk-so-raras]>.vaga:not([data-clk-fica]){display:none}
     /* com as cartas escondidas, o fim da lista ficaria sempre à vista e o jogo pediria uma página atrás da outra: fica longe até a vez dela (escondido não serve: mede 0, e o jogo acha que está na tela) */
@@ -4615,6 +4621,74 @@
       inverter.setAttribute('aria-pressed', String(!!o && o.inverso));
     }
   };
+  // ---------- Catálogo: quantas cartas eu tenho de cada personagem, por tipo ----------
+  // Com uma obra escolhida, cada carta ganha uma bolinha por tipo que você tem dela, como na Lista de desejos, e a quantidade quando
+  // são duas ou mais. O Catálogo só diz o maior nível; o resto sai de "Minhas cartas" daquela obra: 1 busca a cada 48 tipos.
+  const PRAZO_DA_OBRA = 5 * 60 * 1000;
+  const minhasDaObra = new Map(); // código da obra -> { em, lendo, tem: Map personagem -> Map classe -> { n, foil } }
+  const codigoDaObra = new Map(); // nome da obra -> código, que vem nas cartas
+  const obraDoCatalogo = () => {
+    const escolhida = NO_CATALOGO.test(location.pathname) && document.querySelector('.tela > .filtros .filtros__linha > .seletor.is-escolhida:nth-child(2)');
+    if (!escolhida) return '';
+    const nome = escolhida.textContent.trim(), vaga = document.querySelector('.tela .grade-cartas > .vaga'), carta = vaga && cartaDaVaga(vaga);
+    if (carta && carta.obraId && carta.serieNome === nome) codigoDaObra.set(nome, carta.obraId); // ao trocar de obra, as cartas da anterior ainda ficam um instante
+    return codigoDaObra.get(nome) || '';
+  };
+  const lerMinhasDaObra = async (wid, m) => {
+    m.lendo = true;
+    const tem = new Map();
+    try {
+      for (let pag = 1, paginas = 1; pag <= paginas; pag++) {
+        const d = await naFila([], () => api(`/me/cards?group_by=character&page=${pag}&per_page=48&work_id=${encodeURIComponent(wid)}`), { precisa: () => obraDoCatalogo() === wid, nota: () => 9 });
+        if (!d || !Array.isArray(d.slots)) throw new Error('cartinha-likes: suas cartas da obra não vieram'); // mudou de obra na espera
+        for (const s of d.slots) {
+          const rara = Object.values(RARAS).find((x) => x[0] === s.finish), classe = rara ? rara[1] : s.level;
+          if (!classe) continue;
+          if (!tem.has(s.character_id)) tem.set(s.character_id, new Map());
+          const tipos = tem.get(s.character_id), t = tipos.get(classe) || { n: 0, foil: 0 };
+          t.n += s.count || 1;
+          if (s.foil) t.foil += s.count || 1;
+          tipos.set(classe, t);
+        }
+        paginas = d.total_pages || 1;
+      }
+      m.tem = tem;
+      m.em = Date.now();
+    } catch (e) {
+      console.warn(e);
+      m.em = Date.now() - PRAZO_DA_OBRA + 15000; // tenta de novo em 15 s
+    }
+    m.lendo = false;
+    agendar();
+  };
+  const tirarMinhas = () => { for (const x of document.querySelectorAll('.clk-minhas')) x.remove(); };
+  const examinarMinhasDaObra = () => {
+    const wid = obraDoCatalogo();
+    if (!wid) { tirarMinhas(); return; }
+    if (!minhasDaObra.has(wid)) minhasDaObra.set(wid, { em: 0, lendo: false, tem: null });
+    const m = minhasDaObra.get(wid);
+    if (!m.lendo && !document.hidden && Date.now() - m.em > PRAZO_DA_OBRA) lerMinhasDaObra(wid, m);
+    const ordem = [...ROMANOS.keys()].map((i) => i + 1).reverse().concat(Object.values(RARAS).map((x) => x[1])); // do maior nível ao menor, depois as raridades
+    for (const vaga of document.querySelectorAll('.tela .grade-cartas > .vaga')) {
+      let el = vaga.querySelector(':scope > .clk-minhas');
+      const carta = cartaDaVaga(vaga), tipos = m.tem && carta && m.tem.get(carta.characterId);
+      if (!tipos) { if (el) el.remove(); continue; }
+      const lista = ordem.filter((c) => tipos.has(c)).map((c) => [c, tipos.get(c)]);
+      const sinal = lista.map(([c, t]) => `${c}:${t.n}:${t.foil}`).join();
+      if (el && el.dataset.tipos === sinal) continue;
+      if (!el) {
+        el = document.createElement('span');
+        el.className = 'clk-minhas';
+        el.addEventListener('click', () => vaga.querySelector('.vaga__abrir')?.click()); // é como clicar na carta
+        vaga.append(el);
+      }
+      el.dataset.tipos = sinal;
+      el.innerHTML = lista.map(([c, t]) => {
+        const nome = typeof c === 'number' ? 'Nível ' + ROMANOS[c - 1] : Object.keys(RARAS).find((x) => RARAS[x][1] === c);
+        return `<span title="Você tem ${plural(t.n, 'carta', 'cartas')}: ${nome}${t.foil ? ` (${num(t.foil)} foil)` : ''}">${t.n > 1 ? `<b>${num(t.n)}×</b>` : ''}<i class="ficha__ponto tcg-lvl-${c}">${typeof c === 'number' ? ROMANOS[c - 1] : ''}</i></span>`;
+      }).join('');
+    }
+  };
   // ---------- Catálogo: quais eu já tenho e quais faltam numa raridade ----------
   // Com uma obra e uma raridade especial escolhidas (Natal, Holográfica...), "Só os que me faltam" do jogo mostra apenas quem você não
   // tem em versão nenhuma. Estes dois botões olham só a raridade: cada carta do Catálogo já vem dizendo se você tem o personagem
@@ -6059,7 +6133,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarMinhas(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -6094,6 +6168,7 @@
     examinarChat();
     examinarOrdem();
     examinarRaras();
+    examinarMinhasDaObra();
     examinarMolduras();
     examinarOlho();
     for (const img of document.querySelectorAll(seletor)) {
