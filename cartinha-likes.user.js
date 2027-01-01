@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.50
-// @novidade     Nas propostas, a carta que você já tem mostra em que nível e raridades você a tem. As cartas voltaram ao aviso de troca aceita.
+// @version      4.51
+// @novidade     Passe o mouse no ✓ de uma carta para ver em que nível e raridades você a tem. O saldo de likes foi corrigido no Propor novamente.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -5169,7 +5169,16 @@
   // que você dá) em volta das setas entre os dois lados. Tudo vem das cartas escolhidas, sem busca. Aqui cada carta é uma cópia: o
   // cardIds dela diz quantas a pessoa tem, não quantas entraram na troca.
   const tirarSaldo = () => { for (const el of document.querySelectorAll('.clk-saldo, .clk-likes-do-lado')) el.remove(); };
+  // Os likes de uma carta escolhida: os mesmos da faixa dela. Às vezes o jogo abre a troca com uma carta sem número nenhum (tudo 0):
+  // ali, sem a faixa ainda, não dá para saber (NaN), e a soma espera.
+  const likesDaEscolhida = (c, foto) => {
+    const s = stats.get(chave(foto || fotoDaCarta(c)));
+    if (s && Number.isFinite(s.quer)) return s.quer;
+    return c.queremPersonagem || c.querem || c.donos ? c.queremPersonagem || 0 : NaN;
+  };
+  let relogioDoSaldo = null;
   const examinarSaldo = () => {
+    let falta = false;
     for (const resumo of document.querySelectorAll('.modal__caixa .resumo-troca')) {
       const meio = resumo.querySelector('.resumo-troca__divisoria'), lados = [...resumo.querySelectorAll('.resumo-troca__lado')].slice(0, 2);
       if (!meio || lados.length !== 2) continue;
@@ -5181,8 +5190,10 @@
         if (el.title !== title) el.title = title;
       };
       const [da, pede] = lados.map((lado) => {
-        const { cartas, fora } = cartasDoLado(lado), renda = lado.querySelector('.resumo-troca__renda');
-        const likes = fora ? NaN : cartas.reduce((t, c) => t + (c.queremPersonagem || 0), 0); // falta carta: melhor nenhum número que um errado
+        const { cartas, fora, fotos } = cartasDoLado(lado), renda = lado.querySelector('.resumo-troca__renda');
+        const soma = cartas.reduce((t, c) => t + likesDaEscolhida(c, fotos.get(c.characterId + '|' + versaoNaTela(c))), 0);
+        const likes = fora ? NaN : soma; // falta carta: melhor nenhum número que um errado
+        if (Number.isNaN(soma)) falta = true;
         if (renda) por(renda, 'clk-likes-do-lado', Number.isFinite(likes) ? `${ICONE_QUER}<b>${num(likes)}</b>` : '', 'Likes dessas cartas, somados');
         return { n: cartas.length, likes, renda: renda ? numeroDe(renda.querySelector('.moedas')) : 0 };
       });
@@ -5194,6 +5205,8 @@
       saldo('clk-saldo--likes', ICONE_QUER, 'Likes', da.likes, pede.likes);
       saldo('clk-saldo--renda', '<i class="moeda" aria-hidden="true"></i>', 'Selinhos por janela', da.renda, pede.renda);
     }
+    clearTimeout(relogioDoSaldo);
+    if (falta) relogioDoSaldo = setTimeout(agendar, 1000); // o número da faixa ainda está vindo
   };
   // Carta que vai direto para trás do "+6" só muda o número do botão, e o observador da página não vê texto mudando.
   for (const tipo of ['click', 'keyup']) {
@@ -7046,7 +7059,8 @@
   // Em que nível e raridades você já tem o personagem. Os da sua lista vêm com ela; os que entram só pela obra, 1 busca cada, quando
   // aparecem na tela, guardada por PRAZOS.meustipos.
   const pedidosDeTipos = new Map(); // character_id -> 'buscando' ou quando pode pedir de novo
-  const pedirMeusTipos = async (cid) => {
+  const noQuadrinho = (cid) => compararTrocas() && [...document.querySelectorAll(`.clk-desejadas>[data-sem-tipo="${CSS.escape(cid)}"]`)].some((x) => x.offsetParent && perto(x));
+  const pedirMeusTipos = async (cid, precisa = () => noQuadrinho(cid), nota = 3) => {
     const p = pedidosDeTipos.get(cid);
     if (p === 'buscando' || Date.now() < p) return;
     pedidosDeTipos.set(cid, 'buscando');
@@ -7055,8 +7069,7 @@
       const g = await pegarCurto('meustipos', cid);
       if (g) meusTipos.set(cid, { em: g.em, nivel: g.nivel, raras: g.raras });
       else {
-        const precisa = () => compararTrocas() && [...document.querySelectorAll(`.clk-desejadas>[data-sem-tipo="${CSS.escape(cid)}"]`)].some((x) => x.offsetParent && perto(x));
-        const d = await naFila([], () => api(`/catalog?character_id=${encodeURIComponent(cid)}&page=1&per_page=60`), { precisa, nota: () => 3 });
+        const d = await naFila([], () => api(`/catalog?character_id=${encodeURIComponent(cid)}&page=1&per_page=60`), { precisa, nota: () => nota });
         if (d === 'pulado') return;
         guardarMeusTipos(d.entries);
         if (meusTipos.has(cid)) guardarCurto('meustipos', cid, meusTipos.get(cid));
@@ -7078,6 +7091,24 @@
     const raras = Object.entries(RARAS).filter(([, x]) => t.raras.includes(x[1])).sort(([, x], [, y]) => PESO_DA_RARA[y[1]] - PESO_DA_RARA[x[1]]);
     return [...raras.map(([nome, x]) => [x[1], nome, x[2]]), ...(t.nivel ? [[t.nivel, 'Nível ' + (ROMANOS[t.nivel - 1] || t.nivel), ROMANOS[t.nivel - 1] || t.nivel]] : [])];
   };
+  // Mouse no ✓ de uma carta ("Você tem este personagem"): diz em que tipos. Fora da sua lista de desejos, 1 busca, só ao passar o mouse.
+  const cartaDoSelo = (el) => {
+    for (let f = fibraDe(el), n = 0; f && n < 12; f = f.return, n++) {
+      const c = f.memoizedProps && f.memoizedProps.carta;
+      if (c && c.characterId) return c;
+    }
+    return null;
+  };
+  document.addEventListener('pointerover', (ev) => {
+    const selo = ev.target.closest && ev.target.closest('.mini-selos__tenho'), c = selo && !desligadaAqui() && cartaDoSelo(selo);
+    if (!c) return;
+    const dizer = () => {
+      const tipos = tiposQueTenho(c.characterId), texto = 'Você já tem: ' + tipos.map((x) => x[1]).join(', ');
+      if (tipos.length && selo.title !== texto) selo.title = texto;
+      return tipos.length > 0;
+    };
+    if (!dizer()) pedirMeusTipos(c.characterId, () => selo.isConnected && selo.matches(':hover'), 10).then(dizer);
+  }, true);
   const MAX_DESEJADAS = 8; // as outras ficam escondidas, e o botão "+3" as mostra
   const desejadasDoLado = (cartas) => {
     if (!meusDesejos) return '';
