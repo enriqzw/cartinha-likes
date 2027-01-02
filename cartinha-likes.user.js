@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.60
-// @novidade     Em "Quem tem", a nota que você escreveu sobre a pessoa aparece ao lado do nome dela.
+// @version      4.61
+// @novidade     Em "Quem quer", um ✓ marca as pessoas que já têm a carta.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2515,7 +2515,7 @@
     /* "Você dá": a outra pessoa já tem o personagem. No amarelo dos selos da outra pessoa */
     .clk-desejo.clk-ja-tem svg{width:82%;height:82%;fill:none;stroke:currentColor;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
     .clk-desejo.clk-so-obra{background:#17130dd9;border-color:#ff9f1c8c;color:#ffb44d}
-    .donos__direita>.clk-desejo{position:static;flex:none;width:20px;height:20px} /* "Quem tem": a pessoa também quer a carta */
+    .donos__direita>.clk-desejo{position:static;flex:none;width:20px;height:20px} /* "Quem tem": a pessoa também quer a carta. "Quem quer": já tem */
     /* "Quem tem": aviso enquanto a lista de quem quer a carta não chega inteira. Espera um pouco, para não piscar com a lista guardada */
     .modal__caixa[data-clk-lendo-desejos] .modal__sub::after{content:" · carregando desejos…";color:#ffb44d;animation:clk-surgir .2s .4s both}
     @keyframes clk-surgir{from{opacity:0}}
@@ -5192,7 +5192,7 @@
   // Painel à direita da janela de troca, da "Quem quer" e da carta aberta. As trocas rápidas (counter_only) ficam de fora: são só um
   // pedido, ninguém ofereceu carta. 1 busca por janela aberta, na primeira carta escolhida.
   const LARGURA_ABERTAS = 360, MINIMO_ABERTAS = 240, FOLGA_ABERTAS = 16;
-  const MINIMO_MEDIANAS = 200, TOPO_MEDIANAS = .41, ALTURA_MEDIANAS = .44; // da altura da janela
+  const MINIMO_MEDIANAS = 200, ALTURA_MEDIANAS = .44; // da altura da janela
   const MINIMO_LADO = 110; // a carta de "Quem quer"
   const abertas = new WeakMap(); // .modal__caixa -> { trocas, buscando, falhouEm, el, desenho, caixas }
 
@@ -5519,7 +5519,8 @@
       if (!caixa) continue;
       const r = lugarDaJanela(caixa), cabe = document.documentElement.clientWidth - r.right - FOLGA_ABERTAS * 2;
       el.hidden = cabe < MINIMO_MEDIANAS;
-      el.style.cssText = `left:${r.right + FOLGA_ABERTAS}px;top:${r.top + r.height * TOPO_MEDIANAS}px;width:${Math.min(cabe, LARGURA_ABERTAS)}px;max-height:${r.height * ALTURA_MEDIANAS}px`;
+      el.style.cssText = `left:${r.right + FOLGA_ABERTAS}px;top:${r.top}px;width:${Math.min(cabe, LARGURA_ABERTAS)}px;max-height:${r.height * ALTURA_MEDIANAS}px`;
+      el.style.top = r.top + r.height - el.offsetHeight + 'px'; // encostada no pé da janela: o resto da altura é das propostas
     }
     for (const el of document.querySelectorAll('.clk-abertas')) {
       const caixa = el.parentElement.querySelector(':scope > .modal__caixa');
@@ -5528,7 +5529,7 @@
       const cabe = document.documentElement.clientWidth - r.right - FOLGA_ABERTAS * 2;
       el.hidden = cabe < MINIMO_ABERTAS; // janela estreita: sem lugar ao lado
       const comMedianas = el.parentElement.querySelector(':scope > .clk-medianas:not([hidden])'); // as propostas ficam só em cima
-      el.style.cssText = `left:${r.right + FOLGA_ABERTAS}px;top:${r.top}px;width:${Math.min(cabe, LARGURA_ABERTAS)}px;max-height:${comMedianas ? r.height * TOPO_MEDIANAS - FOLGA_ABERTAS : r.height}px`;
+      el.style.cssText = `left:${r.right + FOLGA_ABERTAS}px;top:${r.top}px;width:${Math.min(cabe, LARGURA_ABERTAS)}px;max-height:${r.height - (comMedianas ? comMedianas.offsetHeight + FOLGA_ABERTAS : 0)}px`;
     }
     for (const b of document.querySelectorAll('.clk-ver-previews')) { // sem lugar à esquerda, o botão não teria o que mostrar
       const caixa = b.closest('.modal__caixa');
@@ -6222,6 +6223,7 @@
     examinarDesejos();
     examinarBusca();
     examinarQuemTemEQuer();
+    examinarQuemJaTem();
     examinarFiguras();
     arrumarFixadas();
     examinarSemFoil();
@@ -6609,13 +6611,21 @@
       setTimeout(agendar, ESPERA_FALHA + 500);
     } finally { q.lendo = false; agendar(); }
   };
+  // Os corações e as obras desta carta ainda estão chegando? Falha não conta: ela tenta de novo sozinha, e ninguém fica preso esperando.
+  const lendoDesejos = (carta, cid) => {
+    const q = queremACarta.get(cid);
+    if (!q || q.falhou) return false;
+    const o = q.semObra && queremAObra.get(obraDaCarta(carta, cid));
+    return q.lendo || !!(o && o.lendo);
+  };
+  const obraDaCarta = (carta, cid) => carta.obraId || ([...refs.values()].find((x) => x.cid === cid && x.wid) || {}).wid;
   const examinarQuemTemEQuer = () => {
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
       const carta = /^\s*Quem tem/.test(caixa.textContent) ? cartaNoReact(caixa) : null, cid = carta && (carta.characterId || carta.id);
       if (!cid) { caixa.removeAttribute('data-clk-lendo-desejos'); continue; }
       lerQueremACarta(cid, () => caixa.isConnected);
       const { pessoas, semObra, lendo, falhou } = queremACarta.get(cid) || {};
-      const wid = semObra && (carta.obraId || ([...refs.values()].find((x) => x.cid === cid && x.wid) || {}).wid);
+      const wid = semObra && obraDaCarta(carta, cid);
       if (wid && !lendo) lerQueremAObra(wid, cid, () => caixa.isConnected); // primeiro os corações
       const daObra = wid && queremAObra.get(wid);
       // depois de uma falha a leitura recomeça sozinha: até lá a lista segue incompleta, e o aviso fica
@@ -6719,7 +6729,7 @@
   }, true);
   // "Quem tem", com um tipo escolhido: quantas pessoas com ele estão abertas para troca. Vale a regra do "Só quem aceita trocar" do
   // jogo: a pessoa troca com você e não travou a carta. O jogo só tem as pessoas já mostradas; a conta lê a lista toda, 1 busca a
-  // cada 100 pessoas, só depois que um tipo é escolhido. Os outros tipos da mesma carta saem da mesma lista.
+  // cada 100 pessoas, só depois que um tipo é escolhido e a lista de desejos chega. Os outros tipos da mesma carta saem da mesma lista.
   const leiturasDeDonos = new Map(); // personagem -> { lendo, falhou }
   const lerDonosParaContar = async (cid, precisa) => {
     const antes = leiturasDeDonos.get(cid);
@@ -6734,7 +6744,7 @@
           await esperarVez();
           const n = !pag || siteReclamou() ? 1 : Math.max(1, Math.min(5, vagasNoMinuto(), paginas - pag));
           return Promise.all(Array.from({ length: n }, (_, i) => api(`/catalog/${encodeURIComponent(cid)}/owners?offset=${(pag + i) * DONOS_POR_PAGINA}`, true)));
-        }, { precisa, nota: () => 10 }); // a pessoa acabou de pedir: passa na frente dos corações
+        }, { precisa, nota: () => 7 }); // depois dos corações (9) e das obras (8)
         if (res === 'pulado') return;
         for (const r of res) for (const o of r.owners || []) d.mapa.set(o.user_id, o);
         d.total = res[0].total || 0;
@@ -6748,6 +6758,31 @@
       l.falhou = Date.now();
       setTimeout(agendar, ESPERA_FALHA + 500);
     } finally { l.lendo = false; agendar(); }
+  };
+  // "Quem quer": o ✓ de quem já tem a carta, do lado da seta. Vem da lista da "Quem tem" (1 busca a cada 100 donos), guardada por 10 min.
+  const examinarQuemJaTem = () => {
+    for (const caixa of document.querySelectorAll('.modal__caixa')) {
+      const carta = cartaDeQuemQuer(caixa), cid = carta && (carta.characterId || carta.id);
+      if (!cid) continue;
+      if (!donosDe({ cid })) lerDonosParaContar(cid, () => caixa.isConnected);
+      const d = donosDaCarta.get(cid); // vencida, continua valendo na tela até a nova chegar
+      if (!d || !d.pronto) continue;
+      for (const { el, id } of linhasDaJanela(caixa)) {
+        const direita = el.querySelector('.donos__direita'), dono = d.mapa.get(id);
+        if (!direita) continue;
+        let selo = direita.querySelector(':scope > .clk-ja-tem');
+        if (!dono) { if (selo) selo.remove(); continue; }
+        if (!selo) {
+          selo = document.createElement('span');
+          selo.className = 'clk-desejo clk-ja-tem';
+          selo.innerHTML = ICONE_JA_TEM;
+          selo.setAttribute('role', 'img');
+          direita.prepend(selo);
+        }
+        const texto = 'Já tem esta carta: ' + [...new Set(versoesDe(dono).map(nomeDaVersao))].join(', ');
+        if (selo.title !== texto) { selo.title = texto; selo.setAttribute('aria-label', texto); }
+      }
+    }
   };
   // "Sem foil": esconde quem só tem a carta em foil; com um tipo escolhido, quem só tem aquele tipo em foil. Fica guardado.
   const semFoil = () => gmLer('semFoil', false) === true;
@@ -6810,7 +6845,8 @@
       let linha = filtros.querySelector(':scope > .clk-trocam');
       if (!cid) { if (linha) linha.remove(); continue; }
       const d = donosDe({ cid }), pronto = d && d.pronto;
-      if (!pronto) lerDonosParaContar(cid, () => caixa.isConnected && !!escolhido());
+      // a lista de desejos vem primeiro; quando ela termina, a tela é examinada de novo e a contagem começa
+      if (!pronto && !lendoDesejos(carta, cid)) lerDonosParaContar(cid, () => caixa.isConnected && !!escolhido());
       const l = leiturasDeDonos.get(cid), t = pronto && contarTrocas(d.mapa.values(), tipo.nome, semFoil());
       const html = t ? `<span style="--cor:var(--marca)"><b>${t.abertas}</b>${t.abertas === 1 ? 'aberta' : 'abertas'} para troca</span>`
         + `<span style="--cor:var(--erro)"><b>${t.fechadas}</b>${t.fechadas === 1 ? 'fechada' : 'fechadas'} para troca</span>`
