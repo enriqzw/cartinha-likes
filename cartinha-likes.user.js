@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.61
-// @novidade     Em "Quem quer", um ✓ marca as pessoas que já têm a carta.
+// @version      4.62
+// @novidade     Em "Quem tem", flechas vermelhas marcam quem já teve uma troca recusada com você.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -365,6 +365,7 @@
     cartas: 5 * 60 * 1000,     // ...e as cartas dela
     jatem: 10 * 60 * 1000,     // na troca: o que a outra pessoa já tem
     meustipos: 10 * 60 * 1000, // nas propostas: em que nível e raridades você tem um personagem fora da sua lista
+    recusas: Infinity,         // com quem uma troca já não deu certo, na "Quem tem"
     eu: Infinity,              // o código de quem está jogando
   };
   const contaNaTela = () => { const el = document.querySelector('.casca__eu .pessoa__apelido'); return el ? el.textContent.trim() : ''; };
@@ -588,6 +589,7 @@
     if (caminho === '/me/trades/history') {
       for (const t of j.items || []) { historicoVisto.delete(t.id); historicoVisto.set(t.id, t); }
       while (historicoVisto.size > 1000) historicoVisto.delete(historicoVisto.keys().next().value);
+      if (recusas) anotarRecusas(j.items);
     }
     if (caminho === '/works') { guardarNomesDasObras(j); obrasP = Promise.resolve(mapaDasObras(j)); obrasEm = Date.now(); return; }
     if (caminho.startsWith('/me/wishlist')) { conferirDesejos(caminho, j); guardarMeusNiveis(j); guardarMeusTipos(j.characters); guardarMeusDesejos(j); }
@@ -3069,6 +3071,15 @@
     .pessoa__texto:has(>.clk-nota-dono)>.pessoa__nome{grid-area:1/1}
     .pessoa__texto:has(>.clk-nota-dono)>.clk-salvar-troca{grid-area:1/2}
     .pessoa__texto>.clk-nota-dono.clk-nota-dono{grid-area:1/2;align-self:center;margin-left:28px}
+    /* as flechas vermelhas de quem já teve uma troca recusada com você: entre a fita e a nota */
+    .clk-deu-errado{flex:none;display:grid;place-items:center;width:20px;height:20px;margin-left:-2px;color:var(--erro)}
+    .clk-deu-errado svg{width:19px;height:19px}
+    .pessoa__texto:has(>.clk-deu-errado){grid-template-columns:minmax(0,max-content) minmax(50px,1fr)}
+    .pessoa__texto:has(>.clk-deu-errado)>.pessoa__nome{grid-area:1/1}
+    .pessoa__texto:has(>.clk-deu-errado)>.clk-salvar-troca{grid-area:1/2}
+    .pessoa__texto>.clk-deu-errado.clk-deu-errado{grid-area:1/2;align-self:center;margin-left:30px}
+    .clk-deu-errado+.clk-nota-dono{margin-left:0}
+    .pessoa__texto>.clk-deu-errado+.clk-nota-dono.clk-nota-dono{margin-left:56px}
     /* no Histórico não sobra largura: fica solta no vão do meio, encostada na pessoa, sem encurtar o nome */
     .troca-feita-item a.pessoa:has(>.clk-salvar-troca){position:relative}
     .troca-feita-item a.pessoa>.clk-salvar-troca{position:absolute;top:50%;left:calc(100% + 2px);margin:-14px 0 0}
@@ -8074,12 +8085,78 @@
     if (b.getAttribute('aria-pressed') !== salvo) { b.setAttribute('aria-pressed', salvo); b.innerHTML = salvo === 'true' ? FITA_CHEIA : FITA; }
     if (b.title !== nome) { b.title = nome; b.setAttribute('aria-label', nome); }
   };
+  // ---------- "Quem tem": com quem uma troca já não deu certo ----------
+  // As flechas vermelhas ao lado da fita. Conta proposta manual recusada, por qualquer um dos dois; cancelada, vencida (a carta saiu em outra
+  // troca) e Troca rápida, não. O site só dá o Histórico de 10 em 10 e o apaga em 7 dias: o script lê tudo uma vez, devagar e deixando
+  // folga para o jogo, guarda, e depois lê só o que é novo. O que já foi lido continua valendo depois dos 7 dias.
+  let recusas = null; // { em, ate, cursor, completo, paginas, pessoas: id -> { em, eu } }; eu: fui eu que recusei
+  let lendoRecusas = false, recusasVistas = 0;
+  const RELER_RECUSAS = 60 * 1000, FOLGA_DAS_RECUSAS = 30, MAX_PAGINAS_DE_RECUSAS = 300;
+  const anotarRecusas = (trocas) => {
+    const conta = contaNaTela();
+    if (!conta) return;
+    for (const t of trocas || []) {
+      if (t.status !== 'rejected' || t.close_reason !== 'declined' || t.quick || !t.initiator || !t.receiver) continue;
+      const eu = '@' + t.receiver.nickname === conta, p = eu ? t.initiator : t.receiver, antes = recusas.pessoas[p.id]; // quem recebe é quem recusa
+      if (!antes || antes.em < t.completed_at) recusas.pessoas[p.id] = { em: t.completed_at, eu };
+    }
+  };
+  const lerQuemRecusou = async () => {
+    if (lendoRecusas || Date.now() - recusasVistas < RELER_RECUSAS || !contaNaTela()) return;
+    lendoRecusas = true;
+    const pagina10 = async (cursor, calma) => {
+      while (calma && vagasNoMinuto() < FOLGA_DAS_RECUSAS) await sono(3000);
+      const d = await naFila([], () => api('/me/trades/history?status=rejected' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')), { precisa: () => true, nota: () => calma ? 0 : 5 });
+      if (d === 'pulado') throw new Error('leitura das recusas interrompida');
+      anotarRecusas(d.items);
+      agendar();
+      return d;
+    };
+    const guardar = () => guardarCurto('recusas', 'todas', recusas);
+    try {
+      if (!recusas) recusas = await pegarCurto('recusas', 'todas') || { em: Date.now(), ate: '', cursor: '', completo: false, paginas: 0, pessoas: {} };
+      agendar();
+      // o que é novo: do começo até encostar no que já foi lido. "ate" só anda no fim, para não deixar buraco se parar no meio
+      let d = await pagina10(''), topo = '';
+      for (const t of d.items || []) if (t.completed_at > topo) topo = t.completed_at;
+      if (!recusas.ate) recusas.cursor = d.next_cursor || '';
+      else {
+        const limite = new Date(Date.parse(recusas.ate) - 10 * 60 * 1000).toISOString(); // a ordem do site tem pequenas trocas de lugar
+        while (d.next_cursor && !(d.items || []).some((t) => t.completed_at < limite)) d = await pagina10(d.next_cursor, true);
+      }
+      if (topo > recusas.ate) recusas.ate = topo;
+      if (!recusas.cursor) recusas.completo = true;
+      recusasVistas = Date.now();
+      await guardar();
+      while (!recusas.completo) {
+        await sono(700);
+        d = await pagina10(recusas.cursor, true);
+        recusas.cursor = d.next_cursor || '';
+        recusas.completo = !recusas.cursor || ++recusas.paginas >= MAX_PAGINAS_DE_RECUSAS;
+        if (recusas.completo || recusas.paginas % 5 === 0) await guardar();
+      }
+    } catch (e) {
+      console.warn(e);
+      recusasVistas = Date.now(); // tenta de novo, de onde parou, na próxima "Quem tem" depois de 1 minuto
+    } finally { lendoRecusas = false; }
+  };
+  const pintarDeuErrado = (item, fita, p) => {
+    const r = p && recusas && recusas.pessoas[p.id];
+    let el = item.querySelector('.clk-deu-errado');
+    if (!r) { if (el) el.remove(); return; }
+    if (!el) { el = criarEl('span', 'clk-deu-errado'); el.innerHTML = ICONE_TROCA; el.setAttribute('role', 'img'); }
+    if (fita.nextSibling !== el) fita.after(el);
+    const dia = new Date(r.em).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }), nome = p.nome || p.apelido;
+    const texto = r.eu ? `Troca que não deu certo: você recusou a proposta de ${nome} em ${dia}` : `Troca que não deu certo: ${nome} recusou a sua proposta em ${dia}`;
+    if (el.title !== texto) { el.title = texto; el.setAttribute('aria-label', texto); }
+  };
   // Na "Quem tem", a nota da pessoa (a mesma dos Amigos e dos Perfis salvos) do lado da fita, numa linha só; inteira ao parar o mouse.
   const pintarNotaDoDono = (item, fita, nota) => {
     let el = item.querySelector('.clk-nota-dono');
     if (!nota) { if (el) el.remove(); return; }
     if (!el) el = criarEl('span', 'clk-nota-dono');
-    if (fita.nextSibling !== el) fita.after(el);
+    const antes = item.querySelector('.clk-deu-errado') || fita;
+    if (antes.nextSibling !== el) antes.after(el);
     const texto = nota.replace(/\s+/g, ' ');
     if (el.textContent !== texto) el.textContent = texto;
     if (el.title !== nota) el.title = nota;
@@ -8089,16 +8166,18 @@
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
       if (!/^\s*Quem tem/.test(caixa.textContent)) continue;
       const eu = document.querySelector('.casca__eu .pessoa__apelido');
+      lerQuemRecusou();
       for (const item of caixa.querySelectorAll('.donos > .donos__item')) {
         const p = donoDaLinha(item), nomeDela = item.querySelector('.donos__linha .pessoa__nome');
         let b = item.querySelector('.clk-salvar-troca');
-        if (!p || !p.apelido || !nomeDela || (eu && eu.textContent.trim() === '@' + p.apelido)) { if (b) b.remove(); pintarNotaDoDono(item); continue; }
+        if (!p || !p.apelido || !nomeDela || (eu && eu.textContent.trim() === '@' + p.apelido)) { if (b) b.remove(); pintarDeuErrado(item); pintarNotaDoDono(item); continue; }
         if (!b) {
           b = criarFita(() => donoDaLinha(item));
           const linha = nomeDela.closest('.pessoa__linha');
           if (linha) linha.append(b); else nomeDela.after(b); // sem etiquetas, o nome fica solto
         }
         pintarFita(b, p, salvos || (salvos = lerSalvos()));
+        pintarDeuErrado(item, b, p);
         pintarNotaDoDono(item, b, (notas || (notas = lerNotas()))[p.id]);
       }
     }
@@ -8177,7 +8256,7 @@
   };
   const tirarSalvos = () => {
     fecharSalvos();
-    for (const e of document.querySelectorAll('.clk-nav-salvos, .clk-salvar, .clk-nota-linha, .clk-salvar-troca, .clk-nota-dono, .clk-balao')) e.remove();
+    for (const e of document.querySelectorAll('.clk-nav-salvos, .clk-salvar, .clk-nota-linha, .clk-salvar-troca, .clk-nota-dono, .clk-deu-errado, .clk-balao')) e.remove();
   };
   // A nota embaixo do "Salvar perfil" (a mesma da aba): o botão guarda as duas coisas. Com o perfil já salvo, o que muda aqui se guarda sozinho.
   // Dentro da caixa, ✓ salva o perfil e a nota, e ✕ volta a nota ao que era antes de a pessoa mexer (mesmo que já tenha se guardado sozinha).
