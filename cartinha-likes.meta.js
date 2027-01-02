@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.63
-// @novidade     Corrigida a "Quem quer" piscando quando havia só 1 ou 2 pessoas na lista.
+// @version      4.64
+// @novidade     Nas propostas de troca, a nota da pessoa aparece ao lado do nome.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js

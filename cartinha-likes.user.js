@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.63
-// @novidade     Corrigida a "Quem quer" piscando quando havia só 1 ou 2 pessoas na lista.
+// @version      4.64
+// @novidade     Nas propostas de troca, a nota da pessoa aparece ao lado do nome.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -3069,7 +3069,7 @@
     .pessoa__texto:has(>.clk-salvar-troca){display:grid;grid-template-columns:minmax(0,max-content) minmax(28px,1fr);column-gap:4px}
     /* o que vem depois da fita. Não usar ":has(…)>:not(…)" aqui: vale para qualquer elemento, e o navegador reconferia a página toda a cada rolagem */
     .pessoa__texto>.clk-salvar-troca~*{grid-column:1/-1}
-    /* "Quem tem": a nota da pessoa ocupa só a sobra da linha, depois da fita. Não conta na largura, para não encurtar o nome */
+    /* "Quem tem" e propostas das Trocas: a nota da pessoa ocupa só a sobra da linha, depois da fita. Não conta na largura, para não encurtar o nome */
     .clk-nota-dono{flex:1 1 0;min-width:0;contain:inline-size;margin-left:-6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px;font-weight:500;line-height:20px;color:var(--tinta)}
     .pessoa__texto:has(>.clk-nota-dono)>.pessoa__nome{grid-area:1/1}
     .pessoa__texto:has(>.clk-nota-dono)>.clk-salvar-troca{grid-area:1/2}
@@ -7632,7 +7632,8 @@
       }
       el.remove();
       examinarNotas();
-      examinarSalvarNaQuemTem(); // a fita de lá também abre esta janela
+      examinarSalvarNaQuemTem(); // as fitas de lá e das Trocas também abrem esta janela
+      examinarSalvarNasTrocas();
     });
     topo.append(titulo, fechar);
     rodape.append(apagar, cancelar, salvarNota);
@@ -8153,7 +8154,7 @@
     const texto = r.eu ? `Troca que não deu certo: você recusou a proposta de ${nome} em ${dia}` : `Troca que não deu certo: ${nome} recusou a sua proposta em ${dia}`;
     if (el.title !== texto) { el.title = texto; el.setAttribute('aria-label', texto); }
   };
-  // Na "Quem tem", a nota da pessoa (a mesma dos Amigos e dos Perfis salvos) do lado da fita, numa linha só; inteira ao parar o mouse.
+  // Na "Quem tem" e nas propostas das Trocas, a nota da pessoa (a mesma dos Amigos e dos Perfis salvos) do lado da fita, numa linha só; inteira ao parar o mouse.
   const pintarNotaDoDono = (item, fita, nota) => {
     let el = item.querySelector('.clk-nota-dono');
     if (!nota) { if (el) el.remove(); return; }
@@ -8187,7 +8188,7 @@
   };
   const examinarSalvarNasTrocas = () => {
     if (telaAtual() !== '/trocas') return;
-    const salvos = lerSalvos();
+    const salvos = lerSalvos(), notas = lerNotas();
     for (const cartao of document.querySelectorAll('.tela .proposta, .tela .troca-feita-item')) {
       const p = pessoaDaTroca(cartao);
       // no Histórico há dois lados: o da outra pessoa é o que leva ao perfil dela
@@ -8195,7 +8196,7 @@
         .find((a) => cartao.matches('.proposta') || decodeURIComponent(a.pathname).toLowerCase() === '/jogadores/' + p.apelido.toLowerCase());
       let b = cartao.querySelector('.clk-salvar-troca');
       if (b && !(link && link.contains(b))) { b.remove(); b = null; }
-      if (!link) continue;
+      if (!link) { pintarNotaDoDono(cartao); continue; }
       if (!b) {
         b = criarFita(() => pessoaDaTroca(cartao));
         const linha = link.querySelector('.pessoa__linha'), nomeDela = link.querySelector('.pessoa__nome');
@@ -8204,6 +8205,7 @@
         else nomeDela.after(b);
       }
       pintarFita(b, p, salvos);
+      if (cartao.matches('.proposta')) pintarNotaDoDono(cartao, b, notas[p.id]); // no Histórico não sobra largura
     }
   };
   // O balão no pé de cada troca do Histórico: salva os recados dela. Quando houve contraproposta, os das propostas de antes vêm numa busca,
