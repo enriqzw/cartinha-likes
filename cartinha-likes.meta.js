@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.64
-// @novidade     Nas propostas de troca, a nota da pessoa aparece ao lado do nome.
+// @version      4.65
+// @novidade     Em "Quem quer" e "Quem tem", filtro para esconder quem tem a carta e também a quer.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js

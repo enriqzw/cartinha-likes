@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.64
-// @novidade     Nas propostas de troca, a nota da pessoa aparece ao lado do nome.
+// @version      4.65
+// @novidade     Em "Quem quer" e "Quem tem", filtro para esconder quem tem a carta e também a quer.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2490,7 +2490,7 @@
     .clk-sugestoes small{display:block;font-size:12px;color:var(--tinta-2)}
     .donos__linha[data-clk-tem]::after{content:attr(data-clk-tem);display:block;padding-left:52px;font-size:12px;color:var(--tinta)}
     .clk-raras__texto{margin:0;font-size:13px;color:var(--tinta-2)}
-    .clk-raras__texto[hidden],.donos>.donos__item:is([data-clk-fora],[data-clk-so-foil]){display:none!important}
+    .clk-raras__texto[hidden],.donos>.donos__item:is([data-clk-fora],[data-clk-so-foil],[data-clk-repetida]){display:none!important}
     .donos[data-clk-tipo~="holo"] .donos__cartas>:has(.tcg-lvl-holo){order:-1}
     .donos[data-clk-tipo~="shard"] .donos__cartas>:has(.tcg-lvl-shard){order:-1}
     .donos[data-clk-tipo~="lent"] .donos__cartas>:has(.tcg-lvl-lent){order:-1}
@@ -2541,7 +2541,7 @@
     .clk-trocam>span{display:inline-flex;align-items:center;gap:6px}
     .clk-trocam>span::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--cor)}
     .clk-trocam b{color:var(--tinta)}
-    .clk-so-foil{margin:0;font-size:14px;line-height:1.3;color:var(--tinta-2)}
+    :is(.clk-so-foil,.clk-repetidas){margin:0;font-size:14px;line-height:1.3;color:var(--tinta-2)}
     .donos__sinal--proposta.is-com-a-carta[data-clk-vazado]{background:var(--painel-2);color:var(--marca)} /* o contorno verde do jogo fica */
     /* Carta escolhida para a troca: no lugar do contorno e da marca do jogo, uma camada verde leve por cima da carta */
     /* Ao escolher cartas para a troca: o nome sobe, para não ficar atrás dos selinhos. A faixa de likes, medida pelo nome, sobe junto */
@@ -6217,7 +6217,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarTrocam(); tirarSemFoil(); tirarPuxadores(); tirarFixadas(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarAcesas(); tirarMinhas(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarTrocam(); tirarSemFoil(); tirarRepetidas(); tirarPuxadores(); tirarFixadas(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarAcesas(); tirarMinhas(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -6241,6 +6241,7 @@
     examinarFiguras();
     arrumarFixadas();
     examinarSemFoil();
+    examinarRepetidas();
     examinarTrocam();
     examinarSinais();
     examinarTipos();
@@ -6542,6 +6543,8 @@
   };
   const pessoaDaLinha = (item) => (donoDaLinha(item) || {}).id || null;
   const linhasDaJanela = (caixa) => [...caixa.querySelectorAll('.donos > .donos__item')].map((el) => ({ el, id: pessoaDaLinha(el) }));
+  // sem as pessoas que o "Sem quem já tem" escondeu: não entram na conta nem gastam busca
+  const linhasQueContam = (caixa) => linhasDaJanela(caixa).filter(({ el }) => !el.hasAttribute('data-clk-repetida'));
   // "Quem tem": o coração (ou a obra) de quem também tem a carta na lista de desejos, do lado das cópias. Vem da lista da "Quem quer",
   // 1 busca a cada 100 pessoas. Obra muito querida daria até 40 buscas por personagem: aí lê só quem quer o personagem, e quem quer
   // a obra vem de lerQueremAObra: a lista inteira de um personagem qualquer dela, lida uma vez para todos os outros.
@@ -6633,19 +6636,24 @@
     return q.lendo || !!(o && o.lendo);
   };
   const obraDaCarta = (carta, cid) => carta.obraId || ([...refs.values()].find((x) => x.cid === cid && x.wid) || {}).wid;
+  const desejoDe = (carta, cid) => { // -> id da pessoa -> 'personagem', 'obra' ou ''
+    const { pessoas, semObra, lendo } = queremACarta.get(cid) || {}, daObra = semObra && queremAObra.get(obraDaCarta(carta, cid));
+    return (id) => (pessoas && pessoas.get(id)) || (daObra && !lendo && daObra.pessoas.has(id) ? 'obra' : '');
+  };
   const examinarQuemTemEQuer = () => {
     for (const caixa of document.querySelectorAll('.modal__caixa')) {
       const carta = /^\s*Quem tem/.test(caixa.textContent) ? cartaNoReact(caixa) : null, cid = carta && (carta.characterId || carta.id);
       if (!cid) { caixa.removeAttribute('data-clk-lendo-desejos'); continue; }
       lerQueremACarta(cid, () => caixa.isConnected);
-      const { pessoas, semObra, lendo, falhou } = queremACarta.get(cid) || {};
+      const { semObra, lendo, falhou } = queremACarta.get(cid) || {};
       const wid = semObra && obraDaCarta(carta, cid);
       if (wid && !lendo) lerQueremAObra(wid, cid, () => caixa.isConnected); // primeiro os corações
       const daObra = wid && queremAObra.get(wid);
       // depois de uma falha a leitura recomeça sozinha: até lá a lista segue incompleta, e o aviso fica
       caixa.toggleAttribute('data-clk-lendo-desejos', !!(lendo || falhou || (daObra && (daObra.lendo || daObra.falhou))));
+      const desejo = desejoDe(carta, cid);
       for (const { el, id } of linhasDaJanela(caixa)) {
-        const direita = el.querySelector('.donos__direita'), tipo = (pessoas && pessoas.get(id)) || (daObra && !lendo && daObra.pessoas.has(id) ? 'obra' : '');
+        const direita = el.querySelector('.donos__direita'), tipo = desejo(id);
         if (!direita) continue;
         let selo = direita.querySelector(':scope > .clk-desejo');
         if ((selo ? selo.dataset.tipo : '') === tipo) continue;
@@ -6841,6 +6849,58 @@
       if (aviso.textContent !== texto) aviso.textContent = texto;
     }
   };
+  // Quem tem a carta e também a quer: a "Quem quer" esconde quem já tem (os do ✓) e a "Quem tem" esconde quem a deseja (os do coração ou
+  // da obra). Vale o selo que já está na linha: não busca nada. Cada janela guarda a sua escolha.
+  const REPETIDAS = {
+    quer: { chave: 'semQuemJaTem', nome: 'Sem quem já tem', titulo: 'Esconder quem já tem esta carta', fim: ['que já tem a carta escondida', 'que já têm a carta escondidas'] },
+    tem: { chave: 'semQuemQuer', nome: 'Sem quem quer', titulo: 'Esconder quem tem a carta e também a quer: o personagem ou a obra está na lista de desejos da pessoa', fim: ['que também quer a carta escondida', 'que também querem a carta escondidas'] },
+  };
+  const semRepetidas = (qual) => gmLer(REPETIDAS[qual].chave, false) === true;
+  const tirarRepetidas = () => {
+    for (const x of document.querySelectorAll('.clk-sem-repetidas, .clk-repetidas')) x.remove();
+    for (const x of document.querySelectorAll('[data-clk-repetida]')) x.removeAttribute('data-clk-repetida');
+  };
+  const examinarRepetidas = () => {
+    for (const caixa of document.querySelectorAll('.modal__caixa')) {
+      const qual = /^\s*Quem quer/.test(caixa.textContent) ? 'quer' : /^\s*Quem tem/.test(caixa.textContent) ? 'tem' : '';
+      const carta = qual && cartaNoReact(caixa), f = filtrosDeTipo.get(caixa);
+      // na "Quem quer" o botão fica na linha dos corações; na "Quem tem", no fim dos tipos, antes do "Sem foil"
+      const lugar = !carta || !(carta.characterId || carta.id) ? null : qual === 'quer' ? f && f.cor.querySelector('.clk-filtro__linha') : caixa.querySelector('.donos__filtros .filtros__fichas');
+      const ligado = !!lugar && semRepetidas(qual);
+      let fora = 0;
+      for (const el of caixa.querySelectorAll('.donos > .donos__item')) {
+        const some = ligado && !!el.querySelector('.donos__direita > .clk-desejo');
+        if (some) fora++;
+        if (el.hasAttribute('data-clk-repetida') !== some) el.toggleAttribute('data-clk-repetida', some);
+      }
+      let b = caixa.querySelector('.clk-sem-repetidas'), aviso = caixa.querySelector('.clk-repetidas');
+      if (!lugar) { if (b) b.remove(); if (aviso) aviso.remove(); continue; }
+      const r = REPETIDAS[qual];
+      if (!b) {
+        b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ficha clk-sem-repetidas' + (qual === 'quer' ? ' clk-fora-da-lista' : '');
+        b.textContent = r.nome;
+        b.title = r.titulo;
+        b.addEventListener('click', () => {
+          gmGravar(r.chave, !semRepetidas(qual));
+          examinarRepetidas();
+          examinarTrocam();
+          const f = filtrosDeTipo.get(caixa);
+          if (!f) return;
+          aplicarTipo(caixa);
+          if (filtrando(f) && !f.carta) procurarTipo(caixa); // quem voltou para a lista ainda não foi visto
+        });
+      }
+      const foil = lugar.querySelector(':scope > .clk-sem-foil');
+      if (qual === 'quer') { if (f.botaoFora.nextElementSibling !== b) f.botaoFora.after(b); } else if (b.parentElement !== lugar || b.nextElementSibling !== foil) lugar.insertBefore(b, foil);
+      if (b.getAttribute('aria-pressed') !== String(ligado)) b.setAttribute('aria-pressed', String(ligado));
+      if (!fora) { if (aviso) aviso.remove(); continue; }
+      const texto = fora === 1 ? `1 pessoa ${r.fim[0]}` : `${fora} pessoas ${r.fim[1]}`;
+      if (!aviso) { aviso = document.createElement('p'); aviso.className = 'clk-repetidas'; caixa.querySelector('.donos__filtros').append(aviso); }
+      if (aviso.textContent !== texto) aviso.textContent = texto;
+    }
+  };
   const contarTrocas = (donos, nome, soSemFoil) => {
     let abertas = 0, fechadas = 0;
     for (const o of donos) {
@@ -6861,15 +6921,16 @@
       const d = donosDe({ cid }), pronto = d && d.pronto;
       // a lista de desejos vem primeiro; quando ela termina, a tela é examinada de novo e a contagem começa
       if (!pronto && !lendoDesejos(carta, cid)) lerDonosParaContar(cid, () => caixa.isConnected && !!escolhido());
-      const l = leiturasDeDonos.get(cid), t = pronto && contarTrocas(d.mapa.values(), tipo.nome, semFoil());
+      const l = leiturasDeDonos.get(cid), desejo = semRepetidas('tem') && desejoDe(carta, cid);
+      const t = pronto && contarTrocas([...d.mapa.values()].filter((o) => !desejo || !desejo(o.user_id)), tipo.nome, semFoil());
       const html = t ? `<span style="--cor:var(--marca)"><b>${t.abertas}</b>${t.abertas === 1 ? 'aberta' : 'abertas'} para troca</span>`
         + `<span style="--cor:var(--erro)"><b>${t.fechadas}</b>${t.fechadas === 1 ? 'fechada' : 'fechadas'} para troca</span>`
         : l && l.falhou ? 'Não deu para contar agora. Tentando de novo…' : 'Contando quem troca…';
       if (!linha) { linha = document.createElement('p'); linha.className = 'clk-trocam'; filtros.append(linha); }
-      if (linha.dataset.html === tipo.nome + semFoil() + html) continue;
-      linha.dataset.html = tipo.nome + semFoil() + html;
+      if (linha.dataset.html === tipo.nome + semFoil() + !!desejo + html) continue;
+      linha.dataset.html = tipo.nome + semFoil() + !!desejo + html;
       linha.innerHTML = html;
-      linha.title = t ? `Pessoas que têm a carta em ${tipo.nome}${semFoil() ? ', sem contar as foil' : ''}. Fechada: travou a carta ou não aceita trocar com você.`
+      linha.title = t ? `Pessoas que têm a carta em ${tipo.nome}${semFoil() ? ', sem contar as foil' : ''}${desejo ? ', sem contar quem também a quer' : ''}. Fechada: travou a carta ou não aceita trocar com você.`
         + (d.total > MAX_PAGINAS_DA_BUSCA * DONOS_POR_PAGINA ? ` Conta só os primeiros ${MAX_PAGINAS_DA_BUSCA * DONOS_POR_PAGINA} donos.` : '') : '';
     }
   };
@@ -7048,7 +7109,7 @@
     const lista = caixa.querySelector('.donos');
     const tipoDaLista = f.carta ? '' : f.tipos.join(' ');
     if (lista && (lista.dataset.clkTipo || '') !== tipoDaLista) { if (tipoDaLista) lista.dataset.clkTipo = tipoDaLista; else delete lista.dataset.clkTipo; }
-    const linhas = linhasDaJanela(caixa);
+    const linhas = linhasQueContam(caixa);
     f.texto.hidden = !filtrando(f) && !f.carta;
     if (f.cor.hidden !== !!f.carta) f.cor.hidden = !!f.carta; // carta procurada pelo nome: os corações já são os dela
     if (f.botaoFora.getAttribute('aria-pressed') !== String(f.fora)) f.botaoFora.setAttribute('aria-pressed', String(f.fora));
@@ -7100,13 +7161,13 @@
     f.rodando = true;
     const precisa = () => caixa.isConnected && (f.min !== null ? !f.parado : f.tipos.length > 0) && !f.carta && filtrosDeTipo.get(caixa) === f;
     const faltam = () => {
-      const linhas = linhasDaJanela(caixa).filter(({ id }) => id);
-      return f.min === null ? linhas.filter(({ id }) => !rarasDe(chaveDaPessoa(f, id))) : linhasDaJanela(caixa).slice(0, f.limite).filter(({ id }) => id && temQuerida(f, id) === null);
+      const linhas = linhasQueContam(caixa).filter(({ id }) => id);
+      return f.min === null ? linhas.filter(({ id }) => !rarasDe(chaveDaPessoa(f, id))) : linhasQueContam(caixa).slice(0, f.limite).filter(({ id }) => id && temQuerida(f, id) === null);
     };
     let erros = 0;
     try {
       while (precisa() && erros < 5) {
-        await trazerPessoas(linhasDaJanela(caixa).filter(({ id }) => id).flatMap(({ id }) => [...new Set([chaveDaPessoa(f, id), ...(f.min !== null ? chavesQueridas(f, id) : [])])]));
+        await trazerPessoas(linhasQueContam(caixa).filter(({ id }) => id).flatMap(({ id }) => [...new Set([chaveDaPessoa(f, id), ...(f.min !== null ? chavesQueridas(f, id) : [])])]));
         // Em grupos, no intervalo de sempre; antes, quem tem mais cartas da sua lista. Se o site andou reclamando, grupos menores.
         const quantas = Math.min(siteReclamou() ? 3 : PESSOAS_POR_VEZ, vagasNoMinuto());
         const grupo = faltam()
