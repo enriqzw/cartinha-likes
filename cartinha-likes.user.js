@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.66
-// @novidade     Em "Quem quer", coração em quem quer o personagem e livro em quem quer a obra inteira.
+// @version      4.67
+// @novidade     Carta aberta pela "Quem quer" ou "Quem tem" agora também mostra a mediana do Leilão.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -4382,9 +4382,13 @@
   // Embaixo da carta aberta, a mediana de cada tipo dela vendido no Leilão (o da própria carta primeiro, em destaque; foil só se for o dela). Os números saem
   // do arquivo do dia, sem busca; as vendas só são pedidas ao clicar. Aqui vale qualquer número de vendas, que vai escrito ao lado.
   const examinarLeilaoDaCarta = () => {
-    const coluna = document.querySelector('.modal.detalhe .detalhe__miolo > .detalhe__carta');
-    if (!coluna) return;
+    // pode haver mais de uma: a carta de alguém da "Quem quer" abre por cima da carta de onde a lista saiu
+    const colunas = document.querySelectorAll('.modal.detalhe .detalhe__miolo > .detalhe__carta');
+    if (!colunas.length) return;
     if (Date.now() - medianasEm > RELER_MEDIANAS) lerMedianas().then(examinarLeilaoDaCarta, (e) => console.warn(e));
+    for (const coluna of colunas) porMedianasNaCarta(coluna);
+  };
+  const porMedianasNaCarta = (coluna) => {
     const miolo = coluna.parentElement, daJanela = () => cartaNoReact(coluna.closest('.modal__caixa') || coluna);
     const carta = daJanela(), cid = carta && (carta.characterId || carta.id);
     let lista = coluna.querySelector(':scope > .clk-tipos');

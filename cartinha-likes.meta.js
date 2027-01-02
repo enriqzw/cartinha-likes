@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.66
-// @novidade     Em "Quem quer", coração em quem quer o personagem e livro em quem quer a obra inteira.
+// @version      4.67
+// @novidade     Carta aberta pela "Quem quer" ou "Quem tem" agora também mostra a mediana do Leilão.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
