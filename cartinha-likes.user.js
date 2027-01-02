@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.62
-// @novidade     Em "Quem tem", flechas vermelhas marcam quem já teve uma troca recusada com você.
+// @version      4.63
+// @novidade     Corrigida a "Quem quer" piscando quando havia só 1 ou 2 pessoas na lista.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2453,6 +2453,9 @@
     /* "Quem quer" larga (opção): 2 pessoas por linha. A largura deixa lugar para a carta e para o painel, um de cada lado. */
     @media (min-width:720px){
       .modal__caixa[data-clk-larga]{--largura:clamp(660px,100vw - 560px,820px)!important}
+      /* O lugar da barra de rolagem fica sempre guardado. Sem isto, com 1 ou 2 pessoas e a lista quase do tamanho da janela, a tela piscava
+         sem parar: a barra aparece, as cartas encolhem, tudo cabe, a barra some, as cartas crescem, e ela volta */
+      .modal__caixa[data-clk-larga]>.modal__corpo{scrollbar-gutter:stable}
       .modal__caixa[data-clk-larga] .donos{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
       .modal__caixa[data-clk-larga] .donos>:not(.donos__item){grid-column:1/-1}
       .modal__caixa[data-clk-larga] .donos[data-clk-colunas]{position:relative}

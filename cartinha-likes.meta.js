@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.62
-// @novidade     Em "Quem tem", flechas vermelhas marcam quem já teve uma troca recusada com você.
+// @version      4.63
+// @novidade     Corrigida a "Quem quer" piscando quando havia só 1 ou 2 pessoas na lista.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
