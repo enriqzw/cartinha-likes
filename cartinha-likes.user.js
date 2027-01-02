@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         cartinha: likes nas cartas da troca
 // @namespace    https://cartinha.net/
-// @version      4.65
-// @novidade     Em "Quem quer" e "Quem tem", filtro para esconder quem tem a carta e também a quer.
+// @version      4.66
+// @novidade     Em "Quem quer", coração em quem quer o personagem e livro em quem quer a obra inteira.
 // @description  Mostra em cada carta quantas pessoas querem o personagem, quantas querem a obra e quantas têm, e a mediana de preço no Leilão.
 // @match        https://cartinha.net/*
 // @updateURL    https://raw.githubusercontent.com/enriqzw/cartinha-likes/main/cartinha-likes.meta.js
@@ -2521,6 +2521,11 @@
     .clk-desejo.clk-ja-tem svg{width:82%;height:82%;fill:none;stroke:currentColor;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
     .clk-desejo.clk-so-obra{background:#17130dd9;border-color:#ff9f1c8c;color:#ffb44d}
     .donos__direita>.clk-desejo{position:static;flex:none;width:20px;height:20px} /* "Quem tem": a pessoa também quer a carta. "Quem quer": já tem */
+    /* "Quem quer": o que a pessoa deseja, nas cores dos números das cartas. Coração rosa: o personagem; livro roxo: a obra inteira */
+    .clk-quer-o{order:-1;flex:none;display:flex;gap:3px}
+    .clk-quer-o>i{width:20px;height:20px;box-sizing:border-box;display:grid;place-items:center;border-radius:50%;background:#ff6b9a;color:#4a0a20}
+    .clk-quer-o>i+i,.clk-quer-o[data-quer="obra"]>i{background:#c9a7ff;color:#2c1259}
+    .clk-quer-o svg{width:62%;height:62%;fill:currentColor}
     /* "Quem tem": aviso enquanto a lista de quem quer a carta não chega inteira. Espera um pouco, para não piscar com a lista guardada */
     .modal__caixa[data-clk-lendo-desejos] .modal__sub::after{content:" · carregando desejos…";color:#ffb44d;animation:clk-surgir .2s .4s both}
     @keyframes clk-surgir{from{opacity:0}}
@@ -6217,7 +6222,7 @@
       // nos minijogos o jogo só mostra erros
       if (/^\/(minijogos|memoria)$/.test(ultimaTela)) pilha.tirar((t) => t.origem && !t.erro);
       montarMenu();
-      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarSinais(); tirarTrocam(); tirarSemFoil(); tirarRepetidas(); tirarPuxadores(); tirarFixadas(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarAcesas(); tirarMinhas(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
+      if (desligadaAqui()) { for (const selo of document.querySelectorAll('.clk-selo')) selo.remove(); tirarMedias(); tirarFiltros(); tirarDesejos(); tirarQuerO(); tirarSinais(); tirarTrocam(); tirarSemFoil(); tirarRepetidas(); tirarPuxadores(); tirarFixadas(); tirarAbertas(); tirarEmTroca(); tirarVsf(); tirarDiferencas(); tirarSaldo(); tirarNotas(); tirarSalvos(); tirarChat(); tirarOrdem(); tirarRaras(); tirarAcesas(); tirarMinhas(); tirarOlho(); tirarTipos(); alargarQuemQuer(); }
     }
     procurarPesadas(); // vale até com o script desligado na tela
     if (desligadaAqui()) return;
@@ -6238,6 +6243,7 @@
     examinarBusca();
     examinarQuemTemEQuer();
     examinarQuemJaTem();
+    examinarQuerO();
     examinarFiguras();
     arrumarFixadas();
     examinarSemFoil();
@@ -6803,6 +6809,51 @@
         }
         const texto = 'Já tem esta carta: ' + [...new Set(versoesDe(dono).map(nomeDaVersao))].join(', ');
         if (selo.title !== texto) { selo.title = texto; selo.setAttribute('aria-label', texto); }
+      }
+    }
+  };
+  // "Quem quer": coração em quem quer o personagem, livro em quem quer a obra inteira, os dois em quem quer ambos. Sai do texto que o
+  // jogo já põe embaixo do nome ("@fulano · quer o personagem e a obra inteira"): nenhuma busca. Esse texto fica sem o "quer o".
+  const QUER_O = { personagem: [ICONE_QUER, 'Quer o personagem'], obra: [ICONE_OBRA, 'Quer a obra inteira'], ambos: [ICONE_QUER + '|' + ICONE_OBRA, 'Quer o personagem e a obra inteira'] };
+  const frasesDoJogo = new WeakMap(); // texto encurtado -> { curta, inteira }, para devolver ao desligar
+  const encurtarQuerO = (apelido) => {
+    const no = apelido.lastChild;
+    if (!no || no.nodeType !== 3) return;
+    const inteira = no.data, curta = inteira.replace(/(^|· )quer [oa] (?=(?:personagem|obra)\b)([^·]*)$/, (_, antes, resto) => antes + resto.replace(' e a obra', ' e obra'));
+    if (curta === inteira) return;
+    frasesDoJogo.set(no, { curta, inteira });
+    no.data = curta;
+  };
+  const tirarQuerO = () => {
+    for (const e of document.querySelectorAll('.clk-quer-o')) e.remove();
+    for (const e of document.querySelectorAll('.donos__item .pessoa__apelido')) {
+      const no = e.lastChild, f = no && frasesDoJogo.get(no);
+      if (f && no.data === f.curta) no.data = f.inteira;
+    }
+  };
+  const examinarQuerO = () => {
+    for (const caixa of document.querySelectorAll('.modal__caixa')) {
+      if (!cartaDeQuemQuer(caixa)) continue; // na de uma obra inteira todos querem a mesma coisa
+      for (const el of caixa.querySelectorAll('.donos > .donos__item')) {
+        const direita = el.querySelector('.donos__direita'), apelido = el.querySelector('.pessoa__apelido');
+        if (!direita || !apelido) continue;
+        encurtarQuerO(apelido);
+        const texto = apelido.textContent.split(' · ').pop(), quer = /^\s*(quer [oa] )?(personagem|obra)\b/.test(texto);
+        const personagem = quer && /personagem/.test(texto), obra = quer && /\bobra\b/.test(texto);
+        const tipo = personagem && obra ? 'ambos' : personagem ? 'personagem' : obra ? 'obra' : '';
+        let selo = direita.querySelector(':scope > .clk-quer-o');
+        if ((selo ? selo.dataset.quer : '') === tipo) continue;
+        if (selo) selo.remove();
+        if (!tipo) continue;
+        const [icones, titulo] = QUER_O[tipo];
+        selo = document.createElement('span');
+        selo.className = 'clk-quer-o';
+        selo.dataset.quer = tipo;
+        selo.innerHTML = icones.split('|').map((i) => `<i>${i}</i>`).join('');
+        selo.title = titulo;
+        selo.setAttribute('role', 'img');
+        selo.setAttribute('aria-label', titulo);
+        direita.prepend(selo);
       }
     }
   };
